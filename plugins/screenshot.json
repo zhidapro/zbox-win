@@ -1,0 +1,8 @@
+{
+  "schemaVersion": 1, "id": "official.screenshot", "version": "0.1.0",
+  "hostProtocol": { "min": 1, "maxExclusive": 2 },
+  "runtime": "native", "target": "win32-x64", "nativeEntry": "zbox-screenshot.exe",
+  "capabilities": ["screen.capture", "clipboard.writeImage"],
+  "actions": ["screenshot.region", "screenshot.window", "screenshot.monitor"],
+  "prototype": true
+}

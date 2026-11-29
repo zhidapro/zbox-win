@@ -1,0 +1,4 @@
+#include "web_services.hpp"
+#include <iostream>
+using namespace zbox;
+int main(){try{ComApartment apartment;for(const auto* url:{"http://example.com/image.png","https://127.0.0.1/image.png","https://192.168.1.1/image.png"}){bool denied=false;try{webservices::DownloadImage(url);}catch(...){denied=true;}if(!denied)throw std::runtime_error("non-public/non-HTTPS image allowed");}auto result=webservices::DownloadImage("https://www.python.org/static/community_logos/python-logo.png");if(result.bytes.empty()||result.mime!="image/png")throw std::runtime_error("public PNG download failed");std::cout<<"PASS HTTPS public PNG download and WIC decode, HTTP/loopback/private address rejection; bytes="<<result.bytes.size()<<'\n';return 0;}catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}}

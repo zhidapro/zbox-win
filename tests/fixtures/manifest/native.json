@@ -1,0 +1,20 @@
+{
+  "schemaVersion": 2,
+  "id": "example.echo",
+  "name": "原生清单夹具",
+  "version": "1.2.3",
+  "hostProtocol": 1,
+  "minimumHostVersion": "0.1.0",
+  "maximumHostVersion": "0.2.0",
+  "platforms": ["windows-x86_64"],
+  "runtime": "native",
+  "entry": "bin/tool.exe",
+  "icon": "icon.png",
+  "hoverIcon": "icon.png",
+  "appearanceIcons": {"clear-sky":{"icon":"icon.png","hoverIcon":"icon.png"}},
+  "capabilities": ["screen.capture"],
+  "actions": [
+    {"id":"open","title":"打开","input":{},"output":{},"requiresUI":true,"agentCallable":false},
+    {"id":"echo","title":"回声","input":{"text":{"description":"输入","required":true}},"output":{"text":"原样返回"},"requiresUI":false,"agentCallable":true}
+  ]
+}

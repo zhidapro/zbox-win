@@ -1,0 +1,29 @@
+:root[data-theme="dark"] {
+  --scrollbar-fallback: #a9b5c6;
+}
+::-webkit-scrollbar {
+  width: 12px;
+  height: 12px;
+  forced-color-adjust: none;
+}
+::-webkit-scrollbar-track,
+::-webkit-scrollbar-corner {
+  background: transparent;
+  forced-color-adjust: none;
+}
+::-webkit-scrollbar-button {
+  display: none;
+}
+::-webkit-scrollbar-thumb {
+  border: 4px solid transparent;
+  border-radius: 999px;
+  background: transparent padding-box;
+  forced-color-adjust: none;
+}
+.zbox-scrolling::-webkit-scrollbar-thumb,
+::-webkit-scrollbar-thumb:active {
+  background: var(--scrollbar-ink, var(--secondary, var(--muted, var(--scrollbar-fallback, #667085)))) padding-box;
+}
+@media (forced-colors: active) {
+  :root { --scrollbar-ink: CanvasText; }
+}

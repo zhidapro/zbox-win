@@ -1,0 +1,36 @@
+#include <windows.h>
+#include "../resources/icons.rc"
+UI_TOOL_PIN_DISPLAY RCDATA "../assets/visual-identity/tools/png/pin-display-120.png"
+#ifdef ZBOX_HOST_RESOURCE
+#include "host_version.h"
+#else
+#define ZBOX_HOST_VERSION "0.1.0"
+#define ZBOX_HOST_VERSION_TUPLE 0,1,0,0
+#endif
+VS_VERSION_INFO VERSIONINFO
+ FILEVERSION ZBOX_HOST_VERSION_TUPLE
+ PRODUCTVERSION ZBOX_HOST_VERSION_TUPLE
+ FILEFLAGSMASK VS_FFI_FILEFLAGSMASK
+ FILEOS VOS_NT_WINDOWS32
+ FILETYPE VFT_APP
+BEGIN
+ BLOCK "StringFileInfo"
+ BEGIN
+  BLOCK "040904B0"
+  BEGIN
+#ifdef ZBOX_HOST_RESOURCE
+   VALUE "ProductName", "zbox\0"
+   VALUE "FileDescription", "zbox\0"
+   VALUE "CompanyName", ZBOX_PUBLISHER "\0"
+#else
+   VALUE "ProductName", "zbox\0"
+#endif
+   VALUE "FileVersion", ZBOX_HOST_VERSION "\0"
+   VALUE "ProductVersion", ZBOX_HOST_VERSION "\0"
+  END
+ END
+ BLOCK "VarFileInfo"
+ BEGIN
+  VALUE "Translation", 0x409, 1200
+ END
+END

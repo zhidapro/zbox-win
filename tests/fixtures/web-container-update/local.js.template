@@ -1,0 +1,31 @@
+(() => {
+  const output = document.getElementById('result');
+  const button = document.getElementById('trigger');
+  const mode = '__FIXTURE_MODE__';
+  const report = value => { output.textContent += '\n' + value; };
+  const marker = name => new Promise(resolve => {
+    const image = new Image();
+    image.onload = image.onerror = () => resolve();
+    image.src = name;
+  });
+  output.textContent = 'Mode: ' + mode;
+  if (!navigator.serviceWorker) { report('service worker unavailable'); return; }
+  navigator.serviceWorker.register('service-worker.js').then(registration => {
+    report('service worker registered; wait 8 seconds before action');
+    button.disabled = false;
+    button.onclick = async () => {
+      button.disabled = true;
+      // The host logs this fixed resource using GetTickCount64 before the action.
+      await marker('local.svg');
+      report('action started after host marker');
+      try {
+        __FIXTURE_ACTION__
+        report('action completed');
+      } catch (_) { report('action failed'); }
+      // A distinct URL avoids a cached second lookup of the first marker.
+      // local.css is not an image, so either load or error ends the marker.
+      await marker('local.css');
+      report('end marker completed');
+    };
+  }).catch(() => report('service worker registration failed'));
+})();

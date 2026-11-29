@@ -1,0 +1,17 @@
+{
+  "baseline": "official.calendar macOS 1.8.0",
+  "files": {
+    "app.js": "fb8fc0a077f3d209fb927c21a8b0fdb997bd7c5f77cf732be81041dbc806f801",
+    "calendar.css": "cb5e98afc0919722f208cf1fb00e011872e6e8f05464a0e90ca5165ec82c8748",
+    "engine.js": "197c1d58c3e633e827adae3cc31fe3e041f6e3c7a50ae6049e8dcc4a2fb946a0",
+    "index.html": "a7157ed40fca296990cdad736f7cf5dfd9dec34f4c7e780abff3ad50b3e32a50",
+    "SOURCES.md": "f70f432a131bc487bf056ebbfe15e55c2f06aa04ee55d1c6fe83b8b40168648c",
+    "translations.js": "1945a95c47f1adca1718e42b48e2892d92239e32155ffe8291e5c6df0c643e60",
+    "updater.js": "69d74c67969a1ed429deaef64fed62999af4877dbfb40c83c80df2280e11a7d6",
+    "vendor/lunar-LICENSE.txt": "42b559a84807d17ab4cdc4807d68cfa9fcdbfb65383536f835662a54b19f6333",
+    "vendor/lunar.js": "5e6f2c23c669235cdad68681cbb39775b5565e99854a215f843a8cd53db996f1",
+    "vendor/SOURCE.json": "6a138e8aeed2b15d920b65dacfea951a7cc125c6f4e7b1ba5ba97a8b393d88b8"
+  },
+  "windowsOnlyChange": "windows.css: minimal dark today badge text contrast",
+  "annualData": "build-bundled.ps1 generates data.js from resources/calendar-data/2024.json through 2026.json"
+}

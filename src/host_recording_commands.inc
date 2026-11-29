@@ -1,0 +1,16 @@
+            if(page==ImportedSettings&&importedID==recording::ID&&id>=26000&&id<=26031){
+                if(id==26000){if(!busy)OpenImported(recording::ID);return 0;}
+                if(id==26030||id==26031){ShellExecuteW(hwnd,L"open",id==26030?L"ms-settings:privacy-microphone":L"ms-settings:privacy-webcam",nullptr,nullptr,SW_SHOWNORMAL);return 0;}
+                auto values=ReadLightAppSettings(dataRoot,recording::ID);recording::Preferences p(values);bool changed=false,rebuild=true;
+                if(id>=26010&&id<=26014){const char* keys[]={"systemAudio","clicks","cursor","keys","confirmBeforeClosing"};bool flags[]={values.contains("systemAudio")&&values.at("systemAudio")=="true",p.clicks,p.cursor,p.keys,p.closeReminder};values[keys[id-26010]]=flags[id-26010]?"false":"true";changed=true;}
+                if(id>=26001&&id<=26006&&HIWORD(wp)==CBN_SELCHANGE){int n=int(SendMessageW(reinterpret_cast<HWND>(lp),CB_GETCURSEL,0,0));const char* keys[]={"quality","fps","format","microphone","camera","countdown"};std::string value;if(id==26001&&n>=0&&n<3)value=std::vector<std::string>{"standard","high","ultra"}[n];else if(id==26002&&n>=0&&n<12)value=std::to_string((n+1)*5);else if(id==26003&&n>=0&&n<3)value=std::vector<std::string>{"mp4","mov","gif"}[n];else if((id==26004||id==26005)&&n>=0&&size_t(n)<recordingChoices[id].size())value=recordingChoices[id][n].first;else if(id==26006&&n>=0&&n<4)value=std::vector<std::string>{"0","3","5","10"}[n];else return 0;values[keys[id-26001]]=value;changed=true;}
+                if(id==26007&&HIWORD(wp)==EN_KILLFOCUS&&!rendering){wchar_t text[32]{};GetWindowTextW(reinterpret_cast<HWND>(lp),text,32);auto value=Utf8(text);bool valid=value.empty();try{size_t n{};double v=std::stod(value,&n);valid=n==value.size()&&std::isfinite(v)&&v>=0&&v<=1440;}catch(...){}if(!valid){ui::ConfirmReminder(hwnd,{{L"录制时长无效",L"请输入 0–1440 分钟，可使用小数；留空表示不限。",L"",L"",L"返回"},{L"Invalid recording duration",L"Enter 0–1440 minutes, including decimals. Leave blank for unlimited.",L"",L"",L"Back"}},context);SetFocus(reinterpret_cast<HWND>(lp));return 0;}if(values["durationMinutes"]!=value){values["durationMinutes"]=value;changed=true;rebuild=false;}}
+                if(id==26020){Microsoft::WRL::ComPtr<IFileOpenDialog> dialog;if(FAILED(CoCreateInstance(CLSID_FileOpenDialog,nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(&dialog))))throw std::runtime_error("Folder picker unavailable");DWORD options{};dialog->GetOptions(&options);dialog->SetOptions(options|FOS_PICKFOLDERS|FOS_FORCEFILESYSTEM);if(dialog->Show(hwnd)!=S_OK)return 0;Microsoft::WRL::ComPtr<IShellItem> item;if(SUCCEEDED(dialog->GetResult(&item))){PWSTR path{};if(SUCCEEDED(item->GetDisplayName(SIGDN_FILESYSPATH,&path))){values["saveDirectory"]=Utf8(path);CoTaskMemFree(path);changed=true;}}}
+                if(changed){
+                    SaveLightAppSettings(dataRoot,recording::ID,values);
+                    // Rebuilding a dropdown during its selection notification destroys the native control on its own stack.
+                    if(id==26003)PostMessageW(hwnd,RecordingSettingsRefresh,0,0);
+                    else if(rebuild&&(id<26001||id>26006))RenderPage();
+                }
+                return 0;
+            }

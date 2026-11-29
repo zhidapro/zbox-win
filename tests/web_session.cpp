@@ -1,0 +1,55 @@
+#include "plugin_session.hpp"
+#include "light_app_titlebar.hpp"
+#include <fstream>
+#include <iostream>
+using namespace zbox;
+namespace fs=std::filesystem;
+void Require(bool ok,const char* message){if(!ok)throw std::runtime_error(message);}
+void CheckTitleBar(DWORD pid){
+    struct WindowSearch{DWORD pid;HWND window{};} search{pid};
+    EnumWindows([](HWND window,LPARAM value)->BOOL{
+        auto& match=*reinterpret_cast<WindowSearch*>(value);
+        DWORD owner{};
+        GetWindowThreadProcessId(window,&owner);
+        if(owner!=match.pid||!IsWindowVisible(window)||!GetDlgItem(window,0xE100))return TRUE;
+        match.window=window;
+        return FALSE;
+    },reinterpret_cast<LPARAM>(&search));
+    Require(search.window!=nullptr,"Web light app title bar");
+    const int barHeight=Scale(search.window,ui::LightAppTitleBar::Height);
+    for(int id=0xE100;id<=0xE103;++id){
+        RECT bounds{};
+        Require(GetWindowRect(GetDlgItem(search.window,id),&bounds)!=FALSE,"title bar button");
+        MapWindowPoints(HWND_DESKTOP,search.window,reinterpret_cast<POINT*>(&bounds),2);
+        Require(std::abs(bounds.top+bounds.bottom-barHeight)<=1,"settings and caption buttons share the title bar center");
+    }
+}
+int main(){try{
+    SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+    auto root=fs::temp_directory_path()/(L"zbox-web-session-"+std::to_wstring(GetCurrentProcessId())+L"-"+std::to_wstring(GetTickCount64()));fs::create_directories(root/L"data");fs::create_directories(root/L"staging");
+    for(const auto* id:{"official.json","official.diff","official.image-workbench","official.wechat-editor","official.calendar","official.translator"}){
+    HostCompatibility host{"0.1.0","windows-x86_64",1};auto package=PreparePluginPackage(ExeDirectory()/L"Bundled"/(Wide(id)+L".zhplugin"),root/L"staging",host,PackageSource::Bundled);
+    auto installed=PluginInstaller::Install(package,root/L"data",host,InstallIntent::Install);Require(!installed.enabled,"install must remain disabled");
+    bool denied=false;try{InstalledNativeSession::Start(root/L"data",id,host);}catch(const InstallError& e){denied=e.code=="disabled";}Require(denied,"disabled launch denied");
+    PluginInstaller::SetEnabled(root/L"data",id,true);
+    if(std::string_view(id)=="official.wechat-editor"){
+        auto business=root/L"data/business"/Wide(id);fs::create_directories(business);fs::create_directories(root/L"articles");std::ofstream(business/L"archive-location.txt",std::ios::binary)<<Utf8((root/L"articles").wstring());
+    }
+    InstalledNativeSupervisor supervisor(root/L"data",host);
+    const auto launch=std::chrono::steady_clock::now();
+    auto pid=supervisor.Start(id,{{"language","en"},{"skin","minimal"},{"theme","dark"},{"jsonIndent","4"},{"dataRoot",Utf8((root/L"data").wstring())},{"closeReminder",std::string_view(id)=="official.wechat-editor"?"false":"true"}});
+    const auto opening=std::chrono::steady_clock::now();
+    Require(supervisor.Call(id,"open",{},false,30000).result.ok,"real WebView2 open");
+    const auto ready=std::chrono::steady_clock::now();
+    std::cout<<id<<" start="<<std::chrono::duration_cast<std::chrono::milliseconds>(opening-launch).count()
+        <<" ms open="<<std::chrono::duration_cast<std::chrono::milliseconds>(ready-opening).count()<<" ms"<<std::endl;
+    CheckTitleBar(pid);
+    Require(pid!=0&&supervisor.Call(id,"open").result.ok&&supervisor.Contains(id),"repeat open reuses registered session");
+    supervisor.UpdateContext(id,{{"language","zh-CN"},{"skin","clear-sky"},{"theme","light"},{"jsonIndent","2"},{"dataRoot",Utf8((root/L"data").wstring())},{"closeReminder",std::string_view(id)=="official.wechat-editor"?"false":"true"}});
+    supervisor.BeginPrepareClose(id);Require(supervisor.WaitPrepareClose(id)==ClosePreparation::Allowed,"empty Web app closes without reminder");
+    auto result=supervisor.Disable(id);Require(!result.state.enabled,"disable persists");
+    fs::create_directories(root/L"data/business"/Wide(id));std::ofstream(root/L"data/business"/Wide(id)/L"sentinel.txt")<<"test";
+    PluginInstaller::Uninstall(root/L"data",id);Require(fs::exists(root/L"data/business"/Wide(id)/L"sentinel.txt"),"uninstall retains business data");
+    }
+    std::cout<<"PASS Web payload admission, disabled launch, real open, reuse, context, close, disable and uninstall retention\n";return 0;
+}catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}}

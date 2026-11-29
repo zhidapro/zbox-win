@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 2,
+  "id": "official.switch",
+  "name": "应用快切",
+  "version": "0.0.0",
+  "hostProtocol": 1,
+  "platforms": ["windows-x86_64"],
+  "runtime": "native",
+  "entry": "bin/tool.exe",
+  "icon": "icon.png",
+  "hoverIcon": "icon-hover.png",
+  "capabilities": ["app.activate"],
+  "actions": [
+    {"id":"open","title":"设置页入口兼容","input":{},"output":{},"requiresUI":true,"agentCallable":false},
+    {"id":"activate","title":"切换应用","input":{"path":{"description":"受支持的绝对可执行文件路径","required":true}},"output":{"status":"请求结果"},"requiresUI":false,"agentCallable":false}
+  ]
+}

@@ -1,0 +1,11 @@
+{
+  "schemaVersion": 1,
+  "id": "example.legacy",
+  "name": "旧版清单夹具",
+  "version": "1.0.0",
+  "hostProtocol": 1,
+  "platforms": ["windows-x86_64"],
+  "runtime": "native",
+  "entry": "bin/tool.exe",
+  "capabilities": []
+}

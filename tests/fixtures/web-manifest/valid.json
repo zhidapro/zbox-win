@@ -1,0 +1,14 @@
+{
+  "schemaVersion": 1,
+  "id": "example.web",
+  "name": "Web fixture",
+  "version": "1.2.3",
+  "hostProtocol": 1,
+  "minimumHostVersion": "0.1.0",
+  "maximumHostVersion": "0.2.0",
+  "platforms": ["windows-x86_64"],
+  "runtime": "web",
+  "entry": "index.html",
+  "capabilities": ["clipboard.writeText"],
+  "actions": [{"id":"open","title":"Open","input":{},"output":{},"requiresUI":true,"agentCallable":false}]
+}

@@ -1,27 +1,35 @@
-# macOS
-.DS_Store
-._*
-.Spotlight-V100/
-.Trashes/
+# Local build and packaging directories, including one-off scripts and generated source.
+/build/
+/build*/
+/out/build/
+/out/install/
+/.tools/
+/dist/
+/.artifacts/
+/.tmp/
+/tmp/
 
-# Windows
-Thumbs.db
-ehthumbs.db
-Desktop.ini
-$RECYCLE.BIN/
-
-# Editor backups and temporary files
-*.swp
-*.swo
-*~
+# Temporary files and in-source CMake output.
 *.tmp
+*.tmp.*
 *.temp
+*.temp.*
+/CMakeCache.txt
+/CMakeFiles/
+/cmake_install.cmake
+/install_manifest*.txt
+/CTestTestfile.cmake
+/Testing/
+/build.ninja
+/.ninja_deps
+/.ninja_log
+[Dd]esktop.ini
 
-# Local logs
+__pycache__/
+*.py[cod]
 *.log
-
-# Local environment configuration (keep shareable examples)
 .env
 .env.*
-!.env.example
-!.env.sample
+*.pfx
+*.p12
+*.key

@@ -1,0 +1,21 @@
+@media (forced-colors: none) {
+  :root {
+    --zbox-dialog-border: #a6a6a6;
+  }
+  :root[data-theme="dark"] {
+    --zbox-dialog-border: #6c6c6c;
+  }
+  dialog, [role="dialog"], [role="alertdialog"] {
+    border: 1px solid var(--zbox-dialog-border) !important;
+  }
+  :is(button, [role="button"], input[type="button"], input[type="submit"], input[type="reset"]) {
+    border-color: transparent !important;
+    outline: none !important;
+    box-shadow: none !important;
+  }
+  :is(button, [role="button"], input[type="button"], input[type="submit"], input[type="reset"]):focus-visible {
+    backdrop-filter: brightness(.85);
+    filter: brightness(.85);
+    text-decoration: underline;
+  }
+}

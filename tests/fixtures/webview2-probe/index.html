@@ -1,0 +1,9 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><title>Navigation probe</title>
+<body><h1>WebView2 local navigation probe</h1><p>Local test only.</p>
+<p><a id="same" href="index.html">Allowed: this page</a></p>
+<p><a id="local" href="blocked.html">Blocked: another local file</a></p>
+<p><a id="remote" href="https://example.com/">Blocked: remote page</a></p>
+<p><a id="popup" href="https://example.com/" target="_blank">Blocked: new window</a></p>
+<iframe title="blocked frame" src="blocked.html"></iframe>
+</body></html>

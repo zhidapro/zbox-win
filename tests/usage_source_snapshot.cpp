@@ -1,0 +1,30 @@
+#include "../src/usage_source_snapshot.hpp"
+#include <windows.h>
+#include <fstream>
+#include <iostream>
+#include <stdexcept>
+
+using namespace zbox::usage::prototype;
+namespace fs=std::filesystem;
+void Require(bool ok,const char* text){if(!ok)throw std::runtime_error(text);}
+void Write(const fs::path& path,const std::string& value){fs::create_directories(path.parent_path());std::ofstream out(path,std::ios::binary);out.write(value.data(),static_cast<std::streamsize>(value.size()));Require(bool(out),"fixture write failed");}
+std::string Read(const fs::path& path){std::ifstream in(path,std::ios::binary);Require(bool(in),"fixture read failed");return {std::istreambuf_iterator<char>(in),std::istreambuf_iterator<char>()};}
+fs::path Source(const fs::path& root,const char* id){return root/L"business"/id/L"preferences.json";}
+int wmain(int argc,wchar_t** argv){try{
+    Require(argc>=2,"fixture root required");auto root=fs::absolute(argv[1]);Require(fs::is_directory(root),"fixture root missing");
+    if(argc==3&&std::wstring_view(argv[2])==L"--pause"){(void)CaptureSources(root,{"official.pin","official.screenshot"},[&](std::size_t n){if(n==1){Write(root/L"child-ready.txt","ready");Sleep(INFINITE);}});return 3;}
+    Require(argc==2&&fs::is_empty(root),"fixture root must be new and empty");
+    const auto pin=Source(root,"official.pin"),capture=Source(root,"official.screenshot");const std::string original="{\"windowsSchemaVersion\":1,\"closeReminder\":true,\"opens\":7,\"visibleMilliseconds\":500}\n";Write(pin,original);
+    auto baseline=CaptureSources(root,{"official.screenshot","official.pin"});Require(baseline.sources.size()==2&&baseline.sources[0].id=="official.pin"&&baseline.sources[0].bytes.size()==original.size()&&!baseline.sources[1].exists,"initial missing/source bytes");const std::array<std::uint8_t,32> expected={0x2e,0x92,0xcb,0x9a,0x12,0xa8,0xf2,0xbf,0xee,0x02,0x01,0xf7,0x93,0x6f,0x48,0xd4,0x48,0x2a,0xdd,0x81,0x76,0xf2,0x3a,0x75,0x97,0x7b,0x38,0x35,0x33,0x76,0x7e,0x69};Require(baseline.sha256==expected,"SHA-256 fixed vector mismatch");Require(MatchesSources(baseline,root,{"official.pin","official.screenshot"}),"reordered ids changed fingerprint");
+    auto twin=root/L"other-source";Write(Source(twin,"official.pin"),original);auto twinSnapshot=CaptureSources(twin,{"official.pin","official.screenshot"});Require(twinSnapshot.sha256==baseline.sha256&&!MatchesSources(baseline,twin,{"official.pin","official.screenshot"}),"different source root mistaken for same source");
+    bool rejected=false;try{(void)CaptureSources(root,{"official.pin","official.pin"});}catch(const std::exception&){rejected=true;}Require(rejected&&Read(pin)==original,"duplicate IDs modified source");
+    rejected=false;try{(void)CaptureSources(root,{".."});}catch(const std::exception&){rejected=true;}Require(rejected&&Read(pin)==original,"path traversal ID accepted");
+    auto oversized=Source(root,"official.large");const std::string large(65537,'x');Write(oversized,large);rejected=false;try{(void)CaptureSources(root,{"official.large"});}catch(const std::exception&){rejected=true;}Require(rejected&&Read(oversized)==large,"oversized source altered or accepted");rejected=false;try{(void)CaptureSources(root,std::vector<std::string>(4097,"official.pin"));}catch(const std::exception&){rejected=true;}Require(rejected&&Read(pin)==original,"source count limit not enforced");
+    Write(capture,"");Require(!MatchesSources(baseline,root,{"official.pin","official.screenshot"}),"missing and empty file conflated");auto withEmpty=CaptureSources(root,{"official.pin","official.screenshot"});Require(withEmpty.sources[1].exists&&withEmpty.sources[1].bytes.empty(),"empty file not represented");Require(!MatchesSources(withEmpty,root,{"official.pin","official.screenshot","official.reply"}),"new ID omitted from identity");
+    auto changed=original;changed[changed.find('7')]='8';Write(pin,changed);Require(!MatchesSources(withEmpty,root,{"official.pin","official.screenshot"}),"same-length source change missed");Write(pin,original);Require(MatchesSources(withEmpty,root,{"official.pin","official.screenshot"}),"unchanged exact source did not match");
+    HANDLE locked=CreateFileW(pin.c_str(),GENERIC_READ,0,nullptr,OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL,nullptr);Require(locked!=INVALID_HANDLE_VALUE,"fixture lock failed");rejected=false;try{(void)CaptureSources(root,{"official.pin"});}catch(const std::exception&){rejected=true;}CloseHandle(locked);Require(rejected&&Read(pin)==original,"locked read modified source");
+    rejected=false;try{(void)CaptureSources(root,{"official.pin","official.screenshot"},[](std::size_t){throw std::runtime_error("fixture interruption");});}catch(const std::exception&){rejected=true;}Require(rejected&&Read(pin)==original&&Read(capture).empty(),"interrupted snapshot modified source");
+    wchar_t executable[32768]{};Require(GetModuleFileNameW(nullptr,executable,32768)>0,"own executable path");auto command=L"\""+std::wstring(executable)+L"\" \""+root.wstring()+L"\" --pause";STARTUPINFOW startup{sizeof(startup)};PROCESS_INFORMATION child{};Require(CreateProcessW(executable,command.data(),nullptr,nullptr,FALSE,CREATE_NO_WINDOW,nullptr,nullptr,&startup,&child)!=FALSE,"owned child start failed");CloseHandle(child.hThread);
+    auto ready=root/L"child-ready.txt";auto until=GetTickCount64()+10000;while(!fs::exists(ready)&&GetTickCount64()<until&&WaitForSingleObject(child.hProcess,0)==WAIT_TIMEOUT)Sleep(20);bool observed=fs::exists(ready);if(WaitForSingleObject(child.hProcess,0)==WAIT_TIMEOUT)TerminateProcess(child.hProcess,42);WaitForSingleObject(child.hProcess,5000);CloseHandle(child.hProcess);Require(observed&&Read(pin)==original&&Read(capture).empty(),"terminated owned child changed source or did not reach checkpoint");Require(MatchesSources(withEmpty,root,{"official.pin","official.screenshot"}),"sources changed after owned child termination");
+    std::cout<<"PASS missing/empty, added ID, exact bytes, duplicate, change, lock, failure and owned-process interruption\n";return 0;
+}catch(const std::exception& e){std::cerr<<"FAIL "<<e.what()<<'\n';return 1;}}

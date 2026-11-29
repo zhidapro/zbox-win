@@ -1,0 +1,8 @@
+UI_CAPTURE_EFFECTS_MUTED RCDATA "../resources/capture-effects-muted.png"
+UI_CAPTURE_SCROLL_MUTED RCDATA "../resources/capture-scroll-muted.png"
+UI_ELLIPSE_MUTED RCDATA "../resources/ellipse-muted.png"
+UI_HIGHLIGHT_MUTED RCDATA "../resources/highlight-muted.png"
+UI_LINE_MUTED RCDATA "../resources/line-muted.png"
+UI_OCR_MUTED RCDATA "../resources/ocr-muted.png"
+UI_PENCIL_MUTED RCDATA "../resources/pencil-muted.png"
+UI_STEP_MUTED RCDATA "../resources/step-muted.png"

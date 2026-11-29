@@ -1,0 +1,8 @@
+{
+  "schemaVersion": 1, "id": "official.pin", "version": "0.1.0",
+  "hostProtocol": { "min": 1, "maxExclusive": 2 },
+  "runtime": "native", "target": "win32-x64", "nativeEntry": "zbox-pin.exe",
+  "capabilities": ["window.pin", "clipboard.readImage", "file.openImage"],
+  "actions": ["pin.image", "pin.clipboard", "pin.file", "pin.toggleAll"],
+  "prototype": true
+}

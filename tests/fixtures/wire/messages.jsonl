@@ -1,0 +1,6 @@
+{"version":1,"id":"ready","action":"ready","values":{}}
+{"version":1,"id":"ctx-1","action":"context","values":{"language":"zh","skin":"clear-sky","theme":"light"}}
+{"version":1,"id":"req-1","action":"echo","values":{"text":"你好 / \"世界\"\n😀"}}
+{"version":1,"id":"req-1","action":"action.completed","values":{"text":"你好 / \"世界\"\n😀"}}
+{"version":1,"id":"req-1","action":"error","values":{"code":"unavailable","message":"暂不可用"}}
+{"version":1,"id":"stop-1","action":"stop","values":{}}

@@ -1,0 +1,10 @@
+{
+  "window": {
+    "width": 1040,
+    "height": 900,
+    "minimumWidth": 720,
+    "minimumHeight": 840,
+    "englishTitle": "Translator"
+  },
+  "userConfiguredModels": true
+}

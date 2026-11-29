@@ -1,0 +1,15 @@
+{
+  "schemaVersion": 1,
+  "id": "official.colorpicker",
+  "name": "Color picker test fixture",
+  "version": "1.0.0",
+  "hostProtocol": 1,
+  "platforms": ["windows-x86_64"],
+  "runtime": "native",
+  "entry": "colorpicker-test.exe",
+  "capabilities": [],
+  "preparesClose": true,
+  "actions": [
+    {"id":"open","title":"Open","input":{},"output":{"state":"Picker state"},"requiresUI":true,"agentCallable":false}
+  ]
+}
