@@ -67,6 +67,7 @@ namespace {
 constexpr UINT TrayMessage=WM_APP+10,WorkDone=WM_APP+11,WakeMessage=WM_APP+12,ChildExited=WM_APP+13,UsageChanged=WM_APP+14,AppSettingsRequested=WM_APP+15,PasteRequested=WM_APP+17,SettingsPatchRequested=WM_APP+18,RecordingSettingsRefresh=WM_APP+19;
 const UINT TaskbarCreated=RegisterWindowMessageW(L"TaskbarCreated");
 constexpr int FollowWechatButton=209,MinimizeWindowButton=216,CloseWindowButton=217;
+constexpr int GiteeRepositoryButton=218,GitHubRepositoryButton=219;
 constexpr int ColorPickerTile=28,ColorPickerStart=28000,ColorPickerFormat=28001,ColorPickerUppercase=28002,ColorPickerPrefix=28003;
 int homeResults=0;
 struct SettingsPatchRequest {std::string app;uint64_t session;std::map<std::string,std::string> values;};
@@ -312,7 +313,7 @@ void Tray(bool add) {
     HICON trayIcon{};
     LoadIconMetric(GetModuleHandleW(nullptr),MAKEINTRESOURCEW(ZBOX_TRAY_ICON_ID),LIM_SMALL,&trayIcon);
     icon.uFlags=NIF_MESSAGE|NIF_ICON|NIF_TIP;
-    icon.uCallbackMessage=TrayMessage; icon.hIcon=trayIcon?trayIcon:ui::AppIcon(); wcscpy_s(icon.szTip,context.english?L"zbox · Click to open":L"zbox · 单击打开");
+    icon.uCallbackMessage=TrayMessage; icon.hIcon=trayIcon?trayIcon:ui::AppIcon(); wcscpy_s(icon.szTip,context.english?L"ZBox · Click to open":L"ZBox · 单击打开");
     if(!Shell_NotifyIconW(NIM_MODIFY,&icon))Shell_NotifyIconW(NIM_ADD,&icon);
     if(trayIcon)DestroyIcon(trayIcon);
 }
@@ -358,7 +359,7 @@ void PinSource(Op op) {
 void Quit() {
     if(busy&&updateRestartRequested)return;
     if(!LeaveTranslatorEditor()){updateRestartRequested=false;return;}
-    if(busy) { updateRestartRequested=false;Notice(L"请先结束当前截图或等待操作完成，再退出 zbox。 "); return; }
+    if(busy) { updateRestartRequested=false;Notice(L"请先结束当前截图或等待操作完成，再退出 ZBox。 "); return; }
     SaveHostWindow();
     Begin([updating=updateRestartRequested](Result& result){
         for(const auto& id:installedIDs){
@@ -394,11 +395,11 @@ void InstallHostUpdate();
 void OfferHostUpdate(){
     const auto version=Wide(availableUpdate->version);
     if(updateInApp){
-        if(ui::ConfirmReminder(mainWindow,{{L"发现新版本",L"zbox "+version+L" 已可用。升级完成后将自动重启。",availableUpdate->msi?L"Windows 可能要求管理员授权。":L"",L"立即升级",L"稍后再说"},
-                                          {L"Update available",L"zbox "+version+L" is available. It will restart after updating.",availableUpdate->msi?L"Windows may ask for administrator approval.":L"",L"Update now",L"Later"}},context))InstallHostUpdate();
+        if(ui::ConfirmReminder(mainWindow,{{L"发现新版本",L"ZBox "+version+L" 已可用。升级完成后将自动重启。",availableUpdate->msi?L"Windows 可能要求管理员授权。":L"",L"立即升级",L"稍后再说"},
+                                          {L"Update available",L"ZBox "+version+L" is available. It will restart after updating.",availableUpdate->msi?L"Windows may ask for administrator approval.":L"",L"Update now",L"Later"}},context))InstallHostUpdate();
     }else{
-        if(ui::ConfirmReminder(mainWindow,{{L"发现新版本",L"zbox "+version+L" 已可用，可前往发行页下载。",L"",L"打开发行页",L"稍后再说"},
-                                          {L"Update available",L"zbox "+version+L" is available on the release page.",L"",L"Open release page",L"Later"}},context))InstallHostUpdate();
+        if(ui::ConfirmReminder(mainWindow,{{L"发现新版本",L"ZBox "+version+L" 已可用，可前往发行页下载。",L"",L"打开发行页",L"稍后再说"},
+                                          {L"Update available",L"ZBox "+version+L" is available on the release page.",L"",L"Open release page",L"Later"}},context))InstallHostUpdate();
     }
 }
 void ScheduleHostUpdate(){
@@ -518,7 +519,6 @@ void OpenImported(const std::string& id){
         if(id==inputsource::ID&&!busy&&supervisor->Contains(id))Begin([id](Result& result){result.app=id;if(!CollectSession(id)){auto reply=supervisor->Call(id,"input-source.status",{},false,5000);RequireResult(reply);result.inputError=reply.result.values.at("lastError");}});
         return;
     }
-    if(id==recording::ID&&registeredApps.contains(id)&&registeredApps.at(id).enabled)ShowWindow(mainWindow,SW_HIDE);
     Begin([id](Result& result){
         result.app=id;
         EnsureSession(id);
@@ -829,6 +829,12 @@ LRESULT CALLBACK HostProc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
         if(msg==WM_COMMAND) {
             if(LOWORD(wp)==404){InstallHostUpdate();return 0;}
             if(HIWORD(wp)==BN_CLICKED&&LOWORD(wp)==FollowWechatButton){ToggleWechatPopover();return 0;}
+            if(HIWORD(wp)==BN_CLICKED&&(LOWORD(wp)==GiteeRepositoryButton||LOWORD(wp)==GitHubRepositoryButton)){
+                const auto url=LOWORD(wp)==GiteeRepositoryButton?L"https://gitee.com/zhidapro/zbox-win":L"https://github.com/zhidapro/zbox-win";
+                auto opened=ShellExecuteW(hwnd,L"open",url,nullptr,nullptr,SW_SHOWNORMAL);
+                if(reinterpret_cast<INT_PTR>(opened)<=32)Notice(context.english?L"Could not open the source repository.":L"无法打开源码仓库。");
+                return 0;
+            }
             if(HIWORD(wp)==BN_CLICKED&&LOWORD(wp)==MinimizeWindowButton){SendMessageW(hwnd,WM_SYSCOMMAND,SC_MINIMIZE,0);return 0;}
             if(HIWORD(wp)==BN_CLICKED&&LOWORD(wp)==CloseWindowButton){PostMessageW(hwnd,WM_CLOSE,0,0);return 0;}
             if(page==Statistics&&LOWORD(wp)>=800&&LOWORD(wp)<=805&&HIWORD(wp)==BN_CLICKED){usageRange=LOWORD(wp)-800;RenderPage();return 0;}
@@ -955,7 +961,7 @@ LRESULT CALLBACK HostProc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
             });return 0;}
             if(id==350){ToggleLightApp(importedID);return 0;}
             if(id==351){if(importedID=="official.layout")RunLayout("open");else if(importedID==clipboard::ID)OpenClipboardPanel();else OpenImported(importedID);return 0;}
-            if(id>=500&&id<=502&&HIWORD(wp)==CBN_SELCHANGE){auto index=SendMessageW(reinterpret_cast<HWND>(lp),CB_GETCURSEL,0,0);auto next=preferences;const char* skins[]={"clear-sky","warm-workbench","rose-white","lavender","minimal","classic"};const char* themes[]={"system","light","dark"};const char* languages[]={"auto","zh-CN","en"};if(index<0||index>=(id==500?6:3))return 0;if(id==500)next.skin=skins[index];else if(id==501)next.theme=themes[index];else next.language=languages[index];SaveHostPreferences(dataRoot,next);preferences=std::move(next);context=ui::ContextFromValues(RuntimeContext());palette=ui::Colors(context);SetWindowTextW(hwnd,L"zbox");ui::ThemeWindow(hwnd,context);StyleUpdateDialog();RenderPage();Begin([](Result& result){for(const auto& id:installedIDs)if(supervisor->Contains(id)&&!CollectSession(id))supervisor->UpdateContext(id,RuntimeContext(id));result.status=L"外观与语言已保存";});return 0;}
+            if(id>=500&&id<=502&&HIWORD(wp)==CBN_SELCHANGE){auto index=SendMessageW(reinterpret_cast<HWND>(lp),CB_GETCURSEL,0,0);auto next=preferences;const char* skins[]={"clear-sky","warm-workbench","rose-white","lavender","minimal","classic"};const char* themes[]={"system","light","dark"};const char* languages[]={"auto","zh-CN","en"};if(index<0||index>=(id==500?6:3))return 0;if(id==500)next.skin=skins[index];else if(id==501)next.theme=themes[index];else next.language=languages[index];SaveHostPreferences(dataRoot,next);preferences=std::move(next);context=ui::ContextFromValues(RuntimeContext());palette=ui::Colors(context);SetWindowTextW(hwnd,L"ZBox");ui::ThemeWindow(hwnd,context);StyleUpdateDialog();RenderPage();Begin([](Result& result){for(const auto& id:installedIDs)if(supervisor->Contains(id)&&!CollectSession(id))supervisor->UpdateContext(id,RuntimeContext(id));result.status=L"外观与语言已保存";});return 0;}
             if((id>=510&&id<=515&&HIWORD(wp)==CBN_SELCHANGE)||id==344||id==345||id==346){auto values=ReadLightAppSettings(dataRoot,"official.screenshot");
                 if(id>=510&&id<=515){int index=static_cast<int>(SendMessageW(reinterpret_cast<HWND>(lp),CB_GETCURSEL,0,0));if(index<0)return 0;if(id==510)values["showToolbarHint"]=index==0?"true":"false";if(id==511){const char* options[]={"0","8","16","24","32","48","64","100","200"};if(index>=9)return 0;values["cornerRadius"]=options[index];values.erase("radiusOverride");}if(id>=512&&id<=515){const char* keys[]={"paddingTop","paddingRight","paddingBottom","paddingLeft"};const char* options[]={"0","16","32","64","96","128","200","500"};if(index>=8)return 0;values[keys[id-512]]=options[index];}}
                 if(id==344){auto path=PickImage(hwnd);if(path.empty())return 0;auto image=LoadImageFile(path);if(image.width<1920||image.height<1080){
@@ -1022,7 +1028,7 @@ LRESULT CALLBACK HostProc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
                 SaveHostPreferences(dataRoot,next);preferences=std::move(next);
                 toggleValues[id]=preferences.menuBar;Tray(preferences.menuBar||hiddenToTray);InvalidateRect(reinterpret_cast<HWND>(lp),nullptr,FALSE);return 0;
             }
-            if(id==302) {if(PortableHost)return 0;try{if(!loginStartupAvailable) throw std::runtime_error("autostart_unavailable");SetAutostart(HKEY_CURRENT_USER,StartupRegistryPath,StartupCommand(),!loginStartup,StartupCommand(true));loginStartup=ReadLoginStartup();toggleValues[id]=loginStartup;SetWindowTextW(reinterpret_cast<HWND>(lp),AutostartLabel(context.english,true,loginStartup));InvalidateRect(reinterpret_cast<HWND>(lp),nullptr,FALSE);}catch(const std::exception&){try{loginStartup=ReadLoginStartup();loginStartupAvailable=true;}catch(const std::exception&){loginStartupAvailable=false;}toggleValues[id]=loginStartup;SetWindowTextW(reinterpret_cast<HWND>(lp),AutostartLabel(context.english,loginStartupAvailable,loginStartup));InvalidateRect(reinterpret_cast<HWND>(lp),nullptr,FALSE);Notice(context.english?L"Could not change startup. Check permissions and any existing zbox startup entry.":L"无法更改登录启动，请检查权限或已有的 zbox 启动项。");}return 0;}
+            if(id==302) {if(PortableHost)return 0;try{if(!loginStartupAvailable) throw std::runtime_error("autostart_unavailable");SetAutostart(HKEY_CURRENT_USER,StartupRegistryPath,StartupCommand(),!loginStartup,StartupCommand(true));loginStartup=ReadLoginStartup();toggleValues[id]=loginStartup;SetWindowTextW(reinterpret_cast<HWND>(lp),AutostartLabel(context.english,true,loginStartup));InvalidateRect(reinterpret_cast<HWND>(lp),nullptr,FALSE);}catch(const std::exception&){try{loginStartup=ReadLoginStartup();loginStartupAvailable=true;}catch(const std::exception&){loginStartupAvailable=false;}toggleValues[id]=loginStartup;SetWindowTextW(reinterpret_cast<HWND>(lp),AutostartLabel(context.english,loginStartupAvailable,loginStartup));InvalidateRect(reinterpret_cast<HWND>(lp),nullptr,FALSE);Notice(context.english?L"Could not change startup. Check permissions and any existing ZBox startup entry.":L"无法更改登录启动，请检查权限或已有的 ZBox 启动项。");}return 0;}
             if(id==310) {ToggleLightApp("official.screenshot");return 0;}
             if(id>=311&&id<=313) { Capture(id==311?CaptureMode::Region:id==312?CaptureMode::Window:CaptureMode::Monitor); return 0; }
             if(id==320) {ToggleLightApp("official.pin");return 0;}
@@ -1075,7 +1081,7 @@ LRESULT CALLBACK HostProc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
                 Relayout();
                 if(availableUpdate){
                     if(manual||(newVersion&&!busy&&IsWindowVisible(hwnd)&&!IsIconic(hwnd)&&IsWindowEnabled(hwnd)))OfferHostUpdate();
-                }else if(manual)ShowUpdateNotice(L"当前已是最新版本。",L"zbox is up to date.");
+                }else if(manual)ShowUpdateNotice(L"当前已是最新版本。",L"ZBox is up to date.");
             }return 0;
         }
         if(msg==RecordingSettingsRefresh){if(page==ImportedSettings&&importedID==recording::ID)RenderPage();return 0;}
@@ -1099,8 +1105,8 @@ LRESULT CALLBACK HostProc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
 int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int) {
     try {
         if(!updates::WindowsMeetsMinimum(ZBOX_MINIMUM_WINDOWS_VERSION)){
-            ui::ConfirmReminder(nullptr,{{L"系统版本过低",L"zbox 需要 Windows 10 22H2（内部版本 19045）或更高版本。",L"",L"",L"退出"},
-                {L"Unsupported Windows version",L"zbox requires Windows 10 22H2 (build 19045) or later.",L"",L"",L"Exit"}},{});
+            ui::ConfirmReminder(nullptr,{{L"系统版本过低",L"ZBox 需要 Windows 10 22H2（内部版本 19045）或更高版本。",L"",L"",L"退出"},
+                {L"Unsupported Windows version",L"ZBox requires Windows 10 22H2 (build 19045) or later.",L"",L"",L"Exit"}},{});
             return 1;
         }
         if(!PortableHost)vupdates::Startup();
@@ -1175,7 +1181,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int) {
         // Present the host and its native child controls as one buffered frame.
         hostNormalBounds=InitialHostBounds();
         const auto bounds=hostNormalBounds;
-        auto hwnd=CreateWindowExW(WS_EX_COMPOSITED,cls.lpszClassName,L"zbox",
+        auto hwnd=CreateWindowExW(WS_EX_COMPOSITED,cls.lpszClassName,L"ZBox",
             WS_OVERLAPPEDWINDOW|WS_CLIPCHILDREN|(hostMaximized?WS_MAXIMIZE:0),
             bounds.left,bounds.top,bounds.right-bounds.left,bounds.bottom-bounds.top,nullptr,nullptr,instance,nullptr);
         Check(hwnd!=nullptr,"Host window");trackHostWindow=true;
@@ -1192,5 +1198,5 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int) {
         if(!initialized->firstUse)PostMessageW(hwnd,WM_APP+16,0,0);
         if(!previewMode){CheckHostUpdate(false);SetTimer(hwnd,81,6*60*60*1000,nullptr);}auto result=HostMessageLoop();if(layoutHook)UnhookWinEvent(layoutHook); ui::ClearImages(); DeleteObject(font); return result;
     }catch(const FormalRootError& error){ui::ConfirmReminder(nullptr,{{L"启动未完成",L"当前数据目录无法打开，已有数据已保留。",Wide(error.what()),L"",L"退出"},{L"Startup incomplete",L"The current data folder could not be opened. Existing data is kept.",Wide(error.what()),L"",L"Exit"}},{});return 1;}
-    catch(const std::exception& error) {ui::ConfirmReminder(nullptr,{{L"启动未完成",L"暂时无法打开 zbox。",Wide(error.what()),L"",L"退出"},{L"Startup incomplete",L"zbox could not be opened.",Wide(error.what()),L"",L"Exit"}},{});return 1;}
+    catch(const std::exception& error) {ui::ConfirmReminder(nullptr,{{L"启动未完成",L"暂时无法打开 ZBox。",Wide(error.what()),L"",L"退出"},{L"Startup incomplete",L"ZBox could not be opened.",Wide(error.what()),L"",L"Exit"}},{});return 1;}
 }

@@ -93,8 +93,8 @@ void RenderOverlay(Display& display){
     if(chosen){
         auto r=region;
         OffsetRect(&r,-display.bounds.left,-display.bounds.top);
-        const int line=scale(2);
         if(picking){
+            const int line=scale(2);
             rect(r,0x03030303u);
             auto accent=theme.skin==ui::Skin::Minimal?ui::Colors(theme).accent:RGB(59,123,248);
             uint32_t blue=0xff000000u|(GetRValue(accent)<<16)|(GetGValue(accent)<<8)|GetBValue(accent);
@@ -126,11 +126,14 @@ void RenderOverlay(Display& display){
                 DeleteObject(rounded);
                 whiteText(std::to_wstring(countdown),badge,60);
             }
-        }else{
-            const int length=scale(14);
-            constexpr uint32_t red=0xb3b32d39u;
-            for(auto x:{r.left,r.right-length})for(auto y:{r.top,r.bottom-line})rect({x,y,x+length,y+line},red);
-            for(auto x:{r.left,r.right-line})for(auto y:{r.top,r.bottom-length})rect({x,y,x+line,y+length},red);
+        }else if(stage==Stage::Recording){
+            constexpr int line=2;
+            const auto accent=ui::Colors(theme).accent;
+            const uint32_t border=0xff000000u|(GetRValue(accent)<<16)|(GetGValue(accent)<<8)|GetBValue(accent);
+            rect({r.left,r.top,r.right,r.top+line},border);
+            rect({r.left,r.bottom-line,r.right,r.bottom},border);
+            rect({r.left,r.top,r.left+line,r.bottom},border);
+            rect({r.right-line,r.top,r.right,r.bottom},border);
         }
     }else if(stage==Stage::Selecting&&!selected){
         whiteText(Tr(L"拖动选择录屏范围 · Esc 取消",L"Drag to select a recording area · Esc to cancel"),

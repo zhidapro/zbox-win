@@ -233,8 +233,8 @@ void BuildDetails(int width,int height){
     const auto entry=std::string_view(app.homeEntry);
     std::vector<std::pair<std::wstring,std::wstring>> rows{
         {SettingsText(L"轻应用版本",L"App version"),Wide(manifest?manifest->version:app.bundledVersion)},
-        {SettingsText(L"兼容 zbox 版本",L"Compatible zbox versions"),DetailVersionRange(minimum,maximum)},
-        {SettingsText(L"当前 zbox",L"Current zbox"),Wide(WindowsHost.version)+L" · "+
+        {SettingsText(L"兼容 ZBox 版本",L"Compatible ZBox versions"),DetailVersionRange(minimum,maximum)},
+        {SettingsText(L"当前 ZBox",L"Current ZBox"),Wide(WindowsHost.version)+L" · "+
             (compatible?SettingsText(L"兼容",L"Compatible"):SettingsText(L"不兼容",L"Incompatible"))},
         {SettingsText(L"支持平台",L"Supported platforms"),platforms},
         {SettingsText(L"运行方式",L"Runtime"),web
@@ -274,8 +274,8 @@ void BuildDetails(int width,int height){
     if(manifest){for(const auto& action:manifest->actions)addAction(action.id,Wide(action.title),action.requiresUI);}
     else{for(const auto& action:app.actions)addAction(action.id,action.title,action.requiresUI);}
     notice(SettingsText(
-        L"内置轻应用随 zbox 自动升级，保留启停状态和业务数据。系统权限按实际功能请求。",
-        L"Built-in light apps update automatically with zbox and keep their enabled states and data. System permissions are requested as needed."));
+        L"内置轻应用随 ZBox 自动升级，保留启停状态和业务数据。系统权限按实际功能请求。",
+        L"Built-in light apps update automatically with ZBox and keep their enabled states and data. System permissions are requested as needed."));
     settingsHeight=y+24;
     ScrollSettings(scrollY);
 }

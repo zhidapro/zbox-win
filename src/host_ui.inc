@@ -59,6 +59,11 @@ std::map<HWND,bool> hovered;
 HWND hoveredDetailsLink{};
 int catalogLinkWidth=0;
 RECT CatalogLinkBounds(int height){return {15,height-43,15+catalogLinkWidth,height-15};}
+constexpr int FooterLeft=16,FooterRight=196,FooterBottom=23;
+constexpr int FooterRowHeight=32,FooterIconSize=15,FooterLinkSize=28,FooterLinkGap=4;
+int footerLinksX=0;
+int FooterTop(int height){return height-FooterBottom-3*FooterRowHeight;}
+const wchar_t* FooterRepositoryLabel(){return context.english?L"Repositories:":L"代码仓库：";}
 struct HomeEntry {
     int id;
     std::wstring name,english,stableID;
@@ -413,7 +418,7 @@ HWND Add(int id,const wchar_t* label,int x,int y,int w,int h,DWORD style=BS_OWNE
     SetWindowSubclass(hwnd,IconButtonProc,2,0);
     if(parent && parent==settingsPane) paneControls.push_back({hwnd,y});
     const auto* homeApp=HomeTileAppID(id);
-    if(id==207||id==208||id==FollowWechatButton||id==MinimizeWindowButton||id==CloseWindowButton||homeApp){if(!tooltips){tooltips=CreateWindowExW(WS_EX_TOPMOST,TOOLTIPS_CLASSW,nullptr,WS_POPUP|TTS_ALWAYSTIP|TTS_NOPREFIX,CW_USEDEFAULT,CW_USEDEFAULT,CW_USEDEFAULT,CW_USEDEFAULT,mainWindow,nullptr,GetModuleHandleW(nullptr),nullptr);SendMessageW(tooltips,TTM_SETMAXTIPWIDTH,0,Scale(mainWindow,360));}auto& tip=tooltipText[hwnd];tip=id==FollowWechatButton?(context.english?L"Show the WeChat QR code":L"显示公众号二维码"):translated;if(homeApp)tip+=L" · "+HomeShortcut(homeApp);TOOLINFOW tool{sizeof(tool)};tool.uFlags=TTF_IDISHWND|TTF_SUBCLASS;tool.hwnd=mainWindow;tool.uId=reinterpret_cast<UINT_PTR>(hwnd);tool.lpszText=tip.data();SendMessageW(tooltips,TTM_ADDTOOL,0,reinterpret_cast<LPARAM>(&tool));}
+    if(id==207||id==208||id==404||id==FollowWechatButton||id==GiteeRepositoryButton||id==GitHubRepositoryButton||id==MinimizeWindowButton||id==CloseWindowButton||homeApp){if(!tooltips){tooltips=CreateWindowExW(WS_EX_TOPMOST,TOOLTIPS_CLASSW,nullptr,WS_POPUP|TTS_ALWAYSTIP|TTS_NOPREFIX,CW_USEDEFAULT,CW_USEDEFAULT,CW_USEDEFAULT,CW_USEDEFAULT,mainWindow,nullptr,GetModuleHandleW(nullptr),nullptr);SendMessageW(tooltips,TTM_SETMAXTIPWIDTH,0,Scale(mainWindow,360));}auto& tip=tooltipText[hwnd];tip=id==FollowWechatButton?(context.english?L"Show the WeChat QR code":L"显示公众号二维码"):translated;if(homeApp)tip+=L" · "+HomeShortcut(homeApp);TOOLINFOW tool{sizeof(tool)};tool.uFlags=TTF_IDISHWND|TTF_SUBCLASS;tool.hwnd=mainWindow;tool.uId=reinterpret_cast<UINT_PTR>(hwnd);tool.lpszText=tip.data();SendMessageW(tooltips,TTM_ADDTOOL,0,reinterpret_cast<LPARAM>(&tool));}
     return hwnd;
 }
 bool ContainsText(const std::wstring& text,const std::wstring& term){return term.empty()||FindNLSStringEx(LOCALE_NAME_INVARIANT,FIND_FROMSTART|NORM_IGNORECASE,text.c_str(),static_cast<int>(text.size()),term.c_str(),static_cast<int>(term.size()),nullptr,nullptr,nullptr,0)>=0;}
@@ -591,12 +596,17 @@ void RenderPage() {
     statisticsPane=statisticsScrollBar=nullptr;
     homeEntries.clear();filteredHome.clear();
     RECT client; GetClientRect(mainWindow,&client); renderedClient={client.right,client.bottom};int width=MulDiv(client.right,96,GetDpiForWindow(mainWindow)),height=MulDiv(client.bottom,96,GetDpiForWindow(mainWindow))-44; contentRight=width-38;
+    const int footer=FooterTop(height),repoTop=footer+FooterRowHeight+(FooterRowHeight-FooterLinkSize)/2;
+    footerLinksX=FooterLeft+FooterIconSize+2*FooterLinkGap+CatalogLabel(FooterRepositoryLabel(),12).cx;
+    Add(FollowWechatButton,context.english?L"WeChat: AI造物说":L"公众号：AI造物说",FooterLeft,footer,140,FooterRowHeight);
+    Add(GiteeRepositoryButton,context.english?L"View source on Gitee":L"在 Gitee 查看源码",footerLinksX,repoTop,FooterLinkSize,FooterLinkSize);
+    Add(GitHubRepositoryButton,context.english?L"View source on GitHub":L"在 GitHub 查看源码",footerLinksX+FooterLinkSize+FooterLinkGap,repoTop,FooterLinkSize,FooterLinkSize);
     if(availableUpdate){
-        const auto label=HostUpdateActive()?(context.english?L"View":L"进度"):
-            !updateInstaller.empty()?(context.english?L"Retry":L"继续"):(context.english?L"Get it":L"下载");
-        Add(404,label,146,height-48,46,22);
+        const auto label=HostUpdateActive()?(context.english?L"View update progress":L"查看更新进度"):
+            !updateInstaller.empty()?(context.english?L"Resume update":L"继续更新"):
+            (context.english?L"Update to ZBox ":L"升级到 ZBox ")+Wide(availableUpdate->version);
+        Add(404,label.c_str(),FooterRight-FooterRowHeight,footer+2*FooterRowHeight,FooterRowHeight,FooterRowHeight);
     }
-    Add(FollowWechatButton,context.english?L"WeChat: AI造物说":L"公众号：AI造物说",15,height-77,178,28);
     Add(207,L"关于我们",width-156,-38,32,32);Add(208,L"通用设置",width-116,-38,32,32);
     Add(MinimizeWindowButton,L"最小化",width-80,-38,32,32);Add(CloseWindowButton,L"关闭窗口",width-44,-38,32,32);
     Add(200,L"首页",15,97,178,44);Add(201,L"发现",15,146,178,44);Add(206,L"统计",15,195,178,44);Add(202,L"我的",15,244,178,44);
@@ -758,8 +768,11 @@ void RelayoutIfResized(){
     auto place=[&](HWND child,int x,int y){
         if(child)SetWindowPos(child,nullptr,Scale(mainWindow,x),Scale(mainWindow,y),0,0,SWP_NOSIZE|SWP_NOACTIVATE|SWP_NOZORDER);
     };
-    place(GetDlgItem(mainWindow,404),146,height-48);
-    place(GetDlgItem(mainWindow,FollowWechatButton),15,height-77);
+    const int footer=FooterTop(height),repoTop=footer+FooterRowHeight+(FooterRowHeight-FooterLinkSize)/2;
+    place(GetDlgItem(mainWindow,FollowWechatButton),FooterLeft,footer);
+    place(GetDlgItem(mainWindow,GiteeRepositoryButton),footerLinksX,repoTop);
+    place(GetDlgItem(mainWindow,GitHubRepositoryButton),footerLinksX+FooterLinkSize+FooterLinkGap,repoTop);
+    place(GetDlgItem(mainWindow,404),FooterRight-FooterRowHeight,footer+2*FooterRowHeight);
     place(GetDlgItem(mainWindow,207),width-156,6);
     place(GetDlgItem(mainWindow,208),width-116,6);
     place(GetDlgItem(mainWindow,MinimizeWindowButton),width-80,6);
@@ -823,9 +836,20 @@ void DrawControl(const DRAWITEMSTRUCT& item) {
         ui::Icon(dc,glyph,R(12,(h-18)/2,30,(h+18)/2),false,solid,ink);
         T(dc,label,{37,0,w-12,h},14,ink,active);
     } else if(id==FollowWechatButton){
-        if(hover||down)buttonBox({0,0,w,h},palette.soft,6);
-        Glyph(dc,L"wechat",5,(h-15)/2,15);
-        T(dc,label,{28,0,w-6,h},12,palette.secondary);
+        if(down||((item.itemState&ODS_FOCUS)&&!(item.itemState&ODS_NOFOCUSRECT)))buttonBox({0,0,w,h},palette.soft,6);
+        const int iconY=(h-FooterIconSize)/2;
+        ui::Icon(dc,L"wechat",R(0,iconY,FooterIconSize,iconY+FooterIconSize),false,false,SidebarColors().muted);
+        T(dc,label,{FooterIconSize+FooterLinkGap,0,w-6,h},12,palette.secondary);
+    } else if(id==GiteeRepositoryButton||id==GitHubRepositoryButton){
+        if(hover||down)buttonBox({0,0,w,h},CatalogCanvas(),7);
+        const bool gitee=id==GiteeRepositoryButton,dark=ui::IsDark(context);
+        const auto tint=gitee?(dark?RGB(255,104,110):RGB(199,29,35)):
+            (dark?RGB(88,166,255):RGB(9,105,218));
+        ui::Image(dc,gitee?L"gitee":L"github",R((w-16)/2,(h-16)/2,(w+16)/2,(h+16)/2),tint);
+    } else if(id==404){
+        const bool enabled=IsWindowEnabled(item.hwndItem);
+        buttonBox({4,4,w-4,h-4},enabled?(down?CatalogColors().pressed:palette.accent):palette.soft,7);
+        ui::Icon(dc,L"download",R((w-14)/2,(h-14)/2,(w+14)/2,(h+14)/2),false,true,enabled?ui::PrimaryInk(context):palette.secondary);
     } else if(id==207||id==208||id==MinimizeWindowButton||id==CloseWindowButton){
         if(hover||down)buttonBox({0,0,w,h},palette.soft,6);
         if(id==MinimizeWindowButton)Fill(dc,R((w-10)/2,h/2,(w+10)/2,h/2+1),palette.secondary);
@@ -866,7 +890,7 @@ void DrawControl(const DRAWITEMSTRUCT& item) {
         if(lightApp){if(id>=800&&importedApps[id-800].icon)ui::ImageFile(dc,dataRoot/L"plugins"/Wide(app)/L"current"/ui::ManifestIcon(importedApps[id-800],context,hover),R(14,(h-36)/2,50,(h+36)/2));else CatalogIcon(dc,app,hover,R(14,(h-36)/2,50,(h+36)/2));}
         else {Box(dc,{14,(h-36)/2,50,(h+36)/2},palette.canvas,palette.line,9);Glyph(dc,id==203?L"settings":id==212?L"info":L"reply",22,(h-20)/2,20);}
         bool subtitle=true; T(dc,label,{64,subtitle?13:0,w-30,subtitle?39:h},14,palette.ink,true);
-        if(lightApp){auto state=registeredApps.find(app);T(dc,(context.english?L"Version ":L"版本 ")+(state!=registeredApps.end()?Wide(state->second.version):std::wstring{}),{64,39,w-32,65},12,palette.secondary);}else if(subtitle) T(dc,id==203?L"启动、后台运行、外观与语言":id==212?L"了解zbox":L"告诉我们你的问题与建议",{64,39,w-32,65},12,palette.secondary);
+        if(lightApp){auto state=registeredApps.find(app);T(dc,(context.english?L"Version ":L"版本 ")+(state!=registeredApps.end()?Wide(state->second.version):std::wstring{}),{64,39,w-32,65},12,palette.secondary);}else if(subtitle) T(dc,id==203?L"启动、后台运行、外观与语言":id==212?L"了解ZBox":L"告诉我们你的问题与建议",{64,39,w-32,65},12,palette.secondary);
         Glyph(dc,L"chevron",w-27,(h-16)/2,16);
     } else if(auto toggle=toggleValues.find(id);toggle!=toggleValues.end()){
         const bool on=toggle->second;
@@ -896,7 +920,7 @@ void DrawControl(const DRAWITEMSTRUCT& item) {
         CatalogLabel(label,13,dc,{0,0,w,h},chosen?CatalogColors().link:palette.secondary);
         return;
     } else {
-        bool enabled=IsWindowEnabled(item.hwndItem);bool primary=enabled&&(id==ReplyNew||id==ColorPickerStart||id==26000||id==404||id==311||id==314||id==321||id==331||id==281||id==360||id==592||id==24003); bool danger=id==324;
+        bool enabled=IsWindowEnabled(item.hwndItem);bool primary=enabled&&(id==ReplyNew||id==ColorPickerStart||id==26000||id==311||id==314||id==321||id==331||id==281||id==360||id==592||id==24003); bool danger=id==324;
         buttonBox({0,0,w,h},primary?palette.accent:hover?palette.soft:palette.canvas,7);
         T(dc,label,{6,0,w-6,h},12,primary?ui::PrimaryInk(context):!enabled?palette.secondary:danger?RGB(189,59,69):palette.ink,primary,DT_CENTER|DT_VCENTER|DT_SINGLELINE);
     }
@@ -904,13 +928,20 @@ void DrawControl(const DRAWITEMSTRUCT& item) {
 void Paint(HWND hwnd) {
     PAINTSTRUCT ps; auto dc=BeginPaint(hwnd,&ps); RECT rect; GetClientRect(hwnd,&rect); int height=MulDiv(rect.bottom,96,GetDpiForWindow(hwnd))-44;
     auto buffer=CreateCompatibleDC(dc); auto bitmap=CreateCompatibleBitmap(dc,std::max(1L,rect.right),std::max(1L,rect.bottom)); auto old=SelectObject(buffer,bitmap);
-    hostBackdrop.Draw(buffer,hwnd,hwnd,context);T(buffer,L"zbox",{0,0,MulDiv(rect.right,96,GetDpiForWindow(hwnd)),44},12,palette.secondary,false,DT_CENTER|DT_VCENTER|DT_SINGLELINE);Rule(buffer,0,43,MulDiv(rect.right,96,GetDpiForWindow(hwnd)));SetViewportOrgEx(buffer,0,Scale(hwnd,44),nullptr);Fill(buffer,R(207,0,208,height),palette.line);
-    ui::ImageFile(buffer,ExeDirectory()/L"generated"/L"Brand"/((context.skin==ui::Skin::Minimal?Wide(ui::IconSkin(context)):ui::IsDark(context)?std::wstring(L"classic"):context.skin==ui::Skin::Warm?std::wstring(L"warm-workbench"):Wide(ui::IconSkin(context)))+L".png"),R(24,29,62,67)); T(buffer,L"zbox",{72,29,200,67},18,palette.ink,true);
-    Rule(buffer,15,height-87,193);Glyph(buffer,L"box",20,height-44,15);T(buffer,L"zbox "+Wide(WindowsHost.version),{43,height-51,132,height-23},12,palette.secondary);
+    hostBackdrop.Draw(buffer,hwnd,hwnd,context);T(buffer,L"ZBox",{0,0,MulDiv(rect.right,96,GetDpiForWindow(hwnd)),44},12,palette.secondary,false,DT_CENTER|DT_VCENTER|DT_SINGLELINE);Rule(buffer,0,43,MulDiv(rect.right,96,GetDpiForWindow(hwnd)));SetViewportOrgEx(buffer,0,Scale(hwnd,44),nullptr);Fill(buffer,R(207,0,208,height),palette.line);
+    ui::ImageFile(buffer,ExeDirectory()/L"generated"/L"Brand"/((context.skin==ui::Skin::Minimal?Wide(ui::IconSkin(context)):ui::IsDark(context)?std::wstring(L"classic"):context.skin==ui::Skin::Warm?std::wstring(L"warm-workbench"):Wide(ui::IconSkin(context)))+L".png"),R(24,29,62,67)); T(buffer,L"ZBox",{72,29,200,67},18,palette.ink,true);
+    const int footer=FooterTop(height),repoTop=footer+FooterRowHeight,versionTop=repoTop+FooterRowHeight;
+    const int iconY=(FooterRowHeight-FooterIconSize)/2;
+    const auto muted=SidebarColors().muted;
+    Rule(buffer,15,footer-17,193);
+    ui::Icon(buffer,L"folder",R(FooterLeft,repoTop+iconY,FooterLeft+FooterIconSize,repoTop+iconY+FooterIconSize),false,false,muted);
+    T(buffer,FooterRepositoryLabel(),{FooterLeft+FooterIconSize+FooterLinkGap,repoTop,footerLinksX-FooterLinkGap,versionTop},12,palette.secondary);
+    ui::Icon(buffer,L"box",R(FooterLeft,versionTop+iconY,FooterLeft+FooterIconSize,versionTop+iconY+FooterIconSize),false,false,muted);
+    T(buffer,L"ZBox "+Wide(WindowsHost.version),{FooterLeft+FooterIconSize+FooterLinkGap,versionTop,FooterRight-FooterRowHeight-6,versionTop+FooterRowHeight},12,palette.secondary,false,DT_LEFT|DT_VCENTER|DT_SINGLELINE|DT_END_ELLIPSIS);
     if(page!=Details&&page!=My){
         const wchar_t* titles[]={L"首页",L"发现",L"我的",L"通用设置",L"屏幕截图设置",L"贴图展示设置",L"关于我们",L"我要反馈",L"截屏贴图设置"}; int titleY=(page>=3&&page!=Statistics)?84:31;
         T(buffer,page==Statistics?std::wstring(L"统计"):page==ImportedSettings?UsageName(importedID)+(context.english?L" settings":L"设置"):page==CaptureSettings?SettingsText(L"屏幕截图设置",L"Screenshot settings"):page==PinSettings?SettingsText(L"贴图展示设置",L"Pinned image settings"):page==CapturePinSettings?SettingsText(L"截屏贴图设置",L"Capture and pin settings"):titles[page],{246,titleY,contentRight,titleY+42},27,palette.ink,true);
-        const wchar_t* descriptions[]={L"单击图标打开轻应用，拖动可调整顺序。",L"查看轻应用详情与启停状态。",L"管理你的轻应用，把工具调成顺手的样子。",L"按你的习惯，调整工作方式。",L"随手截取，清晰表达。",L"把参考留在视线里。",L"让小工具，成为日常工作里的好帮手。",L"你的每一条反馈，都帮助 zbox 更顺手。",L"管理轻应用的使用方式。"};
+        const wchar_t* descriptions[]={L"单击图标打开轻应用，拖动可调整顺序。",L"查看轻应用详情与启停状态。",L"管理你的轻应用，把工具调成顺手的样子。",L"按你的习惯，调整工作方式。",L"随手截取，清晰表达。",L"把参考留在视线里。",L"让小工具，成为日常工作里的好帮手。",L"你的每一条反馈，都帮助 ZBox 更顺手。",L"管理轻应用的使用方式。"};
         T(buffer,page==Statistics?(context.english?L"See how often and how long you use your tools.":L"查看轻应用的使用次数、窗口时长和最近使用。"):page==ImportedSettings?SettingsText(L"管理轻应用的使用方式。",L"Manage how you use this light app."):page==CapturePinSettings?SettingsText(L"管理轻应用的使用方式。",L"Manage how you use this light app."):std::wstring(descriptions[page]),{246,titleY+47,contentRight,titleY+72},13,palette.secondary);
     }
     if(page==Home&&!homeResults)T(buffer,query.empty()?SettingsText(L"暂无已启用的轻应用，可前往发现页启用。",L"No enabled light apps. Go to Discover to enable one."):L"没有找到相关轻应用，请尝试其他关键词。",{246,121,contentRight,171},13,palette.secondary,false,DT_WORDBREAK);
@@ -930,7 +961,7 @@ void Paint(HWND hwnd) {
         }
     }
     if(page==Feedback) {
-        int end=std::min(contentRight,1046);Box(buffer,{246,174,end,620});T(buffer,L"一起让 zbox 更好用",{272,188,end-26,216},18,palette.ink,true);T(buffer,L"反馈类型",{272,220,end-26,244},13);T(buffer,L"问题描述 · 必填",{272,276,end-26,302},13);Box(buffer,{266,302,end-20,464},palette.surface,palette.line,7);T(buffer,L"联系方式 · 选填",{272,470,end-26,496},13);Box(buffer,{266,500,end-20,542},palette.surface,palette.line,7);T(buffer,L"反馈渠道尚未接入，草稿仅保存到本机。",{272,560,end-190,606},12,palette.secondary,false,DT_WORDBREAK);
+        int end=std::min(contentRight,1046);Box(buffer,{246,174,end,620});T(buffer,L"一起让 ZBox 更好用",{272,188,end-26,216},18,palette.ink,true);T(buffer,L"反馈类型",{272,220,end-26,244},13);T(buffer,L"问题描述 · 必填",{272,276,end-26,302},13);Box(buffer,{266,302,end-20,464},palette.surface,palette.line,7);T(buffer,L"联系方式 · 选填",{272,470,end-26,496},13);Box(buffer,{266,500,end-20,542},palette.surface,palette.line,7);T(buffer,L"反馈渠道尚未接入，草稿仅保存到本机。",{272,560,end-190,606},12,palette.secondary,false,DT_WORDBREAK);
     }
     if((page>=3&&page<=5)||page==CapturePinSettings||page==ImportedSettings||page==Discover||page==Home) {
         int sy=page==Discover||page==Home?32:100; Box(buffer,{contentRight-220,sy,contentRight,sy+30},palette.surface,palette.line,7); Glyph(buffer,L"search",contentRight-212,sy+7,16);

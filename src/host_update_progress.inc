@@ -19,7 +19,7 @@ void RefreshUpdateDialog(){
     const bool en=context.english;
     const auto percent=updateProgress.load();
     std::wstring statusText;
-    if(!updateDownloading)statusText=en?L"Preparing to install and restart zbox…":L"正在准备安装并重启 zbox…";
+    if(!updateDownloading)statusText=en?L"Preparing to install and restart ZBox…":L"正在准备安装并重启 ZBox…";
     else if(cancelUpdate)statusText=en?L"Cancelling download…":L"正在取消下载…";
     else if(percent==100)statusText=en?L"Verifying the download…":L"正在校验下载包…";
     else {
@@ -32,7 +32,7 @@ void RefreshUpdateDialog(){
         GetWindowTextW(item,previous,ARRAYSIZE(previous));
         if(value!=previous)SetWindowTextW(item,value.c_str());
     };
-    setText(IDC_UPDATE_TITLE,(en?L"Updating zbox ":L"正在升级 zbox ")+Wide(availableUpdate->version));
+    setText(IDC_UPDATE_TITLE,(en?L"Updating ZBox ":L"正在升级 ZBox ")+Wide(availableUpdate->version));
     setText(IDC_UPDATE_STATUS,statusText);
     setText(IDOK,en?L"Run in background":L"后台更新");
     setText(IDC_CANCEL_DOWNLOAD,en?L"Cancel download":L"取消下载");

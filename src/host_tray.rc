@@ -2,6 +2,8 @@
 #include "host_tray_resource.h"
 ZBOX_TRAY_ICON_ID ICON ZBOX_TRAY_ICON
 UI_WECHAT_MUTED RCDATA "../resources/wechat-muted.png"
+UI_GITEE RCDATA "../resources/gitee.png"
+UI_GITHUB RCDATA "../resources/github.png"
 
 IDD_UPDATE_PROGRESS DIALOGEX 0, 0, 240, 82
 STYLE DS_SETFONT | WS_POPUP

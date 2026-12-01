@@ -66,3 +66,6 @@ Windows 版内置 18 款轻应用。点击截图可查看大图。 [macOS 版轻
 微信扫码或搜索公众号「**AI造物说**」，获取 ZBox 更新和使用技巧。
 
 <img src="assets/visual-identity/brand/about-wechat.png" alt="微信公众号 AI造物说 二维码" width="540">
+
+## 赞赏与支持
+精神支持：点亮右上角 Star 星标 ，关注公众号 AI造物说

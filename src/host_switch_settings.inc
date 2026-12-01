@@ -3,7 +3,7 @@
         group(L"基础设置",L"Basic settings",L"管理应用快切的启用状态与使用偏好。",L"Manage App switch and its preferences.");
         row(L"启用轻应用",L"Enable light app",L"停用后释放快捷键与监听，保留已保存的设置。",L"Disabling releases shortcuts and listeners. Saved settings are kept.",138,[&](int x,int top){CopyAt(enabled?SettingsText(L"已启用",L"Enabled"):SettingsText(L"已停用",L"Disabled"),x,top,x+86,32,11,palette.secondary);toggle(350,enabled,L"启用轻应用",L"Enable light app")(x+98,top);});
         sub(L"使用方式",L"Usage");row(L"使用方式",L"Usage",L"为每个应用配置独立快捷键；应用未运行时启动，已运行时请求激活最近窗口。",L"Assign a shortcut to each app. Launch apps or activate their recent window.",110,badge(L"应用独立快捷键",L"Per-app shortcuts"));
-        if(installed){sub(L"版本与兼容性",L"Version & compatibility");auto version=Wide(state->second.version)+L" · zbox ≥ 0.1.0";row(L"轻应用版本",L"App version",version.c_str(),version.c_str(),70,badge(L"原生",L"Native"));}
+        if(installed){sub(L"版本与兼容性",L"Version & compatibility");auto version=Wide(state->second.version)+L" · ZBox ≥ 0.1.0";row(L"轻应用版本",L"App version",version.c_str(),version.c_str(),70,badge(L"原生",L"Native"));}
         closePanel();
         bool groupMatch=ContainsText(L"应用快捷键 App shortcuts",query);std::vector<size_t> matches;for(size_t i=0;i<switchTargets.size();++i)if(groupMatch||ContainsText(Wide(switchTargets[i].name+" "+switchTargets[i].path),query))matches.push_back(i);
         if(query.empty()||groupMatch||!matches.empty()){

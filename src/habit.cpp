@@ -435,7 +435,7 @@ void PaintMain(HWND window,HDC dc){
         const int y=client.bottom-Scale(window,20);
         ui::Box(dc,{Scale(window,24),y,Scale(window,30),y+Scale(window,6)},dot,dot,Scale(window,3));
         Text(dc,status,{Scale(window,38),client.bottom-Scale(window,31),client.right-Scale(window,320),client.bottom-Scale(window,3)},11,p.secondary);
-        Text(dc,Tr(L"本地保存 · 跟随 zbox 外观",L"Saved locally · Follows zbox appearance"),
+        Text(dc,Tr(L"本地保存 · 跟随 ZBox 外观",L"Saved locally · Follows ZBox appearance"),
             {client.right-Scale(window,340),client.bottom-Scale(window,31),client.right-Scale(window,24),client.bottom-Scale(window,3)},
             11,p.secondary,false,DT_RIGHT|DT_VCENTER|DT_SINGLELINE);
     }

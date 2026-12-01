@@ -1,7 +1,7 @@
 param([Parameter(Mandatory=$true)][string]$BuildDirectory)
 $ErrorActionPreference='Stop'
 $root=Split-Path $PSScriptRoot -Parent
-$manifest=[ordered]@{schemaVersion=2;id='official.recording';name='任意录屏';version='1.0.11';hostProtocol=1;minimumHostVersion='0.1.0';platforms=@('windows-x86_64');runtime='native';entry='zbox-recording.exe';icon='icon.png';hoverIcon='icon-hover.png';appearanceIcons=[ordered]@{};capabilities=@('screen.capture','audio.capture','camera.capture','keyboard.observe');preparesClose=$true;actions=@()}
+$manifest=[ordered]@{schemaVersion=2;id='official.recording';name='任意录屏';version='1.0.12';hostProtocol=1;minimumHostVersion='0.1.0';platforms=@('windows-x86_64');runtime='native';entry='zbox-recording.exe';icon='icon.png';hoverIcon='icon-hover.png';appearanceIcons=[ordered]@{};capabilities=@('screen.capture','audio.capture','camera.capture','keyboard.observe');preparesClose=$true;actions=@()}
 foreach($action in @('open','recording.stop')){$manifest.actions+=,[ordered]@{id=$action;title=$action;input=[ordered]@{};output=[ordered]@{state='Recording state'};requiresUI=$true;agentCallable=$false}}
 $files=@();$files+=,@($manifest.entry,(Join-Path $BuildDirectory $manifest.entry))
 foreach($skin in @('clear-sky','rose-white','lavender','minimal','minimal-dark')){$manifest.appearanceIcons[$skin]=[ordered]@{icon="$skin/icon.png";hoverIcon="$skin/icon-hover.png"};foreach($suffix in @('','-hover')){$files+=,@(("$skin/icon$suffix.png"),(Join-Path $root "assets/visual-identity/tools/$skin/recording$suffix-1024.png"))}}

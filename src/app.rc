@@ -19,11 +19,11 @@ BEGIN
   BLOCK "040904B0"
   BEGIN
 #ifdef ZBOX_HOST_RESOURCE
-   VALUE "ProductName", "zbox\0"
-   VALUE "FileDescription", "zbox\0"
+   VALUE "ProductName", "ZBox\0"
+   VALUE "FileDescription", "ZBox\0"
    VALUE "CompanyName", ZBOX_PUBLISHER "\0"
 #else
-   VALUE "ProductName", "zbox\0"
+   VALUE "ProductName", "ZBox\0"
 #endif
    VALUE "FileVersion", ZBOX_HOST_VERSION "\0"
    VALUE "ProductVersion", ZBOX_HOST_VERSION "\0"

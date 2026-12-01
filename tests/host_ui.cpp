@@ -548,7 +548,7 @@ int wmain(int argc,wchar_t** argv){
             for(int language:{1,2}){
                 Command(window,203);Choose(window,502,language);Command(window,207);Ready(window,204);
                 wchar_t title[64]{};GetWindowTextW(window,title,64);
-                Require(std::wstring_view(title)==L"zbox","lowercase host brand");
+                Require(std::wstring_view(title)==L"ZBox","host window uses the ZBox brand");
                 std::vector<RECT> fields;
                 HWND field=nullptr;
                 while((field=FindWindowExW(window,field,L"EDIT",nullptr))){
@@ -576,7 +576,14 @@ int wmain(int argc,wchar_t** argv){
                 Require(frame.right-frame.left==client.right&&frame.bottom-frame.top==client.bottom,"update dialog has no nonclient border");
             };
             RECT button{};GetWindowRect(Control(window,404),&button);
-            Require(button.right-button.left==Scale(window,46)&&button.bottom-button.top==Scale(window,22),"compact update button");
+            Require(button.right-button.left==Scale(window,32)&&button.bottom-button.top==Scale(window,32),"compact square update button");
+            RECT wechat{},gitee{},github{};
+            Require(GetWindowRect(Control(window,209),&wechat)&&GetWindowRect(Control(window,218),&gitee)&&
+                    GetWindowRect(Control(window,219),&github),"sidebar footer buttons are available");
+            Require(wechat.bottom<=gitee.top&&gitee.top==github.top&&gitee.bottom==github.bottom&&
+                    gitee.right<github.left&&github.bottom<=button.top&&gitee.left>wechat.left&&github.right<=button.right,
+                    "WeChat, the repository buttons and the updater occupy three separate footer rows");
+            std::cout<<"SIDEBAR_FOOTER_DPI "<<GetDpiForWindow(window)<<'\n';
             Command(window,403);
             auto offer=Await(host->pid,ui::RecoveryWindowClass);requireBorderless(offer);
             Shot(offer,root/L"update-offer.png");
@@ -605,6 +612,7 @@ int wmain(int argc,wchar_t** argv){
             wchar_t caption[96]{};
             GetWindowTextW(dialog,caption,ARRAYSIZE(caption));
             Require(std::wstring_view(caption)==L"Software update","open progress follows the host language");
+            Shot(window,root/L"footer-en-dark.png");
             Shot(dialog,root/L"update-progress-en-dark.png");
             PostMessageW(GetDlgItem(dialog,IDOK),WM_KEYDOWN,VK_ESCAPE,0);
             Wait([&]{return !IsWindow(dialog);},"Escape backgrounds the update");

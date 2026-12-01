@@ -2,6 +2,8 @@
 
 The root MIT license applies to zbox-owned material. Third-party components retain their original license terms and copyright notices.
 
+The source repository buttons use Gitee and GitHub artwork from [Simple Icons](https://simpleicons.org/). The marks belong to their respective owners.
+
 | Component | License | Included notice or build source |
 | --- | --- | --- |
 | yyjson 0.13.0 | MIT | [LICENSE](third_party/yyjson/LICENSE), [source revision](third_party/yyjson/README.md) |

@@ -20,14 +20,14 @@
 
 ## 从空目录打包
 
-1. 按 Skill 清理上一次打包的可重建文件。在 `.artifacts/` 下为本次准备空的 build、stage、Velopack 原始输出、安装器资源和成品候选目录。把版本比较用的旧包、许可配置、说明源文件和验收日志放在这些生成目录之外。
+1. 按 Skill 直接清理历次打包构建文件、旧交付附件及配套校验文件，无需备份。可以用旧 `SHA256SUMS.txt` 识别正式发行附件，用 `.zip.sha256` 识别独立便携包及其校验文件。在 `.artifacts/` 下为本次准备空的 build、stage、Velopack 原始输出、安装器资源和成品候选目录。把版本比较用的旧包、许可配置、说明源文件和验收日志放在这些生成目录之外。
 2. 通过 Gitee API 核对上一正式发行的实际标签及附件，下载并校验 Full、Setup 和 MSI。保存 Full 的 `lib/app/Bundled/*.zhplugin`，用于暂存完成后的逐包比较。宿主版本高于该发行版。
 3. 用目标 `zbox-win` 源码执行 `./scripts/build.ps1 -Configuration Release -SkipTests -BuildDirectory '<build>' -Target @('zbox-host','zbox-updater','zbox-msi-data-guard')`。安装版使用普通构建（`ZBOX_PORTABLE_BUILD=OFF`）。用构建缓存里的 CMake 执行 `cmake --install <build> --prefix <stage>`，保留 `zBox.exe` 兼容启动器、更新助手、Web 容器、轻应用、品牌资源和许可。按[便携打包指南](../../../../docs/packaging.md)校验并补入录屏 FFmpeg 对应源码。逐包核对暂存区与基线。相同轻应用版本必须使用字节一致的归档。包内容变更或无法沿用原归档时，更新独立补丁版本，重新从空目录构建。带签名构建使用已有受信的发布者配置，保持旧客户端的信任策略。
 4. 查找项目的 Velopack 打包入口。本机验证过的历史工具位于相邻的 `../zhida-tools`，其 `scripts/package-velopack.ps1` 是 0.1.38 套件的编排参考。该脚本默认构建自己的 `windows/` 源码且重置自己的产物目录。当前仓库没有等价入口时，在本次空工作目录复用其 Velopack、安装器资源、MSI 后处理与验收脚本，明确传入本次构建、暂存和输出路径。应用内容一律来自第 3 步的目标 checkout，校验轻应用列表时以当前 `resources/catalog.json` 为准。若工具或版本缺失，查找原正式发布工具，记录具体阻塞。
 5. 用与目标 `third_party/velopack-sdk.json` 一致的 Velopack CLI。使用历史工具目录中的已锁定工具时，从该目录运行 `dotnet tool restore`，再调用 `dotnet tool run vpk -- pack`。将构建、文档和所有产物路径传为绝对路径。已发布套件的参数为 `--packId com.zhidapro.zBox --packTitle zbox --mainExe zbox-host.exe --channel win --delta None --msi --instLocation Either --framework webview2`。从目标源码取 `--packVersion`、`--msiVersion` 和 `--runtime win<minimum>-x64`，三段版本须适配 MSI 字段，最低系统版本来自 `installer/minimum-windows-version.txt`。使用第 3 步暂存目录作为 `--packDir`，空工具输出目录作为 `--outputDir`。用历史 `generate-installer-assets.ps1` 的 `-IconPath` 和 `-OutputDirectory` 指向本次安装器图标及资源目录，沿用 Setup 动画、MSI 图形资源和发布说明参数。
 6. 用历史 `finalize-installer-msi.ps1` 的 `-Path`、`-DialogBitmapPath`、`-DataGuardPath` 指向本次 MSI、MSI 对话框位图和本次构建的 `zbox-msi-data-guard.dll`，在签名之前完成 MSI 数据保护处理。校验 `ProductName=zBox`、`RustAppVersion=<version>`、`UpgradeCode={FBDFB917-DF1D-5BD8-AC84-C46857A941BF}`、内嵌 CAB、安装范围、最低系统限制和升级关系。确认只清理安装载荷，且数据保护动作包围 `RemoveExistingProducts`。合同细节见[宿主 MSI 校验](../../../../src/host_update.cpp)和[MSI 数据保护](../../../../installer/msi_data_guard.cpp)。
 7. 将本次输出重命名为附件表中的文件名，同步 `releases.win.json` 的 `FileName` 和 `assets.win.json` 的 `RelativeFileName`。更新清单只列当前版本的一个 `Full`，以及签名模式匹配的 `Catalog`。核对 `PackageId`、`Version`、`MinimumSystemVersion`、实际长度、SHA-1 和 SHA-256。写入构建元数据和说明，记录实际构建来源及未提交的源码改动，按最终字节生成 `SHA256SUMS.txt`，每行使用小写 SHA-256、两个空格和精确文件名。候选目录只包含附件表所列文件及需要的签名 `.cat` 文件。
-8. 候选通过静态校验后，将整套附件平铺到 `dist/` 根目录。交付前按 Windows 文件名大小写不敏感的规则检查冲突。若同名文件字节不同，先将旧文件及配套校验文件备份到 `dist/` 外的 `.artifacts/`。冲突文件属于上一套正式发行时，按旧的 `SHA256SUMS.txt` 一并备份旧套件。同版本独立便携 ZIP 与正式发行 ZIP 会发生同名冲突，备份独立 ZIP 时同时备份它的 `.zip.sha256`。按附件表逐项读回根目录文件，复验八条 SHA-256 记录及其覆盖范围，签名版额外复验 `.cat` 的记录。将根目录中的实际文件作为本次交付。
+8. 候选通过静态校验后，将整套附件平铺到 `dist/` 根目录。交付前按 Windows 文件名大小写不敏感的规则检查冲突。若发现遗漏的旧打包附件，按第 1 步连同配套校验文件直接删除。按附件表逐项读回根目录文件，复验八条 SHA-256 记录及其覆盖范围，签名版额外复验 `.cat` 的记录。将根目录中的实际文件作为本次交付。
 
 ## 交付前静态校验
 

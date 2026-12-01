@@ -148,8 +148,8 @@
       "category": 4,
       "discoveryOrder": 14,
       "summary": "喝水、起立、锻炼与学习提醒，打卡并回顾日常积累。",
-      "introduction": "为喝水、起立、锻炼、冥想、阅读和背单词等习惯安排重复提醒。周/月日历、定量打卡、手动日志、按日期和习惯统计，支持暂停与归档、CSV 和完整备份恢复。数据仅保存在本机 SQLite。明确开启后台后关闭窗口继续提醒，退出 zbox 后停止。",
-      "englishIntroduction": "Schedule repeating reminders for water, standing, exercise, meditation, reading and vocabulary. Week/month calendars, quantitative check-ins, notes, date/habit statistics, pause/archive, CSV and full backup/restore. Data stays in local SQLite. Background reminders require explicit consent and stop when zbox quits.",
+      "introduction": "为喝水、起立、锻炼、冥想、阅读和背单词等习惯安排重复提醒。周/月日历、定量打卡、手动日志、按日期和习惯统计，支持暂停与归档、CSV 和完整备份恢复。数据仅保存在本机 SQLite。明确开启后台后关闭窗口继续提醒，退出 ZBox 后停止。",
+      "englishIntroduction": "Schedule repeating reminders for water, standing, exercise, meditation, reading and vocabulary. Week/month calendars, quantitative check-ins, notes, date/habit statistics, pause/archive, CSV and full backup/restore. Data stays in local SQLite. Background reminders require explicit consent and stop when ZBox quits.",
       "englishDetailSummary": "Set reminders for water, movement, exercise and study, and track your habits."
     },
     {

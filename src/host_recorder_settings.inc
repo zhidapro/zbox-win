@@ -30,7 +30,7 @@
         });
         if(installed){
             sub(L"版本与兼容性", L"Version & compatibility");
-            auto version = Wide(state->second.version) + L" · zbox ≥ 0.1.0";
+            auto version = Wide(state->second.version) + L" · ZBox ≥ 0.1.0";
             row(L"轻应用版本", L"App version", version.c_str(), version.c_str(), 70, badge(L"原生", L"Native"));
         }
         group(L"应用提醒", L"App reminders");

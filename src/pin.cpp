@@ -431,7 +431,7 @@ void OpenPin(std::unique_ptr<Pin> pin,uint64_t request) {
     auto raw=pin.release();
     const int offset=static_cast<int>(windows.size()%8)*28;
     const auto start=WindowPosition(work,400,300,offset);
-    auto hwnd=CreateWindowExW(WS_EX_APPWINDOW|WS_EX_LAYERED|WS_EX_TOPMOST,L"ZboxPin",context.english?L"Pinned image · zbox":L"贴图 · zbox",WS_POPUP,
+    auto hwnd=CreateWindowExW(WS_EX_APPWINDOW|WS_EX_LAYERED|WS_EX_TOPMOST,L"ZboxPin",context.english?L"Pinned image · ZBox":L"贴图 · ZBox",WS_POPUP,
         start.x,start.y,400,300,nullptr,nullptr,GetModuleHandleW(nullptr),raw);
     if(!hwnd) { delete raw; throw std::runtime_error("Could not create pin window"); }
     const DWM_WINDOW_CORNER_PREFERENCE corners=DWMWCP_ROUND;
@@ -520,7 +520,7 @@ LRESULT CALLBACK ControllerProc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
             auto reminder=request->values.find("closeReminder");closeReminder=reminder!=request->values.end()&&reminder->second=="true";
             for(auto window:windows){
                 ui::ThemeWindow(window,context);ui::ApplyLightAppIcon(window,context);
-                SetWindowTextW(window,context.english?L"Pinned image · zbox":L"贴图 · zbox");
+                SetWindowTextW(window,context.english?L"Pinned image · ZBox":L"贴图 · ZBox");
                 if(auto pin=reinterpret_cast<Pin*>(GetWindowLongPtrW(window,GWLP_USERDATA)))RefreshControls(*pin,GetDpiForWindow(window));
             }
             if(emptyWindow){
