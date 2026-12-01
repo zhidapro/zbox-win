@@ -8,7 +8,9 @@ ZBox 是一个免费的桌面工具箱，把截图、录屏、剪切板、翻译
 
 我把 ZBox 开源，是希望大家用上更好用的办公工具，让日常工作更高效。也希望在 AI 时代，每个人都能借助 AI，基于 ZBox 源码亲手开发适合自己工作习惯的轻应用，把每天的办公流程做得更顺手。
 
-[Windows 版源码仓库](https://gitee.com/zhidapro/zbox-win) · [macOS 版源码仓库](https://gitee.com/zhidapro/zbox-mac)
+[Windows版Gitee仓库](https://gitee.com/zhidapro/zbox-win) · [MacOS版Gitee仓库](https://gitee.com/zhidapro/zbox-mac)
+
+[Windows版Github仓库](https://gitee.com/zhidapro/zbox-win) · [MacOS版Github仓库](https://gitee.com/zhidapro/zbox-mac)
 
 ![ZBox Windows 首页](docs/screenshots/home.png)
 
