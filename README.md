@@ -10,7 +10,7 @@ ZBox 是一个免费的桌面工具箱，把截图、录屏、剪切板、翻译
 
 [Windows版Gitee仓库](https://gitee.com/zhidapro/zbox-win) · [MacOS版Gitee仓库](https://gitee.com/zhidapro/zbox-mac)
 
-[Windows版Github仓库](https://gitee.com/zhidapro/zbox-win) · [MacOS版Github仓库](https://gitee.com/zhidapro/zbox-mac)
+[Windows版Github仓库](https://github.com/zhidapro/zbox-win) · [MacOS版Github仓库](https://github.com/zhidapro/zbox-mac)
 
 ![ZBox Windows 首页](docs/screenshots/home.png)
 
