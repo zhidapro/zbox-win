@@ -8,11 +8,11 @@ ZBox 是一个免费的桌面工具箱，把截图、录屏、剪切板、翻译
 
 我把 ZBox 开源，是希望大家用上更好用的办公工具，让日常工作更高效。也希望在 AI 时代，每个人都能借助 AI，基于 ZBox 源码亲手开发适合自己工作习惯的轻应用，把每天的办公流程做得更顺手。
 
-[Windows版Gitee仓库](https://gitee.com/zhidapro/zbox-win) · [MacOS版Gitee仓库](https://gitee.com/zhidapro/zbox-mac)
+[ZBox官方网站](https://zbox.zhida.pro/) . [ZBox帮助文档](https://zbox.zhida.pro/help.html)
 
-[Windows版Github仓库](https://github.com/zhidapro/zbox-win) · [MacOS版Github仓库](https://github.com/zhidapro/zbox-mac)
+[Windows版Gitee仓库](https://gitee.com/zhidapro/zbox-win) · [MacOS版Gitee仓库](https://gitee.com/zhidapro/zbox-mac) · [Windows版Github仓库](https://github.com/zhidapro/zbox-win) · [MacOS版Github仓库](https://github.com/zhidapro/zbox-mac)
 
-![ZBox Windows 首页](docs/screenshots/home.png)
+![ZBox Windows 首页](assets/screenshots/home.png)
 
 ## 内置轻应用
 
@@ -20,31 +20,31 @@ Windows 版内置 18 款轻应用。点击截图可查看大图。 [macOS 版轻
 
 | 轻应用 | 功能 | 使用场景 | 实际界面 |
 | --- | --- | --- | --- |
-| **屏幕截图** | 截取区域、窗口或整屏，支持标注、长截图和本机 OCR。 | 反馈界面问题、制作操作说明或保存长网页。 | [<img src="docs/screenshots/screenshot.png" alt="Windows 屏幕截图选区和标注工具栏" width="280">](docs/screenshots/screenshot.png) |
-| **截屏贴图** | 框选屏幕后直接生成可拖动的悬浮贴图。 | 把一块屏幕内容留在手边，边操作边对照。 | [<img src="docs/screenshots/capture-pin.png" alt="Windows 截屏贴图悬浮窗口" width="280">](docs/screenshots/capture-pin.png) |
-| **贴图展示** | 将剪切板或本地图片置顶，支持缩放和调节透明度。 | 制作设计稿或填表时对照参考图。 | [<img src="docs/screenshots/pin.png" alt="Windows 贴图展示和透明度工具栏" width="280">](docs/screenshots/pin.png) |
-| **任意录屏** | 框选范围录制，可选系统声音、麦克风和摄像头，支持 MP4、MOV 和无声 GIF。 | 录制教程、功能演示或问题复现过程。 | [<img src="docs/screenshots/recording.png" alt="Windows 任意录屏选区" width="280">](docs/screenshots/recording.png) |
-| **录音机** | 录制麦克风、系统声音或两者混录，支持暂停续录。 | 录旁白、口述笔记或保存本机音频片段。 | [<img src="docs/screenshots/recorder.png" alt="Windows 录音机" width="280">](docs/screenshots/recorder.png) |
-| **屏幕取色** | 放大查看屏幕像素，复制 HEX、RGB 或 HSL 色值。 | 提取配色或核对设计稿与实际界面的颜色。 | [<img src="docs/screenshots/colorpicker.png" alt="Windows 屏幕取色放大镜和色值" width="280">](docs/screenshots/colorpicker.png) |
-| **应用快切** | 为常用应用绑定独立的快捷键，一键启动或切回。 | 在编辑器、浏览器和聊天工具之间切换。 | [<img src="docs/screenshots/switch.png" alt="Windows 应用快切设置" width="280">](docs/screenshots/switch.png) |
-| **桌面排列** | 将窗口排列为半屏或四分屏，也能跨显示器移动。 | 并排审阅文档或整理多屏工作区。 | [<img src="docs/screenshots/layout.png" alt="Windows 桌面排列设置" width="280">](docs/screenshots/layout.png) |
-| **多剪切板** | 开启采集后，可搜索、预览或回填历史文本、图片及文件引用。 | 找回之前复制的内容，复用常用素材。 | [<img src="docs/screenshots/clipboard.png" alt="Windows 多剪切板历史面板" width="280">](docs/screenshots/clipboard.png) |
-| **快捷回复** | 分组管理常用短语，快捷复制或回填。 | 回复常见问题或重复填写表单。 | [<img src="docs/screenshots/reply.png" alt="Windows 快捷回复调用窗口和正文预览" width="280">](docs/screenshots/reply.png) |
-| **习惯提醒** | 设置定时和重复提醒，打卡并回顾统计。 | 安排喝水、运动或阅读。 | [<img src="docs/screenshots/daily-reminder.png" alt="Windows 习惯提醒" width="280">](docs/screenshots/daily-reminder.png) |
-| **输入法切换** | 按前台应用自动切换输入法。 | 在写代码和中文沟通之间切换。 | [<img src="docs/screenshots/input-source.png" alt="Windows 输入法切换设置" width="280">](docs/screenshots/input-source.png) |
-| **JSON助手** | 在本机校验、格式化和压缩 JSON，保留数字精度和键顺序，可提示重复键。 | 查看接口响应或排查配置格式。 | [<img src="docs/screenshots/json.png" alt="Windows JSON助手格式化结果" width="280">](docs/screenshots/json.png) |
-| **文本比对** | 双栏对照文本，标记行内差异并支持双向合并。 | 核对两版文案、配置文件或日志。 | [<img src="docs/screenshots/diff.png" alt="Windows 文本比对差异高亮" width="280">](docs/screenshots/diff.png) |
-| **中华日历** | 查看公历、农历、节气、放假调休和节日倒计时。 | 安排假期或查询传统节日。 | [<img src="docs/screenshots/calendar.png" alt="Windows 中华日历" width="280">](docs/screenshots/calendar.png) |
-| **外语翻译** | 配置兼容 OpenAI Chat Completions 接口的模型，在线翻译并对照多个模型的结果。 | 阅读外文资料、翻译邮件或比对术语。 | [<img src="docs/screenshots/translator.png" alt="Windows 外语翻译输入界面" width="280">](docs/screenshots/translator.png) |
-| **公众号排版** | 编辑 Markdown、预览样式、管理文章和图片，复制排版结果。 | 准备微信公众号文章并复用排版样式。 | [<img src="docs/screenshots/wechat-editor.png" alt="Windows 公众号排版编辑与预览" width="280">](docs/screenshots/wechat-editor.png) |
-| **图像处理** | 在本机压缩、裁剪、加水印、拼图和批量转换图片。 | 制作文章配图或统一素材尺寸与格式。 | [<img src="docs/screenshots/image-workbench.png" alt="Windows 图像处理工作台" width="280">](docs/screenshots/image-workbench.png) |
+| **屏幕截图** | 截取区域、窗口或整屏，支持标注、长截图和本机 OCR。 | 反馈界面问题、制作操作说明或保存长网页。 | [<img src="assets/screenshots/screenshot.png" alt="Windows 屏幕截图选区和标注工具栏" width="280">](assets/screenshots/screenshot.png) |
+| **截屏贴图** | 框选屏幕后直接生成可拖动的悬浮贴图。 | 把一块屏幕内容留在手边，边操作边对照。 | [<img src="assets/screenshots/capture-pin.png" alt="Windows 截屏贴图悬浮窗口" width="280">](assets/screenshots/capture-pin.png) |
+| **贴图展示** | 将剪切板或本地图片置顶，支持缩放和调节透明度。 | 制作设计稿或填表时对照参考图。 | [<img src="assets/screenshots/pin.png" alt="Windows 贴图展示和透明度工具栏" width="280">](assets/screenshots/pin.png) |
+| **任意录屏** | 框选范围录制，可选系统声音、麦克风和摄像头，支持 MP4、MOV 和无声 GIF。 | 录制教程、功能演示或问题复现过程。 | [<img src="assets/screenshots/recording.png" alt="Windows 任意录屏选区" width="280">](assets/screenshots/recording.png) |
+| **录音机** | 录制麦克风、系统声音或两者混录，支持暂停续录。 | 录旁白、口述笔记或保存本机音频片段。 | [<img src="assets/screenshots/recorder.png" alt="Windows 录音机" width="280">](assets/screenshots/recorder.png) |
+| **屏幕取色** | 放大查看屏幕像素，复制 HEX、RGB 或 HSL 色值。 | 提取配色或核对设计稿与实际界面的颜色。 | [<img src="assets/screenshots/colorpicker.png" alt="Windows 屏幕取色放大镜和色值" width="280">](assets/screenshots/colorpicker.png) |
+| **应用快切** | 为常用应用绑定独立的快捷键，一键启动或切回。 | 在编辑器、浏览器和聊天工具之间切换。 | [<img src="assets/screenshots/switch.png" alt="Windows 应用快切设置" width="280">](assets/screenshots/switch.png) |
+| **桌面排列** | 将窗口排列为半屏或四分屏，也能跨显示器移动。 | 并排审阅文档或整理多屏工作区。 | [<img src="assets/screenshots/layout.png" alt="Windows 桌面排列设置" width="280">](assets/screenshots/layout.png) |
+| **多剪切板** | 开启采集后，可搜索、预览或回填历史文本、图片及文件引用。 | 找回之前复制的内容，复用常用素材。 | [<img src="assets/screenshots/clipboard.png" alt="Windows 多剪切板历史面板" width="280">](assets/screenshots/clipboard.png) |
+| **快捷回复** | 分组管理常用短语，快捷复制或回填。 | 回复常见问题或重复填写表单。 | [<img src="assets/screenshots/reply.png" alt="Windows 快捷回复调用窗口和正文预览" width="280">](assets/screenshots/reply.png) |
+| **习惯提醒** | 设置定时和重复提醒，打卡并回顾统计。 | 安排喝水、运动或阅读。 | [<img src="assets/screenshots/daily-reminder.png" alt="Windows 习惯提醒" width="280">](assets/screenshots/daily-reminder.png) |
+| **输入法切换** | 按前台应用自动切换输入法。 | 在写代码和中文沟通之间切换。 | [<img src="assets/screenshots/input-source.png" alt="Windows 输入法切换设置" width="280">](assets/screenshots/input-source.png) |
+| **JSON助手** | 在本机校验、格式化和压缩 JSON，保留数字精度和键顺序，可提示重复键。 | 查看接口响应或排查配置格式。 | [<img src="assets/screenshots/json.png" alt="Windows JSON助手格式化结果" width="280">](assets/screenshots/json.png) |
+| **文本比对** | 双栏对照文本，标记行内差异并支持双向合并。 | 核对两版文案、配置文件或日志。 | [<img src="assets/screenshots/diff.png" alt="Windows 文本比对差异高亮" width="280">](assets/screenshots/diff.png) |
+| **中华日历** | 查看公历、农历、节气、放假调休和节日倒计时。 | 安排假期或查询传统节日。 | [<img src="assets/screenshots/calendar.png" alt="Windows 中华日历" width="280">](assets/screenshots/calendar.png) |
+| **外语翻译** | 配置兼容 OpenAI Chat Completions 接口的模型，在线翻译并对照多个模型的结果。 | 阅读外文资料、翻译邮件或比对术语。 | [<img src="assets/screenshots/translator.png" alt="Windows 外语翻译输入界面" width="280">](assets/screenshots/translator.png) |
+| **公众号排版** | 编辑 Markdown、预览样式、管理文章和图片，复制排版结果。 | 准备微信公众号文章并复用排版样式。 | [<img src="assets/screenshots/wechat-editor.png" alt="Windows 公众号排版编辑与预览" width="280">](assets/screenshots/wechat-editor.png) |
+| **图像处理** | 在本机压缩、裁剪、加水印、拼图和批量转换图片。 | 制作文章配图或统一素材尺寸与格式。 | [<img src="assets/screenshots/image-workbench.png" alt="Windows 图像处理工作台" width="280">](assets/screenshots/image-workbench.png) |
 
 ## 下载、安装与使用
 
 | 安装包 | 系统要求 | 安装方法 |
 | --- | --- | --- |
-| [下载 Windows 版 1.0.0（MSI）](https://gitee.com/zhidapro/zbox-win/releases/download/1.0.0/zBox-1.0.0-windows-x64.msi) | Windows 10 22H2 或 Windows 11，x64 | 双击 MSI，按向导安装。从「开始」菜单打开，首次启动选择「准备并继续」。 |
-| [下载 macOS 版 1.0.1（DMG）](https://gitee.com/zhidapro/zbox-mac/releases/download/1.0.1/zBox-1.0.1-macos-universal.dmg) | macOS 15 或更新版本，支持 Apple 芯片和 Intel Mac | 打开 DMG，把 zbox 拖入「应用程序」后打开。 |
+| [下载 macOS 版](https://zbox.zhida.pro/) | macOS 15 或更新版本，支持 Apple 芯片和 Intel Mac | 打开 DMG，把 zbox 拖入「应用程序」后打开。 |
+| [下载 Windows 版](https://zbox.zhida.pro/) | Windows 10 22H2 或 Windows 11，x64 | 双击 MSI，按向导安装，从「开始」菜单打开并完成首次设置。 |
 
 在 Windows 按 `Ctrl+Alt+Space`，在 macOS 按 `⌥ Space`，即可唤出首页。点击轻应用卡片开始使用。在「发现」启停轻应用，在「我的」调整设置和快捷键。
 
@@ -58,7 +58,7 @@ Windows 版内置 18 款轻应用。点击截图可查看大图。 [macOS 版轻
 
 **打包提示词**
 
-> 请使用 `$zbox-win-package`  打包，新的版本号为 1.0.0。
+> 请使用 `$zbox-win-package`  打包，新的版本号为 1.0.2。
 
 ## 联系我们
 
