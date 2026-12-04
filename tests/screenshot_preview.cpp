@@ -179,7 +179,21 @@ void ExerciseWindowBounds(HWND target){
         OffsetRect(&area,1,0);
         RequirePreview(CropCaptureSelection(area).pixels[3]==255,"manual selection retains its original corners");
     }
-    std::cout<<"PASS automatic selection and window hit testing match the visible frame\n";
+    monitorRect=visible;
+    screen=Image(visible.right-visible.left,visible.bottom-visible.top);
+    hoverPoint={(visible.right-visible.left)/2,(visible.bottom-visible.top)/2};
+    UpdateHoverSelection();
+    captureColor=RGB(38,56,88);
+    capturePadding={4,4,4,4};
+    useBackground=true;
+    SelectArea(hoverSelection,true);
+    auto output=OutputImage();
+    const auto center=(size_t(image.height/2)*image.width+image.width/2)*4;
+    const auto destination=(size_t(image.height/2+4)*output.width+image.width/2+4)*4;
+    RequirePreview(!memcmp(image.pixels.data()+center,output.pixels.data()+destination,4),
+                   "automatic window composition uses isolated window pixels");
+    RequirePreview(output.pixels[0]==88&&output.pixels[1]==56&&output.pixels[2]==38,"solid canvas surrounds the isolated window");
+    std::cout<<"PASS automatic selection, isolated composition and window bounds\n";
 }
 void SavePreview(HWND window,const wchar_t* name){RECT r{};GetClientRect(window,&r);Image image(r.right,r.bottom);auto dc=GetDC(window),memory=CreateCompatibleDC(dc);BITMAPINFO info{};info.bmiHeader={sizeof(BITMAPINFOHEADER),r.right,-r.bottom,1,32,BI_RGB};void* pixels{};auto bitmap=CreateDIBSection(dc,&info,DIB_RGB_COLORS,&pixels,nullptr,0);auto old=SelectObject(memory,bitmap);BitBlt(memory,0,0,r.right,r.bottom,dc,0,0,SRCCOPY);GdiFlush();memcpy(image.pixels.data(),pixels,image.pixels.size());for(size_t i=3;i<image.pixels.size();i+=4)image.pixels[i]=255;SelectObject(memory,old);DeleteObject(bitmap);DeleteDC(memory);ReleaseDC(window,dc);auto folder=ExeDirectory()/L"preview-fixtures";std::filesystem::create_directory(folder);SavePng(image,folder/name);}
 std::vector<COLORREF> ButtonPixels(HWND button){GdiFlush();DwmFlush();auto dc=GetDC(button);RECT r{};GetClientRect(button,&r);int w=r.right-16,h=r.bottom-16;auto memory=CreateCompatibleDC(dc);BITMAPINFO info{};info.bmiHeader={sizeof(BITMAPINFOHEADER),w,-h,1,32,BI_RGB};void* data{};auto bitmap=CreateDIBSection(dc,&info,DIB_RGB_COLORS,&data,nullptr,0);auto old=SelectObject(memory,bitmap);BitBlt(memory,0,0,w,h,dc,8,8,SRCCOPY);GdiFlush();std::vector<COLORREF> pixels(static_cast<DWORD*>(data),static_cast<DWORD*>(data)+w*h);for(auto& pixel:pixels)pixel&=0xffffff;SelectObject(memory,old);DeleteObject(bitmap);DeleteDC(memory);ReleaseDC(button,dc);return pixels;}
@@ -678,6 +692,17 @@ int main(int argc,char** argv){HWND window{};try{
     if(argc==2&&std::string_view(argv[1])=="--scroll-live"){ExerciseLiveScroll(window);DestroyWindow(window);return 0;}
     if(argc==2&&std::string_view(argv[1])=="--save-dialog"){ExerciseSaveSuggestion(window);DestroyWindow(window);return 0;}
     ExerciseSelectionMask(window);
+    SelectArea({0,0,1100,760});
+    useBackground=true;captureColor=RGB(38,56,88);
+    const auto placement=CapturePlacement();
+    RECT client{};GetClientRect(window,&client);
+    RequirePreview(placement.background&&placement.canvas.left>=0&&placement.canvas.top>=0&&
+        placement.canvas.right<=client.right&&placement.canvas.bottom<=client.bottom&&
+        placement.subject.left>placement.canvas.left,"full-display preview fits its padding on screen");
+    const POINT center{550,380};
+    const auto mapped=ImagePoint(OverlayPoint(center));
+    RequirePreview(std::abs(mapped.x-center.x)<=1&&std::abs(mapped.y-center.y)<=1,"editing coordinates follow the preview scale");
+    useBackground=false;captureColor.reset();
     SelectArea({80,80,500,400});cornerRadius=20;
     const auto firstPreview=EffectPreview().pixels;
     RequirePreview(firstPreview.front()==245,"rounded corner uses the checkerboard");

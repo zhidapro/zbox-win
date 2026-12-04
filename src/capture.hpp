@@ -7,7 +7,7 @@ Image CaptureMonitor(HMONITOR monitor);
 Image CaptureMonitor(HMONITOR monitor, HANDLE cancel);
 Image CaptureWindow(HWND window);
 void ClipRoundedCorners(Image& image,double radius);
-struct WindowCaptureFrame {RECT visible,content;int radius;};
+struct WindowCaptureFrame {RECT visible,content;int radius;HWND window{};};
 WindowCaptureFrame DescribeWindowFrame(HWND window,RECT visible);
 RECT MonitorRect(HMONITOR monitor);
 // A rolling selection keeps its capture device, frame pool and readback texture.

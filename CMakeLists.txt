@@ -34,6 +34,8 @@ foreach(app IN ITEMS host screenshot pin switch layout clipboard reply)
   target_link_libraries(zbox-${app} PRIVATE zbox-common)
   target_link_options(zbox-${app} PRIVATE /MANIFEST:EMBED /MANIFESTINPUT:${CMAKE_CURRENT_SOURCE_DIR}/src/app.manifest)
 endforeach()
+# Same-version pin bundles must stay byte-identical when the executable is relinked.
+target_link_options(zbox-pin PRIVATE "$<$<CONFIG:Release>:/Brepro>")
 target_sources(zbox-host PRIVATE src/host_tray.rc)
 foreach(app IN ITEMS screenshot pin switch layout clipboard reply)
   target_sources(zbox-${app} PRIVATE src/app.rc)
@@ -270,7 +272,7 @@ add_custom_command(OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/generated/product_catalog.
   COMMAND ${ZBOX_PWSH} -NoProfile -File ${CMAKE_CURRENT_SOURCE_DIR}/scripts/build-catalog.ps1 -OutputDirectory ${CMAKE_CURRENT_BINARY_DIR}/generated -BundleDirectory ${CMAKE_CURRENT_BINARY_DIR}/Bundled
   DEPENDS scripts/build-catalog.ps1 resources/catalog.json ${ZBOX_BUNDLED_PACKAGES} ${ZBOX_TOOL_ICONS} ${ZBOX_BRAND_ICONS} VERBATIM)
 add_custom_target(zbox-catalog DEPENDS ${CMAKE_CURRENT_BINARY_DIR}/generated/product_catalog.hpp ${CMAKE_CURRENT_BINARY_DIR}/generated/product-catalog.json)
-set_source_files_properties(src/host_tray.rc PROPERTIES OBJECT_DEPENDS "${ZBOX_TRAY_ICON};${CMAKE_CURRENT_SOURCE_DIR}/resources/wechat-muted.png;${CMAKE_CURRENT_SOURCE_DIR}/resources/gitee.png;${CMAKE_CURRENT_SOURCE_DIR}/resources/github.png")
+set_source_files_properties(src/host_tray.rc PROPERTIES OBJECT_DEPENDS "${ZBOX_TRAY_ICON};${CMAKE_CURRENT_SOURCE_DIR}/resources/wechat-muted.png;${CMAKE_CURRENT_SOURCE_DIR}/resources/gitee.png;${CMAKE_CURRENT_SOURCE_DIR}/resources/github.png;${CMAKE_CURRENT_SOURCE_DIR}/resources/branch-muted.png")
 foreach(host IN ITEMS zbox-host zbox-host-validation zbox-host-channel-validation)
   target_sources(${host} PRIVATE src/settings_group_icons.rc)
   target_compile_definitions(${host} PRIVATE ZBOX_TRAY_ICON="${ZBOX_TRAY_ICON}")

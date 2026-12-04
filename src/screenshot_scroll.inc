@@ -23,7 +23,6 @@ UINT_PTR scrollGeneration=0;
 constexpr UINT ScrollSampleDone=WM_APP+8;
 bool scrollOutputReady=false;
 std::vector<ScrollRegion> scrollRegions;
-std::unique_ptr<shot::Stitcher> stitcher;
 bool scrollSampling=false,scrollHasLiveFrame=false,scrollSuspended=false;
 int stillFrames=0,unmatchedFrames=0,scrollOffset=0,pendingScrollAction=0;
 constexpr UINT_PTR ScrollSampleTimer=1,ScrollOutputTimer=3;

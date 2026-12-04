@@ -17,23 +17,21 @@ void Choice(int id,int x,int y,const std::vector<std::pair<std::string,std::wstr
 void CaptureNumber(int id,int x,int y,const std::string& text,int maximum){int value=0;try{value=std::clamp(std::stoi(text),0,maximum);}catch(...){}auto track=CreateWindowExW(0,TRACKBAR_CLASSW,L"",WS_CHILD|WS_VISIBLE|WS_TABSTOP|TBS_HORZ|TBS_NOTICKS,Scale(mainWindow,x),Scale(mainWindow,y),Scale(mainWindow,108),Scale(mainWindow,32),settingsPane,reinterpret_cast<HMENU>(static_cast<INT_PTR>(id)),GetModuleHandleW(nullptr),nullptr);SendMessageW(track,TBM_SETRANGE,TRUE,MAKELPARAM(0,maximum));SendMessageW(track,TBM_SETPOS,TRUE,value);controls.push_back(track);paneControls.push_back({track,y});auto label=CreateWindowExW(0,L"STATIC",(std::to_wstring(value)+L" px").c_str(),WS_CHILD|WS_VISIBLE|SS_CENTERIMAGE|SS_RIGHT,Scale(mainWindow,x+110),Scale(mainWindow,y),Scale(mainWindow,50),Scale(mainWindow,32),settingsPane,reinterpret_cast<HMENU>(static_cast<INT_PTR>(id+100)),GetModuleHandleW(nullptr),nullptr);SendMessageW(label,WM_SETFONT,reinterpret_cast<WPARAM>(font),TRUE);controls.push_back(label);paneControls.push_back({label,y});}
 constexpr const char* CaptureSettingKeys[]={"cornerRadius","paddingTop","paddingRight","paddingBottom","paddingLeft"};
 Image captureSettingsSource,captureSettingsBackground;
+std::optional<COLORREF> captureSettingsColor;
 void UpdateCaptureSettingsPreview(){
     auto slider=[](int id){return static_cast<LONG>(SendDlgItemMessageW(settingsPane,id,TBM_GETPOS,0,0));};
     const RECT pad{slider(515),slider(512),slider(513),slider(514)};
     const auto background=captureSettingsBackground.width?&captureSettingsBackground:nullptr;
-    const auto layout=shot::CaptureEffectLayout(captureSettingsSource,background,pad);
-    captureSettingsPreview=shot::Effects(captureSettingsSource,slider(511),background,pad);
+    captureSettingsPreview=shot::Effects(captureSettingsSource,slider(511),background,pad,captureSettingsColor);
     for(uint32_t y=0;y<captureSettingsPreview.height;++y)for(uint32_t x=0;x<captureSettingsPreview.width;++x){
         auto pixel=&captureSettingsPreview.pixels[(static_cast<size_t>(y)*captureSettingsPreview.width+x)*4];
         const int gray=((x/20+y/20)%2)?220:245;
         for(int channel=0;channel<3;++channel)pixel[channel]=static_cast<BYTE>((pixel[channel]*pixel[3]+gray*(255-pixel[3]))/255);
         pixel[3]=255;
     }
-    wchar_t scale[32]{};
-    swprintf_s(scale,L"%.1f%%",layout.scale*100);
     const auto info=SettingsText(L"合成尺寸",L"Output size")+L"  "+
         std::to_wstring(captureSettingsPreview.width)+L" × "+std::to_wstring(captureSettingsPreview.height)+L" px\r\n"+
-        SettingsText(L"截图缩放",L"Capture scale")+L"  "+scale;
+        SettingsText(L"截图缩放",L"Capture scale")+L"  100%";
     SetDlgItemTextW(settingsPane,348,info.c_str());
     if(auto preview=GetDlgItem(settingsPane,347))InvalidateRect(preview,nullptr,FALSE);
 }
@@ -158,12 +156,27 @@ void SettingsContent(){
             group(L"外观界面",L"Appearance");
             row(L"工具栏提示条",L"Toolbar hints",L"在工具栏下方显示操作提示。",L"Show instructions below the toolbar.",160,[&](int x,int top){Choice(510,x,top,{{"true",SettingsText(L"显示",L"Show")},{"false",SettingsText(L"隐藏",L"Hide")}},value("showToolbarHint","true"));});
             row(L"默认圆角大小",L"Default corner radius",L"无背景时，圆角外保持透明。",L"Without a background, corners remain transparent.",160,[&](int x,int top){CaptureNumber(511,x,top,value("cornerRadius","0"),200);});
-            row(L"背景图片",L"Background image",L"至少 1920 × 1080 px；保存独立副本，长截图不合成背景。",L"At least 1920 × 1080 px. An independent copy is kept. Scrolling captures skip the background.",160,action(344,L"选择图片",L"Choose image"));
-            if(value("backgroundFile","")!="")row(L"移除背景",L"Remove background",L"移除设置，不删除原始图片。",L"Clear the setting without deleting the original.",160,action(345,L"移除",L"Remove"));
+            const bool solid=value("backgroundMode","image")=="color";
+            row(L"合成背景",L"Composition background",L"可选择背景图片或纯色。长截图跳过背景合成。",L"Choose an image or a solid color. Scrolling captures skip the background.",160,[&](int x,int top){
+                Choice(516,x,top,{{"image",SettingsText(L"背景图片",L"Image")},{"color",SettingsText(L"纯色",L"Solid color")}},solid?"color":"image");
+            });
+            captureSettingsColor.reset();
+            if(solid){
+                captureSettingsColor=shot::BackgroundColor(value("backgroundColor","FFFFFF"));
+                const auto rgb=*captureSettingsColor;
+                auto label=Wide(colorpicker::Hex({GetRValue(rgb),GetGValue(rgb),GetBValue(rgb)}));
+                row(L"背景色",L"Background color",L"选择用于填充画布的颜色。",L"Choose the canvas fill color.",160,action(349,label.c_str(),label.c_str()));
+            }else{
+                row(L"背景图片",L"Background image",L"至少 1920 × 1080 px；导入后保留独立副本。",L"At least 1920 × 1080 px. An independent copy is kept.",160,action(344,L"选择图片",L"Choose image"));
+                if(value("backgroundFile","")!="")row(L"移除背景",L"Remove background",L"移除设置，不删除原始图片。",L"Clear the setting without deleting the original.",160,action(345,L"移除",L"Remove"));
+            }
             const wchar_t* zh[]={L"上间距",L"右间距",L"下间距",L"左间距"};
             const wchar_t* en[]={L"Top padding",L"Right padding",L"Bottom padding",L"Left padding"};
             for(int i=0;i<4;++i)row(zh[i],en[i],L"按输出图片像素设置。",L"Measured in output-image pixels.",160,
-                [&,i](int x,int top){CaptureNumber(512+i,x,top,value(CaptureSettingKeys[i+1],"64"),500);});
+                [&,i](int x,int top){
+                    CaptureNumber(512+i,x,top,value(CaptureSettingKeys[i+1],"64"),500);
+                    if(!solid&&value("backgroundFile","").empty())EnableWindow(GetDlgItem(settingsPane,512+i),FALSE);
+                });
             Image sample(640,360);
             for(size_t i=0;i<sample.pixels.size();i+=4){
                 sample.pixels[i]=248;sample.pixels[i+1]=238;sample.pixels[i+2]=225;sample.pixels[i+3]=255;
@@ -174,11 +187,11 @@ void SettingsContent(){
             captureSettingsSource=shot::Render(sample,std::span(&caption,1));
             captureSettingsBackground={};
             const auto bgName=value("backgroundFile","");
-            if(bgName.starts_with("background")&&bgName.ends_with(".png")&&bgName.find_first_of("/\\:")==std::string::npos){
+            if(!solid&&bgName.starts_with("background")&&bgName.ends_with(".png")&&bgName.find_first_of("/\\:")==std::string::npos){
                 auto path=dataRoot/L"business"/Wide(id)/Wide(bgName);
                 if(std::filesystem::exists(path))captureSettingsBackground=LoadImageFile(path);
             }
-            row(L"合成预览",L"Composition preview",L"示例画面；实际截图沿用相同圆角与间距。",L"Sample content using the same radius and padding.",220,
+            row(L"合成预览",L"Composition preview",L"画布保留截图原始尺寸，并在四边添加间距。",L"The canvas keeps the capture at full size and adds padding.",220,
                 [&](int x,int top){
                     Add(347,L"",x,top-57,220,108,BS_OWNERDRAW,settingsPane);
                     auto info=CreateWindowExW(0,L"STATIC",L"",WS_CHILD|WS_VISIBLE|SS_CENTER,

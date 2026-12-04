@@ -47,7 +47,7 @@ LPCWSTR CaptureCursor(POINT p){
             return mark.tool==RectTool||mark.tool==OvalTool?ResizeCursor(directions[handle]):IDC_CROSS;
         }
     }
-    if(hasSelection){int edges=SelectionEdges(p,selection);if(edges)return ResizeCursor(edges);if(tool==Select&&Inside(p,selection))return IDC_HAND;}
+    if(hasSelection){const auto subject=CapturePlacement().subject;int edges=SelectionEdges(p,subject);if(edges)return ResizeCursor(edges);if(tool==Select&&Inside(p,subject))return IDC_HAND;}
     return IDC_CROSS;
 }
 void DrawSelectionFrame(HDC dc,RECT area,RECT client){
@@ -95,6 +95,13 @@ RECT MagnifierMonitor(POINT point, RECT client){
     return bounds;
 }
 const BYTE* CapturePixel(POINT point){
+    const auto placement=CapturePlacement();
+    if(placement.background&&Inside(point,placement.subject)){
+        const auto p=ImagePoint(point);
+        const auto& source=isolatedWindow.width?isolatedWindow:base;
+        const auto x=std::clamp<LONG>(p.x,0,source.width-1),y=std::clamp<LONG>(p.y,0,source.height-1);
+        return source.pixels.data()+(size_t(y)*source.width+x)*4;
+    }
     if(point.x<0||point.y<0||point.x>=static_cast<LONG>(screen.width)||point.y>=static_cast<LONG>(screen.height))return nullptr;
     return &screen.pixels[(static_cast<size_t>(point.y)*screen.width+point.x)*4];
 }
@@ -120,9 +127,11 @@ void InvalidateCaptureBadge(RECT area){
     InvalidateRect(overlay,&band,FALSE);
 }
 void DrawCaptureBadge(HDC dc,RECT client){
-    const RECT area=hasSelection?selection:dragging?Normal(start,last):hoverSelection;
+    const auto placement=CapturePlacement();
+    const RECT area=hasSelection?placement.canvas:dragging?Normal(start,last):hoverSelection;
     if(IsRectEmpty(&area)||windowMode)return;
-    const auto size=windowPreview?
+    const auto size=placement.background?
+        std::to_wstring(base.width+capturePadding.left+capturePadding.right)+L" × "+std::to_wstring(base.height+capturePadding.top+capturePadding.bottom)+L" px":windowPreview?
         std::to_wstring(base.width)+L" × "+std::to_wstring(base.height)+L" px":
         std::to_wstring(area.right-area.left)+L" × "+std::to_wstring(area.bottom-area.top)+L" px";
     const auto p=capturePin?nullptr:CapturePixel(hoverPoint);

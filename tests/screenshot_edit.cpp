@@ -77,6 +77,21 @@ int main(int argc,char** argv){try{
                     "moving content replaces the previous fixed footer without skipped rows");
     }
     auto background=White(1920,1080);auto composite=Effects(base,30,&background,{11,12,13,14});Require(composite.width==264&&composite.height==186,"independent padding");Require(composite.pixels[3]==255,"background fills rounded transparency");
+    auto translucent=White(13,11);
+    for(size_t i=3;i<translucent.pixels.size();i+=4)translucent.pixels[i]=128;
+    auto curved=Effects(translucent,5);
+    Require(Effects(curved,5).pixels==curved.pixels,"rounding native translucent corners twice preserves coverage");
+    const RECT pad{3,4,5,6};
+    auto tinyBackground=White(2,2);
+    auto patterned=Effects(base,0,&tinyBackground,pad);
+    Require(patterned.width==base.width+8&&patterned.height==base.height+10,"small backgrounds scale up to the full padded canvas");
+    Require(Crop(patterned,{3,4,3+LONG(base.width),4+LONG(base.height)}).pixels==base.pixels,"source pixels retain their native size");
+    auto solid=Effects(base,12,nullptr,pad,BackgroundColor("263858"));
+    Require(solid.width==patterned.width&&solid.height==patterned.height,"solid and image canvas dimensions match");
+    for(auto offset:{size_t(0),(size_t(4)*solid.width+3)*4}){
+        Require(solid.pixels[offset]==0x58&&solid.pixels[offset+1]==0x38&&solid.pixels[offset+2]==0x26&&solid.pixels[offset+3]==255,"solid color fills padding and transparent corners");
+    }
+    Require(BackgroundColor("")==RGB(255,255,255)&&BackgroundColor("1122Q3")==RGB(255,255,255),"invalid saved color defaults to white");
     auto black=White(117,89);
     for(size_t i=0;i<black.pixels.size();i+=4)std::fill_n(&black.pixels[i],3,BYTE{0});
     const RECT margins{3,5,7,9};

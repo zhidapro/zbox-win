@@ -2,6 +2,8 @@
 #include "image.hpp"
 #include <memory>
 #include <span>
+#include <optional>
+#include <string_view>
 namespace zbox::shot {
 enum Tool { Select, RectTool, Arrow, Mosaic, Label, OvalTool, Line, Pencil, Step, Highlight };
 struct Style {
@@ -20,9 +22,9 @@ Image Render(const Image&,std::span<const Annotation>);
 RECT MarkPaintBounds(const Annotation&);
 void PaintMark(Image&,const Annotation&);
 void PaintLabel(Image&,const Annotation&,RECT bounds,RECT clip);
-struct EffectLayout { uint32_t width,height; double scale; };
-EffectLayout CaptureEffectLayout(const Image&,const Image* background,RECT padding);
-Image Effects(const Image&,int radius,const Image* background=nullptr,RECT padding={64,64,64,64});
+COLORREF BackgroundColor(std::string_view hex);
+Image Effects(const Image&,int radius,const Image* background=nullptr,RECT padding={64,64,64,64},
+              std::optional<COLORREF> solidColor={});
 // Accepted frames must retain unambiguous overlap. Rejected frames never change output.
 class Stitcher {
     std::shared_ptr<const Image> previous_;

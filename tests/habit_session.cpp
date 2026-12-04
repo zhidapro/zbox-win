@@ -288,7 +288,12 @@ int wmain(int argc,wchar_t** argv){try{SetProcessDpiAwarenessContext(DPI_AWARENE
         std::wcout<<data.wstring()<<L'\n';return 0;
     }
     CheckScrollBarPaintDoesNotQueuePaint();
-    auto base=std::filesystem::temp_directory_path()/(L"zbox-habit-session-"+Wide(habit::NewID()));auto data=base/L"data",staging=base/L"staging";std::filesystem::create_directories(data);std::filesystem::create_directory(staging);auto package=PreparePluginPackage(ExeDirectory()/L"Bundled/official.daily-reminder.zhplugin",staging,WindowsHost,PackageSource::Bundled);auto& manifest=package.Manifest();Require(manifest.id==habit::ID&&manifest.version=="1.0.25"&&manifest.preparesClose&&manifest.background&&manifest.background->action=="reminders.start","habit manifest");auto installed=PluginInstaller::Install(package,data,WindowsHost,InstallIntent::Install);Require(!installed.enabled,"install remains disabled");bool rejected=false;try{InstalledNativeSession::Start(data,habit::ID,WindowsHost);}catch(...){rejected=true;}Require(rejected,"disabled invocation rejected");PluginInstaller::SetEnabled(data,habit::ID,true);
+    auto base=std::filesystem::temp_directory_path()/(L"zbox-habit-session-"+Wide(habit::NewID()));auto data=base/L"data",staging=base/L"staging";std::filesystem::create_directories(data);std::filesystem::create_directory(staging);auto package=PreparePluginPackage(ExeDirectory()/L"Bundled/official.daily-reminder.zhplugin",staging,WindowsHost,PackageSource::Bundled);
+    const auto& manifest=package.Manifest();
+    Require(ComparePluginVersions(manifest.version,"1.0.26")>=0,"habit package predates the 1.0.2 release");
+    Require(manifest.id==habit::ID&&manifest.runtime=="native"&&manifest.preparesClose&&manifest.background&&
+        manifest.background->action=="reminders.start"&&manifest.background->enabledSetting=="backgroundReminders","habit manifest");
+    auto installed=PluginInstaller::Install(package,data,WindowsHost,InstallIntent::Install);Require(!installed.enabled,"install remains disabled");bool rejected=false;try{InstalledNativeSession::Start(data,habit::ID,WindowsHost);}catch(...){rejected=true;}Require(rejected,"disabled invocation rejected");PluginInstaller::SetEnabled(data,habit::ID,true);
     auto session=InstalledNativeSession::Start(data,habit::ID,WindowsHost,{{"dataRoot",Utf8(data.wstring())},{"skin","clear-sky"},{"theme","light"},{"language","zh-CN"}},5000);Require(session->Call("reminders.start").result.ok,"background disabled native start");for(int attempt=0;attempt<100&&session->Pid();++attempt)Sleep(10);Require(!session->Pid(),"idle native app exits without background authorization");session.reset();
     {
         habit::Store store(data/L"business"/Wide(habit::ID));

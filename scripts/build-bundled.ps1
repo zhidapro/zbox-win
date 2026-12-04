@@ -11,7 +11,7 @@ function Action($id,$inputFields,$outputFields,$requiresUI=$true){
 }
 
 # Windows Web light apps use independently versioned manifests.
-foreach($webApp in @(@('json','JSON助手','1.9.14'),@('diff','文本比对','1.8.16'),@('wechat-editor','公众号排版','2.0.1'),@('calendar','中华日历','1.0.11'),@('image-workbench','图像处理','1.0.15'),@('translator','外语翻译','1.0.12'))){
+foreach($webApp in @(@('json','JSON助手','1.9.15'),@('diff','文本比对','1.8.16'),@('wechat-editor','公众号排版','2.0.1'),@('calendar','中华日历','1.0.11'),@('image-workbench','图像处理','1.0.15'),@('translator','外语翻译','1.0.12'))){
 $slug=$webApp[0];$id='official.'+$slug
 $manifest=[ordered]@{schemaVersion=2;id=$id;name=$webApp[1];version=$webApp[2];hostProtocol=1;minimumHostVersion='0.1.0';platforms=@('windows-x86_64');runtime='web';entry='index.html';icon='icon.png';hoverIcon='icon-hover.png';appearanceIcons=[ordered]@{};capabilities=@('clipboard.writeText');preparesClose=($slug -eq 'diff');actions=@((Action 'open' ([ordered]@{}) ([ordered]@{status='Window status'})))}
 if($slug -eq 'translator'){$manifest.actions[0].agentCallable=$true;$manifest.capabilities=@('clipboard.writeText','clipboard.readText','network.request','settings.read','settings.open');$manifest.preparesClose=$false;$manifest.web=Get-Content -Raw -LiteralPath (Join-Path $root 'plugins/translator-web.json')|ConvertFrom-Json -AsHashtable}
@@ -44,7 +44,7 @@ try{foreach($item in $items){$entry=$zip.CreateEntry($item[0],[IO.Compression.Co
 }
 foreach($id in @('official.screenshot','official.pin','official.capture-pin')){
     $pin=$id -eq 'official.pin'
-    $version=switch($id){'official.screenshot'{'1.15.28'} 'official.pin'{'1.8.27'} 'official.capture-pin'{'3.5.29'}}
+    $version=switch($id){'official.screenshot'{'1.16.0'} 'official.pin'{'1.8.28'} 'official.capture-pin'{'3.5.30'}}
     if(!$version){throw "Missing version source for $id"}
     $outputs=if($pin){[ordered]@{status='Window status'}}else{[ordered]@{status='Capture result';handle='Owned shared image handle';width='Pixel width';height='Pixel height'}}
     $actions=@((Action 'open' ([ordered]@{}) $outputs))
@@ -159,7 +159,7 @@ try{foreach($item in $items){$entry=$zip.CreateEntry($item[0],[IO.Compression.Co
 
 # Screen color picker uses the same installer and independent native endpoint.
 $id='official.colorpicker'
-$manifest=[ordered]@{schemaVersion=2;id=$id;name='屏幕取色';version='1.0.8';hostProtocol=1;minimumHostVersion='0.1.5';platforms=@('windows-x86_64');runtime='native';entry='zbox-colorpicker.exe';icon='icon.png';hoverIcon='icon-hover.png';appearanceIcons=[ordered]@{};capabilities=@('screen.capture','clipboard.writeText');preparesClose=$true;actions=@(Action 'open' ([ordered]@{}) ([ordered]@{state='Picker state'}))}
+$manifest=[ordered]@{schemaVersion=2;id=$id;name='屏幕取色';version='1.0.9';hostProtocol=1;minimumHostVersion='0.1.5';platforms=@('windows-x86_64');runtime='native';entry='zbox-colorpicker.exe';icon='icon.png';hoverIcon='icon-hover.png';appearanceIcons=[ordered]@{};capabilities=@('screen.capture','clipboard.writeText');preparesClose=$true;actions=@(Action 'open' ([ordered]@{}) ([ordered]@{state='Picker state'}))}
 $items=@();$items+=,@($manifest.entry,[IO.File]::ReadAllBytes((Join-Path $BuildDirectory $manifest.entry)))
 foreach($skin in @('clear-sky','rose-white','lavender','minimal','minimal-dark')){$manifest.appearanceIcons[$skin]=[ordered]@{icon=$skin+'/icon.png';hoverIcon=$skin+'/icon-hover.png'};foreach($suffix in @('','-hover')){$items+=,@(($skin+'/icon'+$suffix+'.png'),[IO.File]::ReadAllBytes((Join-Path $root ('assets/visual-identity/tools/'+$skin+'/colorpicker'+$suffix+'-1024.png'))))}}
 foreach($suffix in @('','-hover')){$items+=,@(('icon'+$suffix+'.png'),[IO.File]::ReadAllBytes((Join-Path $root ('assets/visual-identity/tools/png/colorpicker'+$suffix+'-120.png'))))}

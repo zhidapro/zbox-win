@@ -155,29 +155,40 @@ std::optional<Image> MonitorRegionCapture::Sample(HANDLE cancel){
 }
 void ClipRoundedCorners(Image& image,double radius){
     radius=std::min({radius,image.width/2.,image.height/2.});
+    if(radius<=0)return;
     const uint32_t extent=static_cast<uint32_t>(std::ceil(radius));
+    const auto ix=std::min(extent,(image.width-1)/2),iy=std::min(extent,(image.height-1)/2);
+    auto alpha=[&](uint32_t x,uint32_t y)->BYTE&{return image.pixels[(size_t(y)*image.width+x)*4+3];};
+    const BYTE interior[]={alpha(ix,iy),alpha(image.width-1-ix,iy),
+                           alpha(ix,image.height-1-iy),alpha(image.width-1-ix,image.height-1-iy)};
+    const double squared=radius*radius;
+    auto integral=[&](double x){return (x*std::sqrt(std::max(0.,squared-x*x))+squared*std::asin(std::min(1.,x/radius)))/2;};
     for(uint32_t y=0;y<extent;++y)for(uint32_t x=0;x<extent;++x){
-        const double dx=radius-x,dy=radius-y;
-        if(dx*dx+dy*dy<=radius*radius)continue;
-        unsigned covered=0;
-        if(std::hypot(std::max(0.,dx-1),std::max(0.,dy-1))<radius){
-            for(int j=0;j<8;++j)for(int i=0;i<8;++i){
-                const double sx=std::max(0.,dx-(i+.5)/8),sy=std::max(0.,dy-(j+.5)/8);
-                covered+=sx*sx+sy*sy<=radius*radius;
-            }
+        const double right=radius-x,top=radius-y;
+        if(right*right+top*top<=squared)continue;
+        const double left=std::max(0.,right-1),bottom=std::max(0.,top-1);
+        double coverage=0;
+        if(left*left+bottom*bottom<squared){
+            const double full=std::sqrt(std::max(0.,squared-top*top)),empty=std::sqrt(std::max(0.,squared-bottom*bottom));
+            const double low=std::max(left,full),high=std::min(right,empty);
+            const double area=std::max(0.,std::min(right,full)-left)*(top-bottom)
+                +(high>low?integral(high)-integral(low)-bottom*(high-low):0);
+            coverage=1-(right-left)*(top-bottom)+area;
         }
-        auto clip=[&](uint32_t px,uint32_t py){
-            auto& alpha=image.pixels[(size_t(py)*image.width+px)*4+3];
-            alpha=static_cast<BYTE>((alpha*covered+32)/64);
+        const auto mx=image.width-1-x,my=image.height-1-y;
+        coverage=std::clamp(1-(1-coverage)*(mx==x?2:1)*(my==y?2:1),0.,1.);
+        // Intersect with existing coverage so a native window corner is not antialiased twice.
+        auto clip=[&](uint32_t px,uint32_t py,BYTE inside){
+            auto& old=alpha(px,py);
+            old=std::min(old,static_cast<BYTE>(std::lround(coverage*std::max(old,inside))));
         };
-        const auto right=image.width-1-x,bottom=image.height-1-y;
-        clip(x,y);
-        if(right!=x)clip(right,y);
-        if(bottom!=y){clip(x,bottom);if(right!=x)clip(right,bottom);}
+        clip(x,y,interior[0]);
+        if(mx!=x)clip(mx,y,interior[1]);
+        if(my!=y){clip(x,my,interior[2]);if(mx!=x)clip(mx,my,interior[3]);}
     }
 }
 WindowCaptureFrame DescribeWindowFrame(HWND window,RECT visible){
-    WindowCaptureFrame frame{visible,visible,0};
+    WindowCaptureFrame frame{visible,visible,0,window};
     if(IsZoomed(window)||!(GetWindowLongPtrW(window,GWL_STYLE)&(WS_BORDER|WS_THICKFRAME)))return frame;
     UINT border{};
     COLORREF color{};
@@ -186,7 +197,7 @@ WindowCaptureFrame DescribeWindowFrame(HWND window,RECT visible){
     // The first content pixel can still include antialiasing from the system stroke.
     const int inset=static_cast<int>(border)+1;
     InflateRect(&frame.content,-inset,-inset);
-    if(IsRectEmpty(&frame.content))return {visible,visible,0};
+    if(IsRectEmpty(&frame.content))return {visible,visible,0,window};
     DWM_WINDOW_CORNER_PREFERENCE corners{};
     if(SUCCEEDED(DwmGetWindowAttribute(window,DWMWA_WINDOW_CORNER_PREFERENCE,&corners,sizeof(corners)))&&corners!=DWMWCP_DONOTROUND){
         MONITORINFO monitor{sizeof(monitor)};
@@ -196,8 +207,11 @@ WindowCaptureFrame DescribeWindowFrame(HWND window,RECT visible){
     }
     return frame;
 }
-Image CaptureWindow(HWND window) {
+Image CaptureWindow(HWND window) try {
     auto interop = get_activation_factory<GraphicsCaptureItem,IGraphicsCaptureItemInterop>(); GraphicsCaptureItem item{nullptr};
+    // Free-threaded window capture can still run shutdown callbacks after COM releases its factory.
+    HMODULE captureModule{};
+    GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_PIN,L"GraphicsCapture.dll",&captureModule);
     check_hresult(interop->CreateForWindow(window,guid_of<GraphicsCaptureItem>(),put_abi(item)));
     RECT visible{};
     const auto status=DwmGetWindowAttribute(window,DWMWA_EXTENDED_FRAME_BOUNDS,&visible,sizeof(visible));
@@ -211,6 +225,8 @@ Image CaptureWindow(HWND window) {
         }
     }
     return image;
+}catch(const winrt::hresult_error& error){
+    throw std::runtime_error(winrt::to_string(error.message()));
 }
 RECT MonitorRect(HMONITOR monitor) { MONITORINFO info{sizeof(info)}; Check(GetMonitorInfoW(monitor,&info),"Monitor info"); return info.rcMonitor; }
 }

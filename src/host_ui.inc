@@ -63,7 +63,7 @@ constexpr int FooterLeft=16,FooterRight=196,FooterBottom=23;
 constexpr int FooterRowHeight=32,FooterIconSize=15,FooterLinkSize=28,FooterLinkGap=4;
 int footerLinksX=0;
 int FooterTop(int height){return height-FooterBottom-3*FooterRowHeight;}
-const wchar_t* FooterRepositoryLabel(){return context.english?L"Repositories:":L"代码仓库：";}
+const wchar_t* FooterRepositoryLabel(){return context.english?L"Open source:":L"开源仓库：";}
 struct HomeEntry {
     int id;
     std::wstring name,english,stableID;
@@ -934,7 +934,7 @@ void Paint(HWND hwnd) {
     const int iconY=(FooterRowHeight-FooterIconSize)/2;
     const auto muted=SidebarColors().muted;
     Rule(buffer,15,footer-17,193);
-    ui::Icon(buffer,L"folder",R(FooterLeft,repoTop+iconY,FooterLeft+FooterIconSize,repoTop+iconY+FooterIconSize),false,false,muted);
+    ui::Icon(buffer,L"branch",R(FooterLeft,repoTop+iconY,FooterLeft+FooterIconSize,repoTop+iconY+FooterIconSize),false,false,muted);
     T(buffer,FooterRepositoryLabel(),{FooterLeft+FooterIconSize+FooterLinkGap,repoTop,footerLinksX-FooterLinkGap,versionTop},12,palette.secondary);
     ui::Icon(buffer,L"box",R(FooterLeft,versionTop+iconY,FooterLeft+FooterIconSize,versionTop+iconY+FooterIconSize),false,false,muted);
     T(buffer,L"ZBox "+Wide(WindowsHost.version),{FooterLeft+FooterIconSize+FooterLinkGap,versionTop,FooterRight-FooterRowHeight-6,versionTop+FooterRowHeight},12,palette.secondary,false,DT_LEFT|DT_VCENTER|DT_SINGLELINE|DT_END_ELLIPSIS);

@@ -49,6 +49,7 @@ std::string settingsID="official.screenshot";
 std::map<std::string,std::string> captureSettings;
 RECT originalSelection{},hoverSelection{};
 int selectionDrag=0,resizeEdges=0,markHandle=-1;
+POINT resizeOffset{};
 constexpr COLORREF CaptureMask=RGB(0x15,0x2A,0x45);
 constexpr BYTE CaptureMaskAlpha=82;
 std::array<std::pair<POINT,int>,8> SelectionHandles(RECT r){
@@ -84,6 +85,23 @@ Image labelBacking;
 RECT labelBackingBounds{};
 RECT monitorRect{},selection{};
 std::vector<WindowCaptureFrame> captureWindowFrames;
+std::optional<WindowCaptureFrame> hoveredWindow,compositionWindow;
+Image isolatedWindow;
+void ClearCompositionWindow(){
+    compositionWindow.reset();
+    isolatedWindow={};
+}
+void LoadCompositionWindow(){
+    if(!compositionWindow||isolatedWindow.width)return;
+    const auto& frame=*compositionWindow;
+    auto image=CaptureWindow(frame.window);
+    if(LONG(image.width)!=frame.content.right-frame.content.left||LONG(image.height)!=frame.content.bottom-frame.content.top)
+        throw std::runtime_error(context.english?"Window size changed. Select the window again.":"窗口尺寸已改变，请重新选择窗口。");
+    auto area=selection;
+    OffsetRect(&area,monitorRect.left-frame.content.left,monitorRect.top-frame.content.top);
+    if(area.left==0&&area.top==0&&area.right==LONG(image.width)&&area.bottom==LONG(image.height))isolatedWindow=std::move(image);
+    else isolatedWindow=Crop(image,area);
+}
 HMONITOR currentMonitor{};
 Tool tool=Select;
 POINT start{},last{},textPoint{};
@@ -98,6 +116,8 @@ void SaveUndo(){undoStates.emplace_back(annotations.begin(),annotations.begin()+
 void ClearHistory(){undoStates.clear();redoStates.clear();}
 Image OutputImage();
 Image effectPreview;
+RECT capturePadding{64,64,64,64};
+std::unique_ptr<shot::Stitcher> stitcher;
 bool useBackground=false,autoScroll=false;
 std::vector<HWND> controls;
 RECT annotationBar{};
@@ -222,12 +242,33 @@ HWND OpenCapturePin() {
 void PositionControls();
 bool Inside(POINT p,RECT r) { return p.x>=r.left&&p.x<r.right&&p.y>=r.top&&p.y<r.bottom; }
 RECT Normal(POINT a,POINT b) { return {std::min(a.x,b.x),std::min(a.y,b.y),std::max(a.x,b.x),std::max(a.y,b.y)}; }
+struct PreviewPlacement {RECT subject,canvas;bool background;};
+PreviewPlacement CapturePlacement(){
+    RECT available{};
+    if(!hasSelection||!useBackground||capturePin||stitcher||selectionDrag||!base.width||
+       !GetClientRect(overlay,&available)||IsRectEmpty(&available))return {selection,selection,false};
+    const LONG headroom=std::min<LONG>(Scale(overlay,36),available.bottom/8);
+    available.bottom-=std::min<LONG>(Scale(overlay,150),available.bottom/3);
+    const LONG width=base.width+capturePadding.left+capturePadding.right;
+    const LONG height=base.height+capturePadding.top+capturePadding.bottom;
+    const double scale=std::min({double(selection.right-selection.left)/base.width,double(selection.bottom-selection.top)/base.height,
+                                 double(available.right)/width,double(available.bottom-headroom)/height});
+    auto scaled=[&](LONG size){return static_cast<LONG>(std::lround(size*scale));};
+    const LONG w=std::max(1L,scaled(width)),h=std::max(1L,scaled(height));
+    const LONG x=std::clamp((selection.left+selection.right-scaled(base.width))/2-scaled(capturePadding.left),0L,available.right-w);
+    const LONG y=std::clamp((selection.top+selection.bottom-scaled(base.height))/2-scaled(capturePadding.top),headroom,available.bottom-h);
+    const LONG left=std::min(w-1,scaled(capturePadding.left)),top=std::min(h-1,scaled(capturePadding.top));
+    return {{x+left,y+top,x+std::max(left+1,scaled(capturePadding.left+base.width)),y+std::max(top+1,scaled(capturePadding.top+base.height))},
+            {x,y,x+w,y+h},true};
+}
 POINT ImagePoint(POINT p) {
-    return {MulDiv(p.x-selection.left,base.width,selection.right-selection.left),MulDiv(p.y-selection.top,base.height,selection.bottom-selection.top)};
+    const auto subject=CapturePlacement().subject;
+    return {MulDiv(p.x-subject.left,base.width,subject.right-subject.left),MulDiv(p.y-subject.top,base.height,subject.bottom-subject.top)};
 }
 POINT OverlayPoint(POINT p) {
-    return {selection.left+MulDiv(p.x,selection.right-selection.left,base.width),
-            selection.top+MulDiv(p.y,selection.bottom-selection.top,base.height)};
+    const auto subject=CapturePlacement().subject;
+    return {subject.left+MulDiv(p.x,subject.right-subject.left,base.width),
+            subject.top+MulDiv(p.y,subject.bottom-subject.top,base.height)};
 }
 bool EditingStep(){return editingMark>=0&&static_cast<size_t>(editingMark)<annotations.size()&&annotations[editingMark].tool==Step;}
 RECT ResizeMarkBounds(RECT bounds,int handle,POINT p,bool proportional){
@@ -256,7 +297,7 @@ void ExtendBrush(Annotation& mark,POINT point){
     if(point.x!=previous.x||point.y!=previous.y)mark.points.push_back(point);
 }
 Annotation TextAnnotation(const wchar_t* value){Annotation a{Label,textPoint,{static_cast<LONG>(base.width),static_cast<LONG>(base.height)},value};a.style=styles[Label];return a;}
-void ConfigureTextEditor(){auto previousFont=editorFont;const auto& style=editingMark>=0?annotations[editingMark].style:styles[Label];editorFont=CreateFontW(-std::max(1,MulDiv(style.size,selection.right-selection.left,base.width)),0,0,0,FW_NORMAL,FALSE,FALSE,FALSE,DEFAULT_CHARSET,OUT_DEFAULT_PRECIS,CLIP_DEFAULT_PRECIS,CLEARTYPE_QUALITY,DEFAULT_PITCH,style.font.c_str());SendMessageW(editor,WM_SETFONT,reinterpret_cast<WPARAM>(editorFont),TRUE);if(previousFont)DeleteObject(previousFont);}
+void ConfigureTextEditor(){const auto subject=CapturePlacement().subject;auto previousFont=editorFont;const auto& style=editingMark>=0?annotations[editingMark].style:styles[Label];editorFont=CreateFontW(-std::max(1,MulDiv(style.size,subject.right-subject.left,base.width)),0,0,0,FW_NORMAL,FALSE,FALSE,FALSE,DEFAULT_CHARSET,OUT_DEFAULT_PRECIS,CLIP_DEFAULT_PRECIS,CLEARTYPE_QUALITY,DEFAULT_PITCH,style.font.c_str());SendMessageW(editor,WM_SETFONT,reinterpret_cast<WPARAM>(editorFont),TRUE);if(previousFont)DeleteObject(previousFont);}
 RECT AnnotationEditorBounds(){
     RECT bounds{};
     GetWindowRect(editor,&bounds);
@@ -264,12 +305,13 @@ RECT AnnotationEditorBounds(){
     return bounds;
 }
 RECT FitAnnotationEditor(std::wstring_view value,bool placeNewLabel=false,bool composing=false){
+    const auto subject=CapturePlacement().subject;
     const auto old=AnnotationEditorBounds();
     auto dc=GetDC(editor);
     auto oldFont=SelectObject(dc,editorFont);
     TEXTMETRICW metrics{};
     GetTextMetricsW(dc,&metrics);
-    RECT measured{0,0,value.empty()?0:selection.right-selection.left,0};
+    RECT measured{0,0,value.empty()?0:subject.right-subject.left,0};
     if(!value.empty())DrawTextW(dc,value.data(),static_cast<int>(value.size()),&measured,DT_CALCRECT|DT_NOPREFIX|DT_EXPANDTABS);
     const bool step=EditingStep();
     RECT rendered{};
@@ -283,24 +325,24 @@ RECT FitAnnotationEditor(std::wstring_view value,bool placeNewLabel=false,bool c
     const auto dpi=GetDpiForWindow(editor);
     const int horizontal=step?Scale(editor,3):2*(GetSystemMetricsForDpi(SM_CXEDGE,dpi)+Scale(editor,3))+Scale(editor,3);
     const int vertical=step?Scale(editor,2):2*GetSystemMetricsForDpi(SM_CYEDGE,dpi)+Scale(editor,3);
-    const int minimumWidth=std::min<int>(selection.right-selection.left,horizontal+std::max<int>(metrics.tmAveCharWidth,Scale(editor,16)));
-    const int minimumHeight=std::min<int>(selection.bottom-selection.top,vertical+metrics.tmHeight);
+    const int minimumWidth=std::min<int>(subject.right-subject.left,horizontal+std::max<int>(metrics.tmAveCharWidth,Scale(editor,16)));
+    const int minimumHeight=std::min<int>(subject.bottom-subject.top,vertical+metrics.tmHeight);
     const auto anchor=step?POINT{rendered.left,rendered.top}:OverlayPoint(editingMark>=0?annotations[editingMark].a:textPoint);
-    const int x=step?anchor.x:std::clamp<int>(anchor.x,selection.left,selection.right-minimumWidth);
-    const int y=std::clamp<int>(anchor.y,selection.top,selection.bottom-minimumHeight);
+    const int x=step?anchor.x:std::clamp<int>(anchor.x,subject.left,subject.right-minimumWidth);
+    const int y=std::clamp<int>(anchor.y,subject.top,subject.bottom-minimumHeight);
     if(placeNewLabel)textPoint=ImagePoint({x,y});
-    const int width=std::min<int>(selection.right-x,std::max<int>({measured.right+horizontal,minimumWidth,rendered.right-rendered.left}));
+    const int width=std::min<int>(subject.right-x,std::max<int>({measured.right+horizontal,minimumWidth,rendered.right-rendered.left}));
     RECT wrapped{0,0,std::max(1,width-horizontal),0};
     if(composing&&!value.empty())DrawTextW(dc,value.data(),static_cast<int>(value.size()),&wrapped,
         DT_CALCRECT|DT_NOPREFIX|DT_EXPANDTABS|DT_WORDBREAK|DT_EDITCONTROL);
     SelectObject(dc,oldFont);ReleaseDC(editor,dc);
-    const int formerHeight=std::clamp<int>(old.bottom-old.top,minimumHeight,selection.bottom-y);
+    const int formerHeight=std::clamp<int>(old.bottom-old.top,minimumHeight,subject.bottom-y);
     const UINT flags=SWP_NOZORDER|SWP_NOACTIVATE|SWP_NOREDRAW;
     if(x!=old.left||y!=old.top||width!=old.right-old.left||formerHeight!=old.bottom-old.top)
         SetWindowPos(editor,nullptr,x,y,width,formerHeight,flags);
     const auto lines=std::max<LRESULT>(1,SendMessageW(editor,EM_GETLINECOUNT,0,0));
     const int contentHeight=std::max<int>({static_cast<int>(lines)*metrics.tmHeight,wrapped.bottom,rendered.bottom-rendered.top});
-    const int height=std::clamp(contentHeight+vertical,minimumHeight,static_cast<int>(selection.bottom-y));
+    const int height=std::clamp(contentHeight+vertical,minimumHeight,static_cast<int>(subject.bottom-y));
     if(height!=formerHeight)SetWindowPos(editor,nullptr,x,y,width,height,flags);
     SendMessageW(editor,EM_SCROLLCARET,0,0);
     RECT current{x,y,x+width,y+height},dirty{};
@@ -523,9 +565,18 @@ void OpenAnnotationEditor(int index){
     SetFocus(editor);
     if(mark)SendMessageW(editor,EM_SETSEL,0,-1);
 }
-void SelectArea(RECT r) {
+void SelectArea(RECT r,bool fromHover=false) {
     if(r.right-r.left<3||r.bottom-r.top<3) return;
-    selection=r; base=CropCaptureSelection(r); hasSelection=true; annotations.clear(); applied=0; ClearHistory(); tool=Select; selectedMark=-1; RefreshProperties();PositionControls(); Compose();
+    ClearCompositionWindow();
+    selection=r;
+    if(fromHover&&!capturePin&&hoveredWindow&&hoveredWindow->window){
+        compositionWindow=hoveredWindow;
+        if(useBackground){
+            try{LoadCompositionWindow();}
+            catch(...){ClearCompositionWindow();throw;}
+        }
+    }
+    base=CropCaptureSelection(r); hasSelection=true; annotations.clear(); applied=0; ClearHistory(); tool=Select; selectedMark=-1; RefreshProperties();PositionControls(); Compose();
 }
 void Finish(Op op) {
     if(finishing) return;
@@ -610,6 +661,7 @@ std::optional<RECT> CaptureWindowBounds(HWND window){
 void UpdateHoverSelection(){
     const POINT point{hoverPoint.x+monitorRect.left,hoverPoint.y+monitorRect.top};
     const auto found=std::find_if(captureWindowFrames.begin(),captureWindowFrames.end(),[point](const auto& frame){return Inside(point,frame.visible);});
+    hoveredWindow=found==captureWindowFrames.end()?std::nullopt:std::optional(*found);
     const auto bounds=found==captureWindowFrames.end()?MonitorRect(MonitorFromPoint(point,MONITOR_DEFAULTTONEAREST)):found->content;
     IntersectRect(&hoverSelection,&bounds,&monitorRect);
     OffsetRect(&hoverSelection,-monitorRect.left,-monitorRect.top);
@@ -622,6 +674,8 @@ void RefreshCaptureFrames(){
     },0);
 }
 void ResetSnapshot(HMONITOR monitor) {
+    ClearCompositionWindow();
+    hoveredWindow.reset();
     currentMonitor=monitor;
     hasSelection=false; windowPreview=false; annotations.clear(); applied=0; ClearHistory(); base={}; composed={};effectPreview={};
 }
@@ -645,7 +699,9 @@ void ChooseWindow(POINT point) {
     ClientToScreen(overlay,&hit.point); EnumWindows(FindWindowAt,reinterpret_cast<LPARAM>(&hit));
     auto target=hit.target;
     if(!target) throw std::runtime_error("当前位置没有可捕获的窗口");
-    ShowWindow(overlay,SW_HIDE); DwmFlush(); auto image=CaptureWindow(target);
+    ClearCompositionWindow();
+    auto image=CaptureWindow(target);
+    ShowWindow(overlay,SW_HIDE);
     // Keep original pixels for output; scale only the on-screen preview.
     screen=std::move(image); monitorRect=MonitorRect(currentMonitor);
     int availableW=monitorRect.right-monitorRect.left-64,availableH=monitorRect.bottom-monitorRect.top-Scale(overlay,120);
@@ -699,7 +755,8 @@ LRESULT CALLBACK OverlayProc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
             SetViewportOrgEx(buffer,-dirty.left,-dirty.top,nullptr);
             RECT full{0,0,static_cast<LONG>(screen.width),static_cast<LONG>(screen.height)};
             RECT dirtySelection{};
-            const bool drawsSelection=hasSelection&&IntersectRect(&dirtySelection,&selection,&dirty);
+            const auto [subject,canvas,previewBackground]=CapturePlacement();
+            const bool drawsSelection=hasSelection&&IntersectRect(&dirtySelection,&canvas,&dirty);
             const bool coversDirty=drawsSelection&&!effectsVisible&&composed.width&&EqualRect(&dirtySelection,&dirty);
             RECT covered{};
             if(windowPreview||(!coversDirty&&(!IntersectRect(&covered,&full,&dirty)||!EqualRect(&covered,&dirty))))
@@ -723,7 +780,8 @@ LRESULT CALLBACK OverlayProc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
             }
             if(drawsSelection) {
                 const bool showAlpha=windowPreview||(composed.width&&composed.pixels[3]!=255);
-                DrawCapturePixels(buffer,effectsVisible||showAlpha?EffectPreview(effectsVisible):composed,selection,dirtySelection);
+                const bool effects=previewBackground||(effectsVisible&&!selectionDrag);
+                DrawCapturePixels(buffer,effects||showAlpha?EffectPreview(effects):composed,canvas,dirtySelection);
             }
             if(hasSelection&&selectedMark>=0&&static_cast<size_t>(selectedMark)<applied&&
                 (!editor||EditingStep()||editingMark!=selectedMark)){
@@ -731,7 +789,7 @@ LRESULT CALLBACK OverlayProc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
                 const auto handles=MarkHandles(mark);
                 const auto accent=context.skin==ui::Skin::Minimal?ui::Colors(context).accent:RGB(59,123,248);
                 const auto saved=SaveDC(buffer);
-                IntersectClipRect(buffer,selection.left,selection.top,selection.right,selection.bottom);
+                IntersectClipRect(buffer,subject.left,subject.top,subject.right,subject.bottom);
                 if(handles.empty()){
                     auto r=MarkSelectionFrame(mark);
                     auto pen=CreatePen(PS_DASH,1,accent);
@@ -749,7 +807,7 @@ LRESULT CALLBACK OverlayProc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
                 }
                 RestoreDC(buffer,saved);
             }
-            DrawSelectionFrame(buffer,hasSelection?selection:dragging?Normal(start,last):hoverSelection,client);
+            DrawSelectionFrame(buffer,hasSelection?subject:dragging?Normal(start,last):hoverSelection,client);
             if(!RangeFeedbackVisible()){
                 const auto colors=ui::Colors(context);
                 if(!IsRectEmpty(&annotationBar)&&!windowMode){
@@ -801,16 +859,20 @@ LRESULT CALLBACK OverlayProc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
             if(hasSelection&&(Inside(start,annotationBar)||Inside(start,propertyBar))) return 0;
             if(windowMode) { currentMonitor=MonitorFromPoint({start.x+monitorRect.left,start.y+monitorRect.top},MONITOR_DEFAULTTONEAREST);ChooseWindow(start);if(capturePin&&hasSelection)Finish(Op::Image);return 0; }
             if(hasSelection&&selectedMark>=0){auto handle=NearestMarkHandle(ImagePoint(start),annotations[selectedMark]);if(handle>=0){SaveUndo();originalMark=annotations[selectedMark];markHandle=handle;dragging=true;SetCapture(hwnd);return 0;}}
-            if(hasSelection&&(resizeEdges=SelectionEdges(start,selection))!=0){originalSelection=selection;selectionDrag=2;dragging=true;SetCapture(hwnd);SetCursor(LoadCursorW(nullptr,CaptureCursor(start)));return 0;}
-            if(hasSelection&&Inside(start,selection)) {auto p=ImagePoint(start);for(size_t n=applied;n>0;--n)if(shot::Hit(annotations[n-1],p,base.width,base.height)){selectedMark=static_cast<int>(n-1);tool=annotations[n-1].tool;styles[tool]=annotations[n-1].style;SaveUndo();originalMark=annotations[n-1];movingMark=true;dragging=true;SetCapture(hwnd);RefreshProperties();PositionControls();Compose();return 0;}}
+            if(hasSelection&&(resizeEdges=SelectionEdges(start,CapturePlacement().subject))!=0){
+                const auto subject=CapturePlacement().subject;
+                resizeOffset=EqualRect(&subject,&selection)?POINT{}:POINT{
+                    (resizeEdges&1?selection.left:selection.right)-start.x,(resizeEdges&4?selection.top:selection.bottom)-start.y};
+                originalSelection=selection;selectionDrag=2;dragging=true;SetCapture(hwnd);SetCursor(LoadCursorW(nullptr,CaptureCursor(start)));return 0;}
+            if(hasSelection&&Inside(start,CapturePlacement().subject)) {auto p=ImagePoint(start);for(size_t n=applied;n>0;--n)if(shot::Hit(annotations[n-1],p,base.width,base.height)){selectedMark=static_cast<int>(n-1);tool=annotations[n-1].tool;styles[tool]=annotations[n-1].style;SaveUndo();originalMark=annotations[n-1];movingMark=true;dragging=true;SetCapture(hwnd);RefreshProperties();PositionControls();Compose();return 0;}}
             selectedMark=-1;
-            if(hasSelection&&tool==Label&&Inside(start,selection)) {
+            if(hasSelection&&tool==Label&&Inside(start,CapturePlacement().subject)) {
                 textPoint=ImagePoint(start);
                 OpenAnnotationEditor(-1);
                 return 0;
             }
-            if(hasSelection&&tool==Select){originalSelection=selection;selectionDrag=Inside(start,selection)?1:0;resizeEdges=SelectionEdges(start,selection);if(resizeEdges)selectionDrag=2;if(!selectionDrag){hasSelection=false;annotations.clear();applied=0;}}
-            if(!hasSelection||Inside(start,selection)||selectionDrag==2) { dragging=true; SetCapture(hwnd);if(hasSelection&&tool!=Select){draft=Annotation{tool,ImagePoint(start),ImagePoint(start),{}};draft->style=styles[tool];if(tool==Pencil||tool==Mosaic)draft->points.push_back(draft->a);if(tool==Step){int number=0;for(size_t i=0;i<applied;++i)if(annotations[i].tool==Step)number=std::max(number,annotations[i].number);draft->number=number+1;
+            if(hasSelection&&tool==Select){originalSelection=selection;selectionDrag=Inside(start,CapturePlacement().subject)?1:0;resizeEdges=SelectionEdges(start,CapturePlacement().subject);if(resizeEdges)selectionDrag=2;if(!selectionDrag){hasSelection=false;annotations.clear();applied=0;}}
+            if(!hasSelection||Inside(start,CapturePlacement().subject)||selectionDrag==2) { dragging=true; SetCapture(hwnd);if(hasSelection&&tool!=Select){draft=Annotation{tool,ImagePoint(start),ImagePoint(start),{}};draft->style=styles[tool];if(tool==Pencil||tool==Mosaic)draft->points.push_back(draft->a);if(tool==Step){int number=0;for(size_t i=0;i<applied;++i)if(annotations[i].tool==Step)number=std::max(number,annotations[i].number);draft->number=number+1;
                     auto badge=shot::Bounds(*draft);
                     LONG textRoom=8+draft->style.size+2;
                     LONG shift=std::max(0L,badge.right+textRoom-static_cast<LONG>(base.width));
@@ -828,11 +890,11 @@ LRESULT CALLBACK OverlayProc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
                     InvalidateRect(hwnd,&hoverSelection,FALSE);
                     InvalidateCaptureBadge(before);
                     InvalidateCaptureBadge(hoverSelection);
-                }else if(!capturePin)InvalidateCaptureBadge(hasSelection?selection:hoverSelection);
+                }else if(!capturePin)InvalidateCaptureBadge(hasSelection?CapturePlacement().canvas:hoverSelection);
             }
             if(dragging) {
                 const bool hadRangeFeedback=RangeFeedbackVisible();
-                auto bounds=hasSelection&&!selectionDrag?selection:RECT{0,0,static_cast<LONG>(screen.width),static_cast<LONG>(screen.height)};
+                auto bounds=hasSelection&&!selectionDrag?CapturePlacement().subject:RECT{0,0,static_cast<LONG>(screen.width),static_cast<LONG>(screen.height)};
                 last={std::clamp<LONG>(hoverPoint.x,bounds.left,bounds.right),std::clamp<LONG>(hoverPoint.y,bounds.top,bounds.bottom)};
                 rawLast=last;
                 if(hadRangeFeedback!=RangeFeedbackVisible())PositionControls();
@@ -850,7 +912,7 @@ LRESULT CALLBACK OverlayProc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
                     }
                     annotations.resize(applied);ScheduleCompose();return 0;
                 }
-                if(selectionDrag){auto r=originalSelection;if(selectionDrag==1){LONG dx=std::clamp<LONG>(last.x-start.x,-r.left,screen.width-r.right),dy=std::clamp<LONG>(last.y-start.y,-r.top,screen.height-r.bottom);OffsetRect(&r,dx,dy);}else{if(resizeEdges&1)r.left=last.x;if(resizeEdges&2)r.right=last.x;if(resizeEdges&4)r.top=last.y;if(resizeEdges&8)r.bottom=last.y;r=Normal({r.left,r.top},{r.right,r.bottom});}if(r.right-r.left>=2&&r.bottom-r.top>=2){selection=r;PositionControls();ScheduleCompose();}return 0;}
+                if(selectionDrag){auto r=originalSelection;if(selectionDrag==1){LONG dx=std::clamp<LONG>(last.x-start.x,-r.left,screen.width-r.right),dy=std::clamp<LONG>(last.y-start.y,-r.top,screen.height-r.bottom);OffsetRect(&r,dx,dy);}else{if(resizeEdges&1)r.left=last.x+resizeOffset.x;if(resizeEdges&2)r.right=last.x+resizeOffset.x;if(resizeEdges&4)r.top=last.y+resizeOffset.y;if(resizeEdges&8)r.bottom=last.y+resizeOffset.y;r=Normal({r.left,r.top},{r.right,r.bottom});}if(r.right-r.left>=2&&r.bottom-r.top>=2){if(!EqualRect(&r,&selection))ClearCompositionWindow();selection=r;PositionControls();ScheduleCompose();}return 0;}
                 if(movingMark&&selectedMark>=0){auto from=ImagePoint(start),to=ImagePoint(last);auto r=shot::Bounds(originalMark);if(originalMark.tool==Step)r.right+=8+originalMark.style.size+2;LONG dx=std::clamp<LONG>(to.x-from.x,-r.left,std::max<LONG>(-r.left,base.width-r.right)),dy=std::clamp<LONG>(to.y-from.y,-r.top,std::max<LONG>(-r.top,base.height-r.bottom));annotations[selectedMark]=originalMark;shot::Move(annotations[selectedMark],dx,dy);annotations.resize(applied);ScheduleCompose();}
                 else if(draft){if((tool==RectTool||tool==OvalTool||tool==Highlight)&&(wp&MK_SHIFT)){LONG size=std::min(std::abs(last.x-start.x),std::abs(last.y-start.y));last={start.x+(last.x<start.x?-size:size),start.y+(last.y<start.y?-size:size)};}draft->b=ImagePoint(last);if(tool==Pencil||tool==Mosaic)ExtendBrush(*draft,draft->b);
                     // Keep every input sample, but paint a growing pencil stroke at most once per frame.
@@ -859,7 +921,7 @@ LRESULT CALLBACK OverlayProc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
                 }else InvalidateRect(hwnd,nullptr,FALSE);
             }return 0;
         case WM_LBUTTONUP:
-            if(dragging){dragging=false;ReleaseCapture();if(markHandle>=0){markHandle=-1;Compose();return 0;}if(selectionDrag){base=CropCaptureSelection(selection);selectionDrag=0;PositionControls();Compose();return 0;}if(!hasSelection&&std::hypot(double(last.x-start.x),double(last.y-start.y))<3){SelectArea(hoverSelection);}if(movingMark){movingMark=false;Compose();return 0;}if(draft){if(draft->tool==Pencil){draft->b=ImagePoint({std::clamp<LONG>(GET_X_LPARAM(lp),selection.left,selection.right),std::clamp<LONG>(GET_Y_LPARAM(lp),selection.top,selection.bottom)});ExtendBrush(*draft,draft->b);}auto a=std::move(*draft);draft.reset();bool step=a.tool==Step;Add(std::move(a));if(step)OpenAnnotationEditor(selectedMark);}else if(!hasSelection){SelectArea(Normal(start,last));if(!hasSelection)PositionControls();}if(capturePin&&hasSelection){Finish(Op::Image);return 0;}InvalidateRect(hwnd,nullptr,FALSE);}return 0;
+            if(dragging){dragging=false;ReleaseCapture();if(markHandle>=0){markHandle=-1;Compose();return 0;}if(selectionDrag){base=CropCaptureSelection(selection);selectionDrag=0;PositionControls();Compose();return 0;}if(!hasSelection&&std::hypot(double(last.x-start.x),double(last.y-start.y))<3){SelectArea(hoverSelection,true);}if(movingMark){movingMark=false;Compose();return 0;}if(draft){if(draft->tool==Pencil){const auto subject=CapturePlacement().subject;draft->b=ImagePoint({std::clamp<LONG>(GET_X_LPARAM(lp),subject.left,subject.right),std::clamp<LONG>(GET_Y_LPARAM(lp),subject.top,subject.bottom)});ExtendBrush(*draft,draft->b);}auto a=std::move(*draft);draft.reset();bool step=a.tool==Step;Add(std::move(a));if(step)OpenAnnotationEditor(selectedMark);}else if(!hasSelection){SelectArea(Normal(start,last));if(!hasSelection)PositionControls();}if(capturePin&&hasSelection){Finish(Op::Image);return 0;}InvalidateRect(hwnd,nullptr,FALSE);}return 0;
         case WM_RBUTTONDOWN: CommitText();SendMessageW(hwnd,WM_COMMAND,100,0);return 0;
         case WM_HSCROLL:{auto c=reinterpret_cast<HWND>(lp);int id=GetDlgCtrlID(c),v=static_cast<int>(SendMessageW(c,TBM_GETPOS,0,0));if(id==220){cornerRadius=v;effectPreview={};SetDlgItemInt(hwnd,320,v,FALSE);SaveStyles();InvalidateRect(hwnd,nullptr,FALSE);return 0;}if(id==200)styles[tool].size=v;if(id==201)styles[tool].opacity=v;if(id==206)styles[tool].strength=v;SetDlgItemInt(hwnd,id+100,v,FALSE);ApplyStyle();return 0;}
         case WM_CTLCOLORSTATIC:case WM_CTLCOLOREDIT:case WM_CTLCOLORBTN:{
@@ -877,9 +939,26 @@ LRESULT CALLBACK OverlayProc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
             if(HIWORD(wp)!=BN_CLICKED&&HIWORD(wp)!=CBN_SELCHANGE) return 0;
             int propertyID=LOWORD(wp);
             if(propertyID==202||propertyID==211){ChooseAnnotationColor(hwnd,propertyID);return 0;}
-            if(propertyID>=200){auto& style=styles[tool];if(propertyID==203)style.filled=IsDlgButtonChecked(hwnd,203)==BST_CHECKED;if(propertyID==204)style.rounded=IsDlgButtonChecked(hwnd,204)==BST_CHECKED;if(propertyID==207)style.region=IsDlgButtonChecked(hwnd,207)==BST_CHECKED;if(propertyID==205)style.effect=static_cast<int>(SendDlgItemMessageW(hwnd,205,CB_GETCURSEL,0,0))+(tool==Mosaic?1:0);if(propertyID==208)style.ellipse=SendDlgItemMessageW(hwnd,208,CB_GETCURSEL,0,0)==1;if(propertyID==209){int i=static_cast<int>(SendDlgItemMessageW(hwnd,209,CB_GETCURSEL,0,0));style.font=i==2?L"Consolas":i==1?L"Microsoft YaHei":L"Segoe UI";}if(propertyID==210)style.textStyle=static_cast<int>(SendDlgItemMessageW(hwnd,210,CB_GETCURSEL,0,0));if(propertyID==221){cornerRadius=SettingInt(captureSettings,"cornerRadius",0,0,200);RefreshProperties();PositionControls();}if(propertyID==222){if(!captureBackground.width)throw std::runtime_error("Choose a background image in screenshot settings first.");useBackground=IsDlgButtonChecked(hwnd,222)==BST_CHECKED;}ApplyStyle();SetFocus(hwnd);return 0;}
+            if(propertyID==222){
+                const bool enabled=IsDlgButtonChecked(hwnd,222)==BST_CHECKED;
+                try{
+                    if(enabled){
+                        if(!captureBackground.width&&!captureColor)
+                            throw std::runtime_error(context.english?"Choose an image or a solid color in screenshot settings first.":"请先在截图设置中选择背景图片或纯色。");
+                        LoadCompositionWindow();
+                    }
+                    useBackground=enabled;
+                    SaveStyles();
+                }catch(...){
+                    useBackground=!enabled;
+                    CheckDlgButton(hwnd,222,useBackground?BST_CHECKED:BST_UNCHECKED);
+                    throw;
+                }
+                effectPreview={};PositionControls();InvalidateRect(hwnd,nullptr,FALSE);SetFocus(hwnd);return 0;
+            }
+            if(propertyID>=200){auto& style=styles[tool];if(propertyID==203)style.filled=IsDlgButtonChecked(hwnd,203)==BST_CHECKED;if(propertyID==204)style.rounded=IsDlgButtonChecked(hwnd,204)==BST_CHECKED;if(propertyID==207)style.region=IsDlgButtonChecked(hwnd,207)==BST_CHECKED;if(propertyID==205)style.effect=static_cast<int>(SendDlgItemMessageW(hwnd,205,CB_GETCURSEL,0,0))+(tool==Mosaic?1:0);if(propertyID==208)style.ellipse=SendDlgItemMessageW(hwnd,208,CB_GETCURSEL,0,0)==1;if(propertyID==209){int i=static_cast<int>(SendDlgItemMessageW(hwnd,209,CB_GETCURSEL,0,0));style.font=i==2?L"Consolas":i==1?L"Microsoft YaHei":L"Segoe UI";}if(propertyID==210)style.textStyle=static_cast<int>(SendDlgItemMessageW(hwnd,210,CB_GETCURSEL,0,0));if(propertyID==221){cornerRadius=SettingInt(captureSettings,"cornerRadius",0,0,200);RefreshProperties();PositionControls();}ApplyStyle();SetFocus(hwnd);return 0;}
             CommitText(); int id=LOWORD(wp);
-            if(id==100) {selectedMark=-1;draft.reset();selectionDrag=0; if(windowPreview) { ShowWindow(hwnd,SW_HIDE); DwmFlush(); Snapshot(currentMonitor); ShowWindow(hwnd,SW_SHOW); } hasSelection=false; base={}; composed={};effectPreview={}; tool=Select; windowMode=false;RefreshProperties(); }
+            if(id==100) {ClearCompositionWindow();selectedMark=-1;draft.reset();selectionDrag=0; if(windowPreview) { ShowWindow(hwnd,SW_HIDE); DwmFlush(); Snapshot(currentMonitor); ShowWindow(hwnd,SW_SHOW); } hasSelection=false; base={}; composed={};effectPreview={}; tool=Select; windowMode=false;RefreshProperties(); }
             for(auto& button:toolButtons)if(id==button.id)ChooseTool(button.tool);
             if(id==119)OpenResults();
             if(id==121)StartScroll();
@@ -940,7 +1019,7 @@ LRESULT CALLBACK OverlayProc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
             } return 0;
         case WM_CLOSE: Finish(Op::Cancel); return 0;
         case WM_DESTROY:
-            CloseResults();StopScroll();
+            ClearCompositionWindow();CloseResults();StopScroll();
             if(endpoint&&!usageID.empty()){try{endpoint->Usage(usageID,false);}catch(...){}usageID.clear();}
             overlay=nullptr;editor=nullptr;editingMark=-1;if(editorFont){DeleteObject(editorFont);editorFont=nullptr;}controls.clear();propertyControls.clear();tooltip=nullptr;draft.reset();selectedMark=-1;if(uiFont){DeleteObject(uiFont);uiFont=nullptr;}screen={};base={};composed={};effectPreview={};draftBacking={};draftBounds={};composePending=draftPreview=false;labelBacking={};labelBackingBounds={};annotations.clear();
             if(!stopping){RestoreCapturePins();if(!capturePins.empty())SetForegroundWindow(capturePins.back());}
@@ -980,7 +1059,7 @@ void StartOverlay(uint32_t mode){
 }
 LRESULT CALLBACK ControllerProc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
     if(msg==NativeRequest){auto message=endpoint->Take(lp);try{
-        if(message->action=="context"){context=ui::ContextFromValues(message->values);auto root=message->values.find("dataRoot");if(root!=message->values.end()){settingsRoot=Wide(root->second);settingsID=capturePin?"official.capture-pin":"official.screenshot";LoadCaptureSettings();}auto reminder=message->values.find("closeReminder");closeReminder=reminder!=message->values.end()&&reminder->second=="true";auto icon=ui::ManifestIcon(ReadOwnNativeManifest(),context);if(!icon.empty())ui::UseLightAppIcon(ExeDirectory()/icon);if(resultWindow)ThemeResults();if(overlay){ui::ThemeWindow(overlay,context);RefreshProperties();PositionControls();ui::ApplyLightAppIcon(overlay,context);for(auto control:controls)InvalidateRect(control,nullptr,TRUE);}UpdateScrollControls();if(scrollPreview)RedrawWindow(scrollPreview,nullptr,nullptr,RDW_INVALIDATE|RDW_UPDATENOW);
+        if(message->action=="context"){context=ui::ContextFromValues(message->values);auto root=message->values.find("dataRoot");if(root!=message->values.end()){settingsRoot=Wide(root->second);settingsID=capturePin?"official.capture-pin":"official.screenshot";LoadCaptureSettings();}auto reminder=message->values.find("closeReminder");closeReminder=reminder!=message->values.end()&&reminder->second=="true";auto icon=ui::ManifestIcon(ReadOwnNativeManifest(),context);if(!icon.empty())ui::UseLightAppIcon(ExeDirectory()/icon);if(resultWindow)ThemeResults();if(overlay){ui::ThemeWindow(overlay,context);RefreshProperties();PositionControls();ui::ApplyLightAppIcon(overlay,context);for(auto control:controls)InvalidateRect(control,nullptr,TRUE);InvalidateRect(overlay,nullptr,FALSE);}UpdateScrollControls();if(scrollPreview)RedrawWindow(scrollPreview,nullptr,nullptr,RDW_INVALIDATE|RDW_UPDATENOW);
             for(auto pin:capturePins)InvalidateRect(pin,nullptr,FALSE);
             if(capturePinFeedback)InvalidateRect(capturePinFeedback,nullptr,FALSE);
             return 0;}

@@ -4,6 +4,7 @@
 #include <gdiplus.h>
 #include <cmath>
 #include <cstring>
+#include <charconv>
 namespace zbox::shot {
 namespace {
 struct GraphicsRuntime {ULONG_PTR token{};GraphicsRuntime(){Gdiplus::GdiplusStartupInput in;if(Gdiplus::GdiplusStartup(&token,&in,nullptr)!=Gdiplus::Ok)throw std::runtime_error("Graphics initialization failed");}~GraphicsRuntime(){Gdiplus::GdiplusShutdown(token);}};
@@ -212,47 +213,40 @@ Image Render(const Image& base,std::span<const Annotation> marks){Ready();Image 
     for(const auto& mark:marks)PaintMark(out,mark);
     return out;
 }
-EffectLayout CaptureEffectLayout(const Image& source,const Image* bg,RECT pad){
-    if(pad.left<0||pad.right<0||pad.top<0||pad.bottom<0)throw std::runtime_error("Invalid capture appearance");
-    if(!bg)return {source.width,source.height,1.};
-    if(pad.left+pad.right>=static_cast<LONG>(bg->width)||pad.top+pad.bottom>=static_cast<LONG>(bg->height))
-        throw std::runtime_error("Padding leaves no room for capture");
-    const double scale=std::min({1.,double(bg->width-pad.left-pad.right)/source.width,
-                                double(bg->height-pad.top-pad.bottom)/source.height});
-    return {std::max(1u,static_cast<uint32_t>(source.width*scale)),
-            std::max(1u,static_cast<uint32_t>(source.height*scale)),scale};
+COLORREF BackgroundColor(std::string_view hex){
+    unsigned rgb{};
+    if(hex.size()!=6)return RGB(255,255,255);
+    const auto [end,error]=std::from_chars(hex.data(),hex.data()+hex.size(),rgb,16);
+    if(error!=std::errc{}||end!=hex.data()+hex.size())return RGB(255,255,255);
+    return RGB(rgb>>16,(rgb>>8)&255,rgb&255);
 }
-Image Effects(const Image& source,int radius,const Image* bg,RECT pad){
+Image Effects(const Image& source,int radius,const Image* bg,RECT pad,std::optional<COLORREF> solidColor){
     Ready();
-    if(radius<0)throw std::runtime_error("Invalid capture appearance");
-    const auto [w,h,scale]=CaptureEffectLayout(source,bg,pad);
-    const bool nativeSize=w==source.width&&h==source.height;
-    Image rounded=nativeSize?source:Image(w,h);
-    Gdiplus::ImageAttributes edges;
-    edges.SetWrapMode(Gdiplus::WrapModeTileFlipXY);
-    if(!nativeSize){
-        Gdiplus::Bitmap in(source.width,source.height,source.width*4,PixelFormat32bppARGB,const_cast<BYTE*>(source.pixels.data()));
-        Gdiplus::Bitmap dest(w,h,w*4,PixelFormat32bppARGB,rounded.pixels.data());
-        Gdiplus::Graphics g(&dest);
-        g.SetInterpolationMode(Gdiplus::InterpolationModeHighQualityBicubic);
-        g.SetPixelOffsetMode(Gdiplus::PixelOffsetModeHalf);
-        g.DrawImage(&in,Gdiplus::Rect(0,0,w,h),0,0,source.width,source.height,Gdiplus::UnitPixel,&edges);
-    }
+    if(radius<0||pad.left<0||pad.right<0||pad.top<0||pad.bottom<0)throw std::runtime_error("Invalid capture appearance");
+    Image rounded=source;
     ClipRoundedCorners(rounded,radius);
-    if(!bg)return rounded;
-    Image result(w+pad.left+pad.right,h+pad.top+pad.bottom);
+    if(!bg&&!solidColor)return rounded;
+    const uint64_t width=uint64_t(source.width)+pad.left+pad.right,height=uint64_t(source.height)+pad.top+pad.bottom;
+    if(width>UINT32_MAX||height>UINT32_MAX)throw std::runtime_error("Invalid capture dimensions");
+    Image result(static_cast<uint32_t>(width),static_cast<uint32_t>(height));
     Gdiplus::Bitmap target(result.width,result.height,result.width*4,PixelFormat32bppARGB,result.pixels.data());
-    Gdiplus::Bitmap background(bg->width,bg->height,bg->width*4,PixelFormat32bppARGB,const_cast<BYTE*>(bg->pixels.data()));
-    Gdiplus::Bitmap foreground(w,h,w*4,PixelFormat32bppARGB,rounded.pixels.data());
     Gdiplus::Graphics g(&target);
-    const double fill=std::max(double(result.width)/bg->width,double(result.height)/bg->height);
-    const Gdiplus::RectF cover(float((result.width-bg->width*fill)/2),float((result.height-bg->height*fill)/2),
-                               float(bg->width*fill),float(bg->height*fill));
     g.SetPixelOffsetMode(Gdiplus::PixelOffsetModeHalf);
-    g.SetInterpolationMode(Gdiplus::InterpolationModeHighQualityBicubic);
-    g.DrawImage(&background,cover,0.f,0.f,float(bg->width),float(bg->height),Gdiplus::UnitPixel,&edges);
+    if(solidColor){
+        g.Clear(Color(*solidColor));
+    }else{
+        Gdiplus::Bitmap background(bg->width,bg->height,bg->width*4,PixelFormat32bppARGB,const_cast<BYTE*>(bg->pixels.data()));
+        Gdiplus::ImageAttributes edges;
+        edges.SetWrapMode(Gdiplus::WrapModeTileFlipXY);
+        const double fill=std::max(double(result.width)/bg->width,double(result.height)/bg->height);
+        const Gdiplus::RectF cover(float((result.width-bg->width*fill)/2),float((result.height-bg->height*fill)/2),
+                                   float(bg->width*fill),float(bg->height*fill));
+        g.SetInterpolationMode(Gdiplus::InterpolationModeHighQualityBicubic);
+        g.DrawImage(&background,cover,0.f,0.f,float(bg->width),float(bg->height),Gdiplus::UnitPixel,&edges);
+    }
+    Gdiplus::Bitmap foreground(source.width,source.height,source.width*4,PixelFormat32bppARGB,rounded.pixels.data());
     g.SetInterpolationMode(Gdiplus::InterpolationModeNearestNeighbor);
-    g.DrawImage(&foreground,Gdiplus::Rect(pad.left,pad.top,w,h),0,0,w,h,Gdiplus::UnitPixel);
+    g.DrawImage(&foreground,Gdiplus::Rect(pad.left,pad.top,source.width,source.height),0,0,source.width,source.height,Gdiplus::UnitPixel);
     return result;
 }
 Stitcher::Match Stitcher::FindOverlap(const Image& previous,const Image& frame,HANDLE cancel){

@@ -962,8 +962,24 @@ LRESULT CALLBACK HostProc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
             if(id==350){ToggleLightApp(importedID);return 0;}
             if(id==351){if(importedID=="official.layout")RunLayout("open");else if(importedID==clipboard::ID)OpenClipboardPanel();else OpenImported(importedID);return 0;}
             if(id>=500&&id<=502&&HIWORD(wp)==CBN_SELCHANGE){auto index=SendMessageW(reinterpret_cast<HWND>(lp),CB_GETCURSEL,0,0);auto next=preferences;const char* skins[]={"clear-sky","warm-workbench","rose-white","lavender","minimal","classic"};const char* themes[]={"system","light","dark"};const char* languages[]={"auto","zh-CN","en"};if(index<0||index>=(id==500?6:3))return 0;if(id==500)next.skin=skins[index];else if(id==501)next.theme=themes[index];else next.language=languages[index];SaveHostPreferences(dataRoot,next);preferences=std::move(next);context=ui::ContextFromValues(RuntimeContext());palette=ui::Colors(context);SetWindowTextW(hwnd,L"ZBox");ui::ThemeWindow(hwnd,context);StyleUpdateDialog();RenderPage();Begin([](Result& result){for(const auto& id:installedIDs)if(supervisor->Contains(id)&&!CollectSession(id))supervisor->UpdateContext(id,RuntimeContext(id));result.status=L"外观与语言已保存";});return 0;}
-            if((id>=510&&id<=515&&HIWORD(wp)==CBN_SELCHANGE)||id==344||id==345||id==346){auto values=ReadLightAppSettings(dataRoot,"official.screenshot");
+            if((id>=510&&id<=516&&HIWORD(wp)==CBN_SELCHANGE)||id==344||id==345||id==346||id==349){auto values=ReadLightAppSettings(dataRoot,"official.screenshot");
                 if(id>=510&&id<=515){int index=static_cast<int>(SendMessageW(reinterpret_cast<HWND>(lp),CB_GETCURSEL,0,0));if(index<0)return 0;if(id==510)values["showToolbarHint"]=index==0?"true":"false";if(id==511){const char* options[]={"0","8","16","24","32","48","64","100","200"};if(index>=9)return 0;values["cornerRadius"]=options[index];values.erase("radiusOverride");}if(id>=512&&id<=515){const char* keys[]={"paddingTop","paddingRight","paddingBottom","paddingLeft"};const char* options[]={"0","16","32","64","96","128","200","500"};if(index>=8)return 0;values[keys[id-512]]=options[index];}}
+                if(id==516){
+                    const auto index=SendMessageW(reinterpret_cast<HWND>(lp),CB_GETCURSEL,0,0);
+                    if(index!=0&&index!=1)return 0;
+                    values["backgroundMode"]=index==1?"color":"image";
+                    values["composeBackground"]="false";
+                }
+                if(id==349){
+                    static COLORREF custom[16]{};
+                    CHOOSECOLORW picker{sizeof(picker)};
+                    picker.hwndOwner=hwnd;picker.lpCustColors=custom;picker.Flags=CC_FULLOPEN|CC_RGBINIT;
+                    picker.rgbResult=shot::BackgroundColor(values["backgroundColor"]);
+                    if(!ChooseColorW(&picker)||picker.rgbResult==shot::BackgroundColor(values["backgroundColor"]))return 0;
+                    const auto rgb=picker.rgbResult;
+                    values["backgroundColor"]=colorpicker::Hex({GetRValue(rgb),GetGValue(rgb),GetBValue(rgb)}).substr(1);
+                    values["composeBackground"]="false";
+                }
                 if(id==344){auto path=PickImage(hwnd);if(path.empty())return 0;auto image=LoadImageFile(path);if(image.width<1920||image.height<1080){
                     ui::ConfirmReminder(hwnd,
                         {{L"无法设置背景图片",L"背景图片的宽度至少为 1920 像素，高度至少为 1080 像素。",L"",L"",L"返回设置"},
