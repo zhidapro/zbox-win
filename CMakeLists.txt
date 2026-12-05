@@ -218,7 +218,7 @@ foreach(app IN ITEMS host screenshot pin switch layout clipboard reply)
 endforeach()
 file(GLOB_RECURSE ZBOX_TOOL_ICONS CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/assets/visual-identity/tools/*.png")
 file(GLOB ZBOX_BRAND_ICONS CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/assets/visual-identity/brand/*.png")
-file(GLOB_RECURSE ZBOX_WEB_RESOURCES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/resources/web/json/*" "${CMAKE_CURRENT_SOURCE_DIR}/resources/web/diff/*" "${CMAKE_CURRENT_SOURCE_DIR}/resources/web/wechat-editor/*" "${CMAKE_CURRENT_SOURCE_DIR}/resources/web/calendar/*" "${CMAKE_CURRENT_SOURCE_DIR}/resources/web/image-workbench/*" "${CMAKE_CURRENT_SOURCE_DIR}/resources/web/translator/*")
+file(GLOB_RECURSE ZBOX_WEB_RESOURCES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/resources/web/json/*" "${CMAKE_CURRENT_SOURCE_DIR}/resources/web/sql/*" "${CMAKE_CURRENT_SOURCE_DIR}/resources/web/export-text.js" "${CMAKE_CURRENT_SOURCE_DIR}/resources/web/diff/*" "${CMAKE_CURRENT_SOURCE_DIR}/resources/web/wechat-editor/*" "${CMAKE_CURRENT_SOURCE_DIR}/resources/web/calendar/*" "${CMAKE_CURRENT_SOURCE_DIR}/resources/web/image-workbench/*" "${CMAKE_CURRENT_SOURCE_DIR}/resources/web/translator/*")
 set(ZBOX_BUNDLED_PACKAGES
   ${CMAKE_CURRENT_BINARY_DIR}/Bundled/official.colorpicker.zhplugin
   ${CMAKE_CURRENT_BINARY_DIR}/Bundled/official.recording.zhplugin
@@ -226,6 +226,7 @@ set(ZBOX_BUNDLED_PACKAGES
   ${CMAKE_CURRENT_BINARY_DIR}/Bundled/official.screenshot.zhplugin
   ${CMAKE_CURRENT_BINARY_DIR}/Bundled/official.pin.zhplugin
   ${CMAKE_CURRENT_BINARY_DIR}/Bundled/official.capture-pin.zhplugin
+  ${CMAKE_CURRENT_BINARY_DIR}/Bundled/official.sql.zhplugin
   ${CMAKE_CURRENT_BINARY_DIR}/Bundled/official.json.zhplugin
   ${CMAKE_CURRENT_BINARY_DIR}/Bundled/official.diff.zhplugin
   ${CMAKE_CURRENT_BINARY_DIR}/Bundled/official.switch.zhplugin
@@ -377,6 +378,7 @@ set_tests_properties(web-session PROPERTIES TIMEOUT 45 RUN_SERIAL TRUE)
 # The diff model is browser code; Node is a developer test dependency only.
 find_program(ZBOX_NODE node)
 if(ZBOX_NODE)
+  add_test(NAME sql-model COMMAND ${ZBOX_NODE} --test ${CMAKE_CURRENT_SOURCE_DIR}/tests/sql.test.cjs)
   add_test(NAME text-diff-model COMMAND ${ZBOX_NODE} --test ${CMAKE_CURRENT_SOURCE_DIR}/tests/diff.test.cjs)
 endif()
 

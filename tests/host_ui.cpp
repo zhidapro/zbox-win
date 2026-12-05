@@ -631,6 +631,74 @@ int wmain(int argc,wchar_t** argv){
             std::cout<<"PASS compact update button, cancellation, progress, background, reopen and installer handoff\n";
             return 0;
         }
+        if(argc==3&&std::wstring_view(argv[2])==L"--home-grid"){
+            Command(window,299);
+            Require(WaitForSingleObject(host->process.get(),10000)==WAIT_OBJECT_0,"first-run host exits");
+            auto prefs=ReadHostPreferences(data);
+            prefs.order={"official.screenshot","official.pin","official.capture-pin","official.json"};
+            for(const auto& app:WindowsBundles())
+                if(app.id!="official.sql"&&std::find(prefs.order.begin(),prefs.order.end(),app.id)==prefs.order.end())
+                    prefs.order.push_back(app.id);
+            prefs.language="en";
+            SaveHostPreferences(data,prefs);
+            host=Start(local,true);
+            window=Await(host->pid,HostWindowClass);
+            waitForStartupSync();
+            Ready(window,200);
+            SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+            const auto dpi=GetDpiForWindow(window);
+            SetWindowPos(window,nullptr,0,0,MulDiv(1056,dpi,96),MulDiv(708,dpi,96),SWP_NOMOVE|SWP_NOZORDER);
+            const auto checkSpacing=[&]{
+                RECT first{},second{};
+                Require(GetWindowRect(Control(window,10),&first)&&GetWindowRect(Control(window,13),&second),"first two rows exist");
+                Require(first.bottom-first.top==MulDiv(70,dpi,96),"fixed home card height");
+                Require(std::abs(second.top-first.top-MulDiv(90,dpi,96))<=1,"fixed home row pitch");
+            };
+            const auto checkSQL=[&]{
+                const auto tile=FindWindowExW(window,nullptr,L"Button",L"SQL Assistant");
+                RECT card{},client{};
+                Require(tile&&IsWindowVisible(tile)&&GetWindowRect(tile,&card),"SQL tile on unfiltered upgraded home");
+                MapWindowPoints(nullptr,window,reinterpret_cast<POINT*>(&card),2);
+                GetClientRect(window,&client);
+                Require(card.left>=0&&card.top>=0&&card.right<=client.right&&card.bottom<=client.bottom,"complete SQL tile fits client");
+                POINT center{(card.left+card.right)/2,(card.top+card.bottom)/2};
+                Require(ChildWindowFromPointEx(window,center,CWP_SKIPINVISIBLE|CWP_SKIPDISABLED)==tile,"SQL tile is clickable at its center");
+            };
+            checkSpacing();
+            const auto bar=PageScrollBar(window);
+            Require(IsWindowVisible(bar),"seventh row overflows the normal viewport");
+            SendMessageW(window,WM_VSCROLL,SB_BOTTOM,reinterpret_cast<LPARAM>(bar));
+            checkSQL();
+            auto edit=FindWindowExW(window,nullptr,L"Edit",nullptr);
+            Require(edit!=nullptr,"home search exists");
+            SendMessageW(edit,WM_SETTEXT,0,reinterpret_cast<LPARAM>(L"SQL"));
+            Wait([&]{return !IsWindowVisible(bar)&&!IsWindowVisible(Control(window,10));},"SQL search leaves one visible result");
+            checkSQL();
+            SendMessageW(edit,WM_SETTEXT,0,reinterpret_cast<LPARAM>(L""));
+            Wait([&]{return IsWindowVisible(Control(window,10));},"clearing search restores other tiles");
+            Require(IsWindowVisible(bar)&&GetScrollPos(bar,SB_CTL)==0,"cleared search restores unfiltered first row");
+            checkSpacing();
+            // Exercise a short work area without changing the desktop's display settings.
+            SetWindowPos(window,nullptr,0,0,MulDiv(1056,dpi,96),MulDiv(510,dpi,96),SWP_NOMOVE|SWP_NOZORDER|SWP_NOSENDCHANGING);
+            checkSpacing();
+            Require(IsWindowVisible(bar),"short home viewport has a scrollbar");
+            auto sql=FindWindowExW(window,nullptr,L"Button",L"SQL Assistant");
+            Require(!IsWindowVisible(sql),"last row starts below the short viewport");
+            SendMessageW(window,WM_MOUSEWHEEL,MAKEWPARAM(0,-WHEEL_DELTA),0);
+            Require(GetScrollPos(bar,SB_CTL)>0,"wheel scrolls home rows");
+            SendMessageW(window,WM_VSCROLL,SB_BOTTOM,reinterpret_cast<LPARAM>(bar));
+            checkSQL();
+            SendMessageW(sql,WM_KEYDOWN,VK_HOME,0);
+            Require(GetScrollPos(bar,SB_CTL)==0,"keyboard can return to first row");
+            SetWindowPos(window,nullptr,0,0,MulDiv(1056,dpi,96),MulDiv(860,dpi,96),SWP_NOMOVE|SWP_NOZORDER|SWP_NOSENDCHANGING);
+            Require(!IsWindowVisible(bar),"enlarging home removes overflow");
+            checkSpacing();
+            checkSQL();
+            Require(ReadHostPreferences(data).order==prefs.order,"layout preserves saved order");
+            Command(window,299);
+            Require(WaitForSingleObject(host->process.get(),10000)==WAIT_OBJECT_0,"home grid fixture exits");
+            std::cout<<"PASS fixed home spacing, overflow scrolling, search and appended SQL tile hit testing\n";return 0;
+        }
         if(argc==3&&std::wstring_view(argv[2])==L"--home-drag"){
             CheckHomeDrag(window,data,root);
             Require(Children(host->pid).empty(),"drag never launches a light app");

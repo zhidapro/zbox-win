@@ -149,7 +149,7 @@ void BuildDetails(int width,int height){
     const bool present=installed!=registeredApps.end();
     const bool readable=present?detailManifest.has_value():app.available&&!unreadableAppRecords.contains(app.id);
     const auto* manifest=detailManifest?&*detailManifest:nullptr;
-    const auto localize=[](const std::wstring& value){return ui::Localize(value,context.english);};
+    const auto localize=[](const std::wstring& value){return HostLabel(value,context.english);};
 
     paneHeight=height;
     settingsPane=CreateWindowExW(WS_EX_CONTROLPARENT,L"ZboxSettingsPane",SettingsText(L"轻应用详情",L"Light app details").c_str(),

@@ -62,6 +62,7 @@ $rootFiles = @(
     'licenses/WebView2-SDK-LICENSE.txt', 'licenses/WebView2-SDK-NOTICE.txt'
 )
 $webNotices = @{
+    'official.sql' = @('vendor/sqlparser-LICENSE.txt')
     'official.wechat-editor' = @('vendor/huasheng-LICENSE.txt','vendor/markdown-it-LICENSE.txt','vendor/turndown-LICENSE.txt','vendor/highlight-LICENSE.txt')
     'official.calendar' = @('vendor/lunar-LICENSE.txt','holiday-cn-LICENSE.txt')
     'official.image-workbench' = @('vendor/J-SQUASH-LICENSE.txt','vendor/LIBWEBP-LICENSE.txt','vendor/LIBWEBP-PATENTS.txt')

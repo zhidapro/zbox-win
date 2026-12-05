@@ -24,3 +24,8 @@ header,.toolbar,.status,footer{flex-shrink:0}
 #result{max-height:none}
 .status{margin:12px 0 0}
 footer{margin-top:12px}
+
+.panel-title{display:flex;align-items:center;gap:8px;flex-shrink:0;min-height:47px;padding:6px 14px}
+.panel-title>span{margin-right:auto}
+.panel-title button{height:28px;padding:0 10px;font-size:12px;font-weight:normal;white-space:nowrap}
+.panel-title button:disabled{opacity:.45;cursor:default}

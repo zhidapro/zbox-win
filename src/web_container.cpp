@@ -129,7 +129,9 @@ HRESULT Configure(ICoreWebView2Controller* value){
     if(FAILED(filter))return filter;
     const auto handler=web->add_WebResourceRequested(Callback<ICoreWebView2WebResourceRequestedEventHandler>([](ICoreWebView2*,ICoreWebView2WebResourceRequestedEventArgs* args){
         ComPtr<ICoreWebView2WebResourceRequest> request;args->get_Request(&request);LPWSTR uri{};request->get_Uri(&uri);std::wstring address=uri?uri:L"";CoTaskMemFree(uri);
-        auto imageExport=std::find(manifest.capabilities.begin(),manifest.capabilities.end(),"file.export")!=manifest.capabilities.end();
+        const bool textEditor=manifest.id=="official.json"||manifest.id=="official.sql";
+        const bool imageExport=!textEditor&&std::find(manifest.capabilities.begin(),manifest.capabilities.end(),"file.export")!=manifest.capabilities.end();
+        const bool wasm=imageExport||manifest.id=="official.sql";
         const bool editorWorker=manifest.id=="official.json"||manifest.id=="official.diff";
         if(imageExport&&address.starts_with(L"blob:")&&std::wstring_view(address).substr(5).starts_with(LocalOrigin))return S_OK;
         ComPtr<IStream> stream;std::wstring mime;int status=403;
@@ -138,7 +140,7 @@ HRESULT Configure(ICoreWebView2Controller* value){
             auto path=root/relative;auto size=std::filesystem::file_size(path);if(size>16000000)throw std::runtime_error("size");std::ifstream input(path,std::ios::binary);std::vector<char> bytes(static_cast<size_t>(size));if(!input.read(bytes.data(),bytes.size()))throw std::runtime_error("read");stream.Attach(SHCreateMemStream(reinterpret_cast<const BYTE*>(bytes.data()),static_cast<UINT>(bytes.size())));if(stream)status=200;
         }catch(...){}
         auto rich=std::find(manifest.capabilities.begin(),manifest.capabilities.end(),"archive.manage")!=manifest.capabilities.end();
-        std::wstring headers=L"Cache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nContent-Type: "+mime+L"\r\nContent-Security-Policy: default-src 'none'; script-src 'self'"+(imageExport?std::wstring(L" 'wasm-unsafe-eval'"):L"")+L"; style-src 'self'"+(rich?std::wstring(L" 'unsafe-inline'"):L"")+L"; img-src 'self' data:"+((rich||imageExport)?std::wstring(L" blob:"):L"")+L"; connect-src 'none'; frame-src 'none'; worker-src "+(imageExport?std::wstring(L"blob:"):editorWorker?std::wstring(L"'self'"):std::wstring(L"'none'"))+L"; object-src 'none'; base-uri 'none'; form-action 'none'\r\n";
+        std::wstring headers=L"Cache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nContent-Type: "+mime+L"\r\nContent-Security-Policy: default-src 'none'; script-src 'self'"+(wasm?std::wstring(L" 'wasm-unsafe-eval'"):L"")+L"; style-src 'self'"+(rich?std::wstring(L" 'unsafe-inline'"):L"")+L"; img-src 'self' data:"+((rich||imageExport)?std::wstring(L" blob:"):L"")+L"; connect-src 'none'; frame-src 'none'; worker-src "+(imageExport?std::wstring(L"blob:"):editorWorker?std::wstring(L"'self'"):std::wstring(L"'none'"))+L"; object-src 'none'; base-uri 'none'; form-action 'none'\r\n";
         ComPtr<ICoreWebView2WebResourceResponse> response;environment->CreateWebResourceResponse(stream.Get(),status,status==200?L"OK":L"Blocked",headers.c_str(),&response);args->put_Response(response.Get());return S_OK;
     }).Get(),&token);
     if(FAILED(handler))return handler;

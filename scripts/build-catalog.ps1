@@ -7,6 +7,7 @@ Add-Type -AssemblyName System.IO.Compression
 $root=Split-Path $PSScriptRoot -Parent
 $catalog = Get-Content -Raw -LiteralPath (Join-Path $root 'resources/catalog.json') | ConvertFrom-Json -AsHashtable
 $englishSummaries=@{
+    'official.sql'='Format, minify and clean standard SQL and locate syntax errors.'
     'official.layout'='Arrange windows in halves or quarters and move them between displays.'
     'official.colorpicker'='Inspect magnified screen pixels and copy HEX, RGB or HSL.'
     'official.input-source'='Select input sources automatically for each app, preserving temporary manual choices.'

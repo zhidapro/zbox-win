@@ -35,6 +35,30 @@ Bytes Read(const fs::path& path,size_t limit=Services::ItemLimit){Safe(path);aut
 std::string ReadText(const fs::path& path,size_t limit=Services::ItemLimit){auto bytes=Read(path,limit);return {bytes.begin(),bytes.end()};}
 void Write(const fs::path& path,std::span<const unsigned char> bytes){Safe(path);fs::create_directories(IoPath(path.parent_path()));Safe(path.parent_path());auto temp=path.parent_path()/(L".writing-"+Wide(UUID()));HANDLE file=CreateFileW(IoPath(temp).c_str(),GENERIC_WRITE,0,nullptr,CREATE_NEW,FILE_ATTRIBUTE_NORMAL,nullptr);if(file==INVALID_HANDLE_VALUE)Fail("archive_failed");DWORD written{};bool ok=WriteFile(file,bytes.data(),static_cast<DWORD>(bytes.size()),&written,nullptr)&&written==bytes.size()&&FlushFileBuffers(file);CloseHandle(file);if(!ok||!MoveFileExW(IoPath(temp).c_str(),IoPath(path).c_str(),MOVEFILE_REPLACE_EXISTING|MOVEFILE_WRITE_THROUGH)){DeleteFileW(IoPath(temp).c_str());Fail("archive_failed");}}
 void WriteText(const fs::path& path,std::string_view text){Write(path,{reinterpret_cast<const unsigned char*>(text.data()),text.size()});}
+std::string SaveTextFile(HWND owner,const std::string& suggested,const Bytes& bytes){
+    if(!ValidExportName(suggested))Fail("invalid_filename");
+    const auto name=Wide(suggested);
+    const auto extension=fs::path(name).extension().wstring();
+    if(extension!=L".json"&&extension!=L".sql")Fail("invalid_filename");
+    const auto pattern=L"*"+extension;
+    const COMDLG_FILTERSPEC filter{extension==L".sql"?L"SQL":L"JSON",pattern.c_str()};
+    Microsoft::WRL::ComPtr<IFileSaveDialog> dialog;
+    if(FAILED(CoCreateInstance(CLSID_FileSaveDialog,nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(&dialog))))Fail("file_export_failed");
+    DWORD options{};
+    if(FAILED(dialog->GetOptions(&options))||
+       FAILED(dialog->SetOptions(options|FOS_FORCEFILESYSTEM|FOS_OVERWRITEPROMPT|FOS_PATHMUSTEXIST|FOS_STRICTFILETYPES))||
+       FAILED(dialog->SetFileTypes(1,&filter))||FAILED(dialog->SetDefaultExtension(extension.c_str()+1))||
+       FAILED(dialog->SetFileName(name.c_str())))Fail("file_export_failed");
+    auto shown=dialog->Show(owner);
+    if(shown==HRESULT_FROM_WIN32(ERROR_CANCELLED))Fail("cancelled");
+    Microsoft::WRL::ComPtr<IShellItem> item;
+    PWSTR selected{};
+    if(FAILED(shown)||FAILED(dialog->GetResult(&item))||FAILED(item->GetDisplayName(SIGDN_FILESYSPATH,&selected)))Fail("file_export_failed");
+    fs::path path(selected);
+    CoTaskMemFree(selected);
+    try{Write(path,bytes);}catch(const std::exception&){Fail("file_export_failed");}
+    return Quote(Utf8(path.filename().wstring()));
+}
 void RemoveTree(const fs::path& path){if(fs::exists(IoPath(path))){TreeSafe(path);fs::remove_all(IoPath(path,true));}}
 Handle LockArchive(const fs::path& business,std::stop_token stop={}){
     auto path=business/L".archive.lock";
@@ -220,6 +244,15 @@ std::string Services::Choose(bool migrate){
 std::string Services::Call(const std::string& method,yyjson_val* value){
     if(method.starts_with("file.")){
         if(!Has("file.export"))Fail("permission_denied");
+        if(method=="file.save"){
+            auto name=Get(value,"name"),id=Get(value,"transfer");
+            auto it=transfers.find(id);
+            if(it==transfers.end()||it->second.bytes.size()!=it->second.expected)Fail("transfer_failed");
+            auto bytes=std::move(it->second.bytes);
+            reserved-=it->second.expected;
+            transfers.erase(it);
+            return SaveTextFile(owner,name,bytes);
+        }
         if(!exports)exports=std::make_unique<ExportDirectory>(business);
         if(method=="file.choose"){exports->Choose(owner);return "true";}
         if(method=="file.finish"){exports->Finish();transfers.clear();reserved=0;return "true";}

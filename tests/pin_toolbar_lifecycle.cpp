@@ -107,6 +107,16 @@ int main(){
     SendMessageW(zoomWindow,WM_MOUSEWHEEL,MAKEWPARAM(0,120),0);
     GetWindowRect(zoomPin->toolbar,&afterZoom);
     if(!EqualRect(&moved,&afterZoom)||SendMessageW(zoomPin->zoomSlider,TBM_GETPOS,0,0)!=105)return 26;
+    ShowWindow(zoomWindow,SW_SHOWNOACTIVATE);
+    ShowWindow(zoomPin->toolbar,SW_SHOWNOACTIVATE);
+    SetWindowPos(zoomWindow,nullptr,initial.left,work.top,0,0,SWP_NOSIZE|SWP_NOZORDER|SWP_NOACTIVATE);
+    RECT topImage{},topBar{};
+    GetWindowRect(zoomWindow,&topImage);
+    GetWindowRect(zoomPin->toolbar,&topBar);
+    if(topBar.top<work.top||topBar.bottom+Scale(zoomWindow,8)>topImage.top){
+        std::cerr<<"FAIL top-edge toolbar: bar top="<<topBar.top<<" bottom="<<topBar.bottom
+            <<" image top="<<topImage.top<<" work top="<<work.top<<'\n';return 34;
+    }
     RECT finalPosition{};GetWindowRect(zoomWindow,&finalPosition);
     DestroyWindow(zoomWindow);
     lastPosition.reset();

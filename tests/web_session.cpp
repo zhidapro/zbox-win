@@ -27,7 +27,7 @@ void CheckTitleBar(DWORD pid){
 int main(){try{
     SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     auto root=fs::temp_directory_path()/(L"zbox-web-session-"+std::to_wstring(GetCurrentProcessId())+L"-"+std::to_wstring(GetTickCount64()));fs::create_directories(root/L"data");fs::create_directories(root/L"staging");
-    for(const auto* id:{"official.json","official.diff","official.image-workbench","official.wechat-editor","official.calendar","official.translator"}){
+    for(const auto* id:{"official.json","official.sql","official.diff","official.image-workbench","official.wechat-editor","official.calendar","official.translator"}){
     HostCompatibility host{"0.1.0","windows-x86_64",1};auto package=PreparePluginPackage(ExeDirectory()/L"Bundled"/(Wide(id)+L".zhplugin"),root/L"staging",host,PackageSource::Bundled);
     auto installed=PluginInstaller::Install(package,root/L"data",host,InstallIntent::Install);Require(!installed.enabled,"install must remain disabled");
     bool denied=false;try{InstalledNativeSession::Start(root/L"data",id,host);}catch(const InstallError& e){denied=e.code=="disabled";}Require(denied,"disabled launch denied");

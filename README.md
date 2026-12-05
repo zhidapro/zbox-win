@@ -16,7 +16,7 @@ ZBox 是一个免费的桌面工具箱，把截图、录屏、剪切板、翻译
 
 ## 内置轻应用
 
-Windows 版内置 18 款轻应用。点击截图可查看大图。 [macOS 版轻应用说明](https://gitee.com/zhidapro/zbox-mac/blob/master/README.md)
+Windows 版内置 19 款轻应用。点击截图可查看大图。 [macOS 版轻应用说明](https://gitee.com/zhidapro/zbox-mac/blob/master/README.md)
 
 | 轻应用 | 功能 | 使用场景 | 实际界面 |
 | --- | --- | --- | --- |
@@ -32,6 +32,7 @@ Windows 版内置 18 款轻应用。点击截图可查看大图。 [macOS 版轻
 | **快捷回复** | 分组管理常用短语，快捷复制或回填。 | 回复常见问题或重复填写表单。 | [<img src="assets/screenshots/reply.png" alt="Windows 快捷回复调用窗口和正文预览" width="280">](assets/screenshots/reply.png) |
 | **习惯提醒** | 设置定时和重复提醒，打卡并回顾统计。 | 安排喝水、运动或阅读。 | [<img src="assets/screenshots/daily-reminder.png" alt="Windows 习惯提醒" width="280">](assets/screenshots/daily-reminder.png) |
 | **输入法切换** | 按前台应用自动切换输入法。 | 在写代码和中文沟通之间切换。 | [<img src="assets/screenshots/input-source.png" alt="Windows 输入法切换设置" width="280">](assets/screenshots/input-source.png) |
+| **SQL助手** | 本地美化、压缩、净化 SQL，定位错误，导入或保存 SQL 文件。 | 整理查询并复核语法。 | [<img src="assets/screenshots/sql.png" alt="Windows SQL助手原文与美化结果" width="280">](assets/screenshots/sql.png) |
 | **JSON助手** | 在本机校验、格式化和压缩 JSON，保留数字精度和键顺序，可提示重复键。 | 查看接口响应或排查配置格式。 | [<img src="assets/screenshots/json.png" alt="Windows JSON助手格式化结果" width="280">](assets/screenshots/json.png) |
 | **文本比对** | 双栏对照文本，标记行内差异并支持双向合并。 | 核对两版文案、配置文件或日志。 | [<img src="assets/screenshots/diff.png" alt="Windows 文本比对差异高亮" width="280">](assets/screenshots/diff.png) |
 | **中华日历** | 查看公历、农历、节气、放假调休和节日倒计时。 | 安排假期或查询传统节日。 | [<img src="assets/screenshots/calendar.png" alt="Windows 中华日历" width="280">](assets/screenshots/calendar.png) |

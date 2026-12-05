@@ -14,7 +14,14 @@ std::vector<BundledUpdateResult> UpdateInstalledBundles(const std::filesystem::p
                 if(state.source==PackageSource::Bundled&&PluginArchiveSha256(item.archive)==state.sha256)
                     result.currentManifest=ReadPluginManifest(bytes,host,state.source,current);
             });
-            if(!installed||!installed->installed)result.status=BundledUpdateStatus::NotInstalled;
+            if(!installed&&item.installIfNew){
+                auto payload=PreparePluginPackage(item.archive,staging,host,PackageSource::Bundled);
+                if(payload.Manifest().id!=item.id)throw std::invalid_argument("bundle_identity_mismatch");
+                result.bundledVersion=payload.Manifest().version;
+                PluginInstaller::Install(payload,root,host,InstallIntent::Install);
+                PluginInstaller::SetEnabled(root,item.id,true);
+                result.status=BundledUpdateStatus::Updated;
+            }else if(!installed||!installed->installed)result.status=BundledUpdateStatus::NotInstalled;
             else if(installed->source!=PackageSource::Bundled)result.status=BundledUpdateStatus::ThirdParty;
             else if(result.currentManifest){
                 result.verifiedSha256=installed->sha256;

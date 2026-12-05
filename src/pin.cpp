@@ -107,7 +107,12 @@ void PositionControls(HWND hwnd,const Pin& p) {
     GetMonitorInfoW(MonitorFromWindow(hwnd,MONITOR_DEFAULTTONEAREST),&monitor);
     const auto work=monitor.rcWork;
     const int x=std::clamp(r.left+(r.right-r.left)/2-width/2,work.left,std::max(work.left,work.right-width));
-    const int y=std::clamp(r.top-height-Scale(hwnd,8),work.top,std::max(work.top,work.bottom-height));
+    const int gap=Scale(hwnd,8);
+    if(r.top<work.top+height+gap){
+        SetWindowPos(hwnd,nullptr,r.left,work.top+height+gap,0,0,SWP_NOSIZE|SWP_NOZORDER|SWP_NOACTIVATE);
+        GetWindowRect(hwnd,&r);
+    }
+    const int y=std::clamp(r.top-height-gap,work.top,std::max(work.top,work.bottom-height));
     RECT current{},target{x,y,x+width,y+height};GetWindowRect(p.toolbar,&current);
     if(EqualRect(&current,&target))return;
     SetWindowPos(p.toolbar,nullptr,x,y,width,height,SWP_NOZORDER|SWP_NOACTIVATE|SWP_NOOWNERZORDER);

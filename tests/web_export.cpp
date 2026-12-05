@@ -34,6 +34,11 @@ int main(){try{
     auto token=call("transfer.begin","{\"size\":3}");Reject([&]{call("transfer.append","{\"id\":"+token+",\"offset\":1,\"data\":\"YWJj\"}");});
     Reject([&]{call("file.write","{\"name\":\"x.png\",\"transfer\":"+token+"}");});call("transfer.append","{\"id\":"+token+",\"offset\":0,\"data\":\"YWJj\"}");
     Reject([&]{call("transfer.begin","{\"size\":20971521}");});call("file.finish","{}");Reject([&]{call("transfer.chunk","{\"id\":"+token+",\"offset\":0}");});
-    PluginManifest deniedManifest;deniedManifest.id="example.denied";Services denied(nullptr,deniedManifest,root/L"denied",root);auto doc=yyjson_read("{}",2,0);Reject([&]{denied.Call("file.choose",yyjson_doc_get_root(doc));});yyjson_doc_free(doc);
+    auto incomplete=call("transfer.begin","{\"size\":1}");
+    Reject([&]{call("file.save","{\"name\":\"query.sql\",\"transfer\":"+incomplete+"}");});
+    call("transfer.append","{\"id\":"+incomplete+",\"offset\":0,\"data\":\"YQ==\"}");
+    Reject([&]{call("file.save","{\"name\":\"invalid.txt\",\"transfer\":"+incomplete+"}");});
+    Reject([&]{call("transfer.chunk","{\"id\":"+incomplete+",\"offset\":0}");});
+    PluginManifest deniedManifest;deniedManifest.id="example.denied";Services denied(nullptr,deniedManifest,root/L"denied",root);auto doc=yyjson_read("{}",2,0);Reject([&]{denied.Call("file.choose",yyjson_doc_get_root(doc));});Reject([&]{denied.Call("file.save",yyjson_doc_get_root(doc));});yyjson_doc_free(doc);
     std::cout<<"PASS filename, no overwrite, collisions, concurrency, exact bytes, journal recovery, capability, transfer budget/offset/completion and finish cleanup\n";return 0;
 }catch(const std::exception& error){std::cerr<<error.what()<<'\n';return 1;}}

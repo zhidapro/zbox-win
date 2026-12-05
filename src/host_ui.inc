@@ -71,6 +71,8 @@ struct HomeEntry {
 };
 std::vector<HomeEntry> homeEntries;
 std::vector<size_t> filteredHome;
+HWND homeScrollBar{};
+int firstHomeRow=0;
 struct TileSlot {HWND window;RECT bounds;};
 struct HomeDrag {
     HWND tile{},previousSibling{};
@@ -95,6 +97,7 @@ void PressHomeTile(HWND tile,POINT grip){
     homeDrag.tile=tile;homeDrag.grip=grip;
     for(auto index:filteredHome){
         auto window=homeEntries[index].window;
+        if(!window||!IsWindowVisible(window))continue;
         RECT bounds{};GetWindowRect(window,&bounds);
         MapWindowPoints(nullptr,mainWindow,reinterpret_cast<POINT*>(&bounds),2);
         if(window==tile)homeDrag.source=static_cast<int>(homeDrag.slots.size());
@@ -105,6 +108,10 @@ void PressHomeTile(HWND tile,POINT grip){
 int HomeDropSlot(POINT point){
     RECT client{};GetClientRect(mainWindow,&client);if(!PtInRect(&client,point))return -1;
     // Include half the gutter on each side so the pointer can cross rows smoothly.
+    for(int i=0;i<static_cast<int>(homeDrag.slots.size());++i){
+        auto hit=homeDrag.slots[i].bounds;
+        if(PtInRect(&hit,point))return i;
+    }
     for(int i=0;i<static_cast<int>(homeDrag.slots.size());++i){
         auto hit=homeDrag.slots[i].bounds;InflateRect(&hit,Scale(mainWindow,5),Scale(mainWindow,10));
         if(PtInRect(&hit,point))return i;
@@ -177,7 +184,7 @@ RECT R(int left,int top,int right,int bottom) { return {Scale(mainWindow,left),S
 void T(HDC dc,const std::wstring& text,RECT rect,int size=14,COLORREF color=palette.ink,bool bold=false,UINT flags=DT_LEFT|DT_VCENTER|DT_SINGLELINE) {
     auto face=Font(size,bold,GetDpiForWindow(mainWindow)); auto old=SelectObject(dc,face);
     SetTextColor(dc,color); SetBkMode(dc,TRANSPARENT); auto physical=R(rect.left,rect.top,rect.right,rect.bottom);
-    auto translated=ui::Localize(text,context.english);DrawTextW(dc,translated.c_str(),static_cast<int>(translated.size()),&physical,flags|DT_NOPREFIX); SelectObject(dc,old); DeleteObject(face);
+    auto translated=HostLabel(text,context.english);DrawTextW(dc,translated.c_str(),static_cast<int>(translated.size()),&physical,flags|DT_NOPREFIX); SelectObject(dc,old); DeleteObject(face);
 }
 void Box(HDC dc,RECT r,COLORREF fill=palette.surface,COLORREF border=palette.line,int radius=10) { ui::Box(dc,R(r.left,r.top,r.right,r.bottom),fill,border,Scale(mainWindow,radius)); }
 void Glyph(HDC dc,const wchar_t* name,int x,int y,int size=20,bool blue=false,bool white=false) { ui::Icon(dc,name,R(x,y,x+size,y+size),blue,white,white?ui::White:blue?palette.accent:palette.secondary); }
@@ -370,6 +377,12 @@ LRESULT CALLBACK HoverProc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp,UINT_PTR,DWORD
         if(msg==WM_NCDESTROY&&recordingShortcut==hwnd)recordingShortcut=nullptr;
     }
     if(page==Home&&HomeTileAppID(controlID)){
+        if(msg==WM_KEYDOWN&&IsWindowVisible(homeScrollBar)){
+            switch(wp){
+            case VK_PRIOR:case VK_NEXT:case VK_HOME:case VK_END:
+                return SendMessageW(mainWindow,WM_VSCROLL,wp==VK_PRIOR?SB_PAGEUP:wp==VK_NEXT?SB_PAGEDOWN:wp==VK_HOME?SB_TOP:SB_BOTTOM,reinterpret_cast<LPARAM>(homeScrollBar));
+            }
+        }
         if(controlID==ColorPickerTile&&wp==VK_RETURN){
             if(msg==WM_GETDLGCODE)return DLGC_WANTALLKEYS;
             if(msg==WM_KEYDOWN)return 0;
@@ -413,7 +426,7 @@ LRESULT CALLBACK HoverProc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp,UINT_PTR,DWORD
     return DefSubclassProc(hwnd,msg,wp,lp);
 }
 HWND Add(int id,const wchar_t* label,int x,int y,int w,int h,DWORD style=BS_OWNERDRAW,HWND parent=nullptr) {
-    auto translated=ui::Localize(label,context.english);auto hwnd=Button(parent?parent:mainWindow,id,translated.c_str(),x,y+(parent?0:44),w,h,style|WS_DISABLED);
+    auto translated=HostLabel(label,context.english);auto hwnd=Button(parent?parent:mainWindow,id,translated.c_str(),x,y+(parent?0:44),w,h,style|WS_DISABLED);
     SendMessageW(hwnd,WM_SETFONT,reinterpret_cast<WPARAM>(font),TRUE); SetWindowSubclass(hwnd,HoverProc,1,0); controls.push_back(hwnd);
     SetWindowSubclass(hwnd,IconButtonProc,2,0);
     if(parent && parent==settingsPane) paneControls.push_back({hwnd,y});
@@ -437,7 +450,7 @@ void BuildHomeEntries(){
         if(!id&&imported==importedApps.end())continue;
         auto catalog=std::find_if(Catalog.begin(),Catalog.end(),[&](const auto& item){return app==item.id;});
         auto name=catalog!=Catalog.end()?std::wstring(catalog->name):Wide(imported->name);
-        homeEntries.push_back({id?id:700+static_cast<int>(imported-importedApps.begin()),name,ui::Localize(name,true),Wide(app)});
+        homeEntries.push_back({id?id:700+static_cast<int>(imported-importedApps.begin()),name,HostLabel(name,true),Wide(app)});
     }
 }
 void FilterHome(bool resized=false){
@@ -449,19 +462,55 @@ void FilterHome(bool resized=false){
     homeResults=static_cast<int>(matches.size());
     if(!resized&&matches==filteredHome)return;
     ResetHomeDrag();
+    if(matches!=filteredHome)firstHomeRow=0;
     for(auto i:filteredHome)if(std::find(matches.begin(),matches.end(),i)==matches.end())ShowWindow(homeEntries[i].window,SW_HIDE);
-    const int width=(contentRight-246-20)/3;
+    constexpr int columns=3, top=121, header=44, bottomMargin=16;
+    constexpr int tileHeight=70, rowGap=20, pitch=tileHeight+rowGap;
+    const int available=std::max(1,MulDiv(renderedClient.cy,96,GetDpiForWindow(mainWindow))-header-top-bottomMargin);
+    const int rows=(homeResults+columns-1)/columns;
+    const int visibleRows=std::max(1,(available+rowGap)/pitch);
+    firstHomeRow=std::clamp(firstHomeRow,0,std::max(0,rows-visibleRows));
+    if(rows>visibleRows){
+        if(!homeScrollBar)homeScrollBar=CreateHostScrollBar(mainWindow);
+        SetWindowPos(homeScrollBar,nullptr,Scale(mainWindow,contentRight+6),Scale(mainWindow,header+top),
+                     Scale(mainWindow,16),Scale(mainWindow,available),SWP_NOACTIVATE|SWP_NOZORDER|SWP_SHOWWINDOW);
+        SCROLLINFO info{sizeof(info),SIF_RANGE|SIF_PAGE|SIF_POS,0,rows-1,static_cast<UINT>(visibleRows),firstHomeRow};
+        SetScrollInfo(homeScrollBar,SB_CTL,&info,TRUE);
+    }else if(homeScrollBar)ShowWindow(homeScrollBar,SW_HIDE);
+    const int width=(contentRight-246-20)/columns;
     for(size_t slot=0;slot<matches.size();++slot){
         auto& entry=homeEntries[matches[slot]];
-        const int x=246+static_cast<int>(slot%3)*(width+10), y=121+static_cast<int>(slot/3)*90;
+        const int row=static_cast<int>(slot/columns)-firstHomeRow;
+        if(row<0||row>=visibleRows){
+            if(entry.window)ShowWindow(entry.window,SW_HIDE);
+            continue;
+        }
+        const int x=246+static_cast<int>(slot%columns)*(width+10),y=top+row*pitch;
         if(!entry.window){
-            entry.window=Add(entry.id,entry.name.c_str(),x,y,width,70,BS_OWNERDRAW|BS_NOTIFY|WS_CLIPSIBLINGS);
+            entry.window=Add(entry.id,entry.name.c_str(),x,y,width,tileHeight,BS_OWNERDRAW|BS_NOTIFY|WS_CLIPSIBLINGS);
             if(!rendering)EnableWindow(entry.window,!busy);
-        }else SetWindowPos(entry.window,nullptr,Scale(mainWindow,x),Scale(mainWindow,y+44),Scale(mainWindow,width),Scale(mainWindow,70),
+        }else SetWindowPos(entry.window,nullptr,Scale(mainWindow,x),Scale(mainWindow,y+header),Scale(mainWindow,width),Scale(mainWindow,tileHeight),
                            SWP_NOACTIVATE|SWP_NOZORDER|SWP_SHOWWINDOW);
     }
     filteredHome=std::move(matches);
     InvalidateRect(mainWindow,nullptr,FALSE);
+}
+void ScrollHome(int row){
+    SCROLLINFO info{sizeof(info),SIF_RANGE|SIF_PAGE};
+    GetScrollInfo(homeScrollBar,SB_CTL,&info);
+    row=std::clamp(row,0,info.nMax+1-static_cast<int>(info.nPage));
+    if(row==firstHomeRow)return;
+    const auto focus=GetFocus();
+    const auto focused=std::find_if(filteredHome.begin(),filteredHome.end(),[&](size_t i){return focus&&homeEntries[i].window==focus;});
+    const int slot=focused==filteredHome.end()?-1:static_cast<int>(focused-filteredHome.begin());
+    const int shift=row-firstHomeRow;
+    firstHomeRow=row;
+    FilterHome(true);
+    if(slot>=0&&!IsWindowVisible(focus)){
+        const int target=std::clamp(slot+shift*3,0,homeResults-1);
+        SetFocus(homeEntries[filteredHome[target]].window);
+    }
+    ui::RevealScrollBar(homeScrollBar);
 }
 void ApplyHomeQuery(){
     FilterHome();
@@ -595,6 +644,8 @@ void RenderPage() {
     if(settingsPane) { DestroyWindow(settingsPane); settingsPane=nullptr; }
     statisticsPane=statisticsScrollBar=nullptr;
     homeEntries.clear();filteredHome.clear();
+    if(homeScrollBar){DestroyWindow(homeScrollBar);homeScrollBar=nullptr;}
+    firstHomeRow=0;
     RECT client; GetClientRect(mainWindow,&client); renderedClient={client.right,client.bottom};int width=MulDiv(client.right,96,GetDpiForWindow(mainWindow)),height=MulDiv(client.bottom,96,GetDpiForWindow(mainWindow))-44; contentRight=width-38;
     const int footer=FooterTop(height),repoTop=footer+FooterRowHeight+(FooterRowHeight-FooterLinkSize)/2;
     footerLinksX=FooterLeft+FooterIconSize+2*FooterLinkGap+CatalogLabel(FooterRepositoryLabel(),12).cx;
@@ -657,7 +708,7 @@ void RenderPage() {
         catalogLinkWidth=25+CatalogLabel(SettingsText(L"查看详情",L"Details"),13).cx;
         const wchar_t* categories[]={L"全部",L"办公效率",L"研发设计",L"内容创作",L"生活日常"};int chipX=246;
         for(int i=0;i<5;++i){int count=0;for(const auto& app:Catalog)if(!i||app.category==i)++count;auto label=ui::Localize(categories[i],context.english)+L" "+std::to_wstring(count);int chipWidth=CatalogLabel(label,13).cx+28;Add(260+i,label.c_str(),chipX,121,chipWidth,36);chipX+=chipWidth+8;}
-        catalogMatches.clear();for(auto id:DiscoveryOrder)for(size_t i=0;i<Catalog.size();++i){const auto& app=Catalog[i];if(std::string_view(app.id)!=id||(marketFilter&&app.category!=marketFilter))continue;if(ContainsText(app.name,query)||ContainsText(ui::Localize(app.name,true),query)||ContainsText(Wide(app.id),query)||ContainsText(CatalogSummary(app),query))catalogMatches.push_back(i);}marketResults=static_cast<int>(catalogMatches.size());
+        catalogMatches.clear();for(auto id:DiscoveryOrder)for(size_t i=0;i<Catalog.size();++i){const auto& app=Catalog[i];if(std::string_view(app.id)!=id||(marketFilter&&app.category!=marketFilter))continue;if(ContainsText(app.name,query)||ContainsText(HostLabel(app.name,true),query)||ContainsText(Wide(app.id),query)||ContainsText(CatalogSummary(app),query))catalogMatches.push_back(i);}marketResults=static_cast<int>(catalogMatches.size());
         paneWidth=contentRight-246;paneHeight=std::max(180,height-224);settingsPane=CreateWindowExW(WS_EX_CONTROLPARENT,L"ZboxSettingsPane",L"轻应用目录",WS_CHILD|WS_VISIBLE|WS_CLIPCHILDREN,Scale(mainWindow,246),Scale(mainWindow,224),Scale(mainWindow,paneWidth),Scale(mainWindow,paneHeight),mainWindow,nullptr,GetModuleHandleW(nullptr),nullptr);Check(settingsPane!=nullptr,"Catalog scroll pane");
         settingsScrollBar=CreateHostScrollBar(settingsPane);
         paneWidth=HostScrollBodyWidth(settingsPane);int cardWidth=(paneWidth-32)/3;
@@ -702,7 +753,7 @@ void RenderPage() {
             };
             feedbackType=CreateWindowExW(0,WC_COMBOBOXW,L"反馈类型",WS_CHILD|WS_VISIBLE|WS_TABSTOP|CBS_DROPDOWNLIST,Scale(mainWindow,272),Scale(mainWindow,292),Scale(mainWindow,220),Scale(mainWindow,140),mainWindow,nullptr,GetModuleHandleW(nullptr),nullptr);
             ui::ThemeNativeScrollControl(feedbackType,context);
-            for(auto label:{L"问题反馈",L"功能建议",L"使用体验"}){auto translated=ui::Localize(label,context.english);SendMessageW(feedbackType,CB_ADDSTRING,0,reinterpret_cast<LPARAM>(translated.c_str()));} SendMessageW(feedbackType,CB_SETCURSEL,feedbackKind,0); SendMessageW(feedbackType,WM_SETFONT,reinterpret_cast<WPARAM>(font),TRUE); controls.push_back(feedbackType);
+            for(auto label:{L"问题反馈",L"功能建议",L"使用体验"}){auto translated=HostLabel(label,context.english);SendMessageW(feedbackType,CB_ADDSTRING,0,reinterpret_cast<LPARAM>(translated.c_str()));} SendMessageW(feedbackType,CB_SETCURSEL,feedbackKind,0); SendMessageW(feedbackType,WM_SETFONT,reinterpret_cast<WPARAM>(font),TRUE); controls.push_back(feedbackType);
             feedbackBody=edit(feedbackDraft.c_str(),272,306,end-298,150,ES_MULTILINE|ES_AUTOVSCROLL|ES_WANTRETURN|WS_VSCROLL,282); SendMessageW(feedbackBody,EM_SETCUEBANNER,TRUE,reinterpret_cast<LPARAM>(L"请描述使用场景、遇到的问题，或你希望改进的地方。"));
             ui::ThemeNativeScrollControl(feedbackBody,context);
             feedbackContact=edit(contactDraft.c_str(),272,504,end-298,28,ES_AUTOHSCROLL,283); SendMessageW(feedbackContact,EM_SETCUEBANNER,TRUE,reinterpret_cast<LPARAM>(L"邮箱，方便我们与你联系"));

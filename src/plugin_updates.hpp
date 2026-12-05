@@ -2,7 +2,7 @@
 #include "plugin_install.hpp"
 
 namespace zbox {
-struct BundledUpdate { std::string id;std::filesystem::path archive; };
+struct BundledUpdate { std::string id;std::filesystem::path archive;bool installIfNew=false; };
 enum class BundledUpdateStatus { Updated, Current, NewerInstalled, NotInstalled, ThirdParty, Failed, CleanupPending };
 struct BundledUpdateResult {
     std::string id,previousVersion,bundledVersion,error;

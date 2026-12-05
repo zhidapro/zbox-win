@@ -10,6 +10,7 @@ The source repository buttons use Gitee and GitHub artwork from [Simple Icons](h
 | miniz 3.1.2 | MIT | [LICENSE](third_party/miniz/LICENSE), [source revision](third_party/miniz/README.md) |
 | Velopack 1.2.161 | MIT | [LICENSE](third_party/Velopack-LICENSE.txt), [SDK lock](third_party/velopack-sdk.json) |
 | Microsoft WebView2 SDK 1.0.2903.40 | BSD-3-Clause | [LICENSE](third_party/WebView2-SDK-LICENSE.txt), [NOTICE](third_party/WebView2-SDK-NOTICE.txt), [SDK restore](scripts/restore-dependencies.ps1) |
+| sqlparser-rs 0.61.1 (WASM bindings and Apache DataFusion SQL Parser) | Apache-2.0 | [LICENSE](resources/web/sql/vendor/sqlparser-LICENSE.txt) |
 | markdown-it 14.0.0 | MIT | [LICENSE](resources/web/wechat-editor/vendor/markdown-it-LICENSE.txt) |
 | Turndown 7.2.0 | MIT | [LICENSE](resources/web/wechat-editor/vendor/turndown-LICENSE.txt), including upstream notices retained in [turndown.js](resources/web/wechat-editor/vendor/turndown.js) |
 | highlight.js 11.9.0 | BSD-3-Clause | [LICENSE](resources/web/wechat-editor/vendor/highlight-LICENSE.txt) |

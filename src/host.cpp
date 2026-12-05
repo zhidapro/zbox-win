@@ -193,6 +193,10 @@ void UpdateHistoryTimer(){
     if(!needed&&historyTimer){KillTimer(mainWindow,75);historyTimer=false;}
 }
 #include "host_translator.hpp"
+std::wstring HostLabel(const std::wstring& text,bool english){
+    if(english&&text==L"SQL助手")return L"SQL Assistant";
+    return ui::Localize(text,english);
+}
 void Notice(const wchar_t* message) {ui::ConfirmReminder(mainWindow,{{L"提醒",message,L"",L"",L"返回"},{L"Notice",ui::Localize(message,true),L"",L"",L"Back"}},context);}
 std::map<std::string,std::string> RuntimeContext(const std::string& id=""){auto json=ReadLightAppSettings(dataRoot,"official.json");std::map<std::string,std::string> values{{"jsonIndent",json.contains("indent")?json.at("indent"):"2"},{"dataRoot",Utf8(dataRoot.wstring())},{"language",preferences.language=="auto"?(PRIMARYLANGID(GetUserDefaultUILanguage())==LANG_CHINESE?"zh-CN":"en"):preferences.language},{"theme",preferences.theme},{"skin",preferences.skin},{"closeReminder",closeReminders.contains(id)&&closeReminders.at(id)?"true":"false"}};
     if(id==colorpicker::ID){
@@ -204,7 +208,7 @@ std::map<std::string,std::string> RuntimeContext(const std::string& id=""){auto 
 void RefreshInstalled(const std::vector<BundledUpdateResult>& checked={}){
     try{switchTargets=appswitch::ReadTargets(dataRoot);switchTargetsReady=!switchRecoveryRequired;}catch(...){switchTargetsReady=false;}
     std::map<std::string,std::string> failures;auto states=PluginInstaller::InstalledRecords(dataRoot,&failures);installedIDs.clear();importedApps.clear();registeredApps.clear();
-    for(const auto& state:states){const auto& id=state.id;try{if(state.source==PackageSource::LocalImport||id=="official.translator"||id==recording::ID||id==recorder::ID||id==colorpicker::ID||id=="official.image-workbench"||id=="official.calendar"||id=="official.wechat-editor"||id=="official.json"||id=="official.diff"||id=="official.switch"||id=="official.layout"||id==clipboard::ID||id==habit::ID||id==inputsource::ID||id==reply::ID){
+    for(const auto& state:states){const auto& id=state.id;try{if(state.source==PackageSource::LocalImport||id=="official.translator"||id==recording::ID||id==recorder::ID||id==colorpicker::ID||id=="official.image-workbench"||id=="official.calendar"||id=="official.wechat-editor"||id=="official.sql"||id=="official.json"||id=="official.diff"||id=="official.switch"||id=="official.layout"||id==clipboard::ID||id==habit::ID||id==inputsource::ID||id==reply::ID){
         auto cached=std::find_if(checked.begin(),checked.end(),[&](const auto& item){
             return item.id==id&&item.currentManifest&&item.verifiedSha256==state.sha256&&item.bundledVersion==state.version&&state.source==PackageSource::Bundled;
         });
@@ -681,6 +685,26 @@ LRESULT CALLBACK HostProc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
         if(msg==WM_SIZE&&font){
             if(wp!=SIZE_MINIMIZED&&(!liveResize||page==Home))RelayoutIfResized();
             UpdateHistoryTimer();return 0;
+        }
+        if((msg==WM_MOUSEWHEEL||msg==WM_VSCROLL)&&homeScrollBar&&IsWindowVisible(homeScrollBar)){
+            if(msg==WM_MOUSEWHEEL){
+                ScrollHome(firstHomeRow-MulDiv(GET_WHEEL_DELTA_WPARAM(wp),3,WHEEL_DELTA));
+                return 0;
+            }
+            if(msg==WM_VSCROLL&&reinterpret_cast<HWND>(lp)==homeScrollBar){
+                SCROLLINFO info{sizeof(info),SIF_ALL};
+                GetScrollInfo(homeScrollBar,SB_CTL,&info);
+                switch(LOWORD(wp)){
+                case SB_TOP:ScrollHome(0);break;
+                case SB_BOTTOM:ScrollHome(info.nMax);break;
+                case SB_LINEUP:ScrollHome(firstHomeRow-1);break;
+                case SB_LINEDOWN:ScrollHome(firstHomeRow+1);break;
+                case SB_PAGEUP:ScrollHome(firstHomeRow-static_cast<int>(info.nPage));break;
+                case SB_PAGEDOWN:ScrollHome(firstHomeRow+static_cast<int>(info.nPage));break;
+                case SB_THUMBTRACK:case SB_THUMBPOSITION:ScrollHome(info.nPos);break;
+                }
+                return 0;
+            }
         }
         if(msg==WM_MOUSEWHEEL&&statisticsPane)return SendMessageW(statisticsPane,msg,wp,lp);
         if(msg==WM_MOUSEWHEEL&&settingsPane) return SendMessageW(settingsPane,msg,wp,lp);

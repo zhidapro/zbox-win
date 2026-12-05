@@ -361,7 +361,7 @@ void CloseCapture(){
     else if(stage==Stage::Recording)Stop();
 }
 bool ConfirmStop(){
-    if(!preferences.closeReminder)return true;
+    if(!recording::Preferences(ReadLightAppSettings(dataRoot,recording::ID)).closeReminder)return true;
     confirming=true;
     bool result=ui::ConfirmReminder(Host(),{
         {L"结束当前录屏？",L"录屏将停止并保存到设置的目录。继续录制可保留当前会话。",L"",L"停止并保存",L"继续录制"},

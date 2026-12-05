@@ -17,6 +17,7 @@
     "official.layout",
     "official.diff",
     "official.json",
+    "official.sql",
     "official.reply"
   ],
   "apps": [
@@ -184,8 +185,8 @@
       "category": 2,
       "discoveryOrder": 7,
       "summary": "格式化、压缩与校验 JSON，保留数字精度。",
-      "introduction": "本地校验、格式化与压缩标准 JSON，支持语法高亮、折叠展开、缩进选择、错误行列定位与完整结果复制。按原始 token 处理，保留数字精度、键顺序和重复键，并提示重复键。\n最多 200 万输入字符、256 层嵌套、5 万个值和 400 万输出字符；语法错误或超限保留原文。输入不写入磁盘，默认关闭前提醒。",
-      "englishIntroduction": "Validate, format and compact standard JSON locally. Includes highlighting, folding, indentation settings, error locations and full-result copying. Preserves numeric precision, key order and duplicate keys, with duplicate-key warnings.\nLimits: 2 million input characters, 256 nesting levels, 50,000 values and 4 million output characters. Invalid or oversized input is retained. Input is not written to disk; closing prompts by default.",
+      "introduction": "本地校验、格式化与压缩标准 JSON，支持语法高亮、折叠展开、缩进选择、错误行列定位、UTF-8 文件导入、示例及完整结果复制和另存为。按原始 token 处理，保留数字精度、键顺序和重复键，并提示重复键。\n最多 200 万输入字符、256 层嵌套、5 万个值和 400 万输出字符；语法错误或超限保留原文。",
+      "englishIntroduction": "Validate, format and compact standard JSON locally. Includes highlighting, folding, indentation settings, error locations and UTF-8 file import, examples, copying and saving the full result. Preserves numeric precision, key order and duplicate keys, with duplicate-key warnings.\nLimits: 2 million input characters, 256 nesting levels, 50,000 values and 4 million output characters. Invalid or oversized input is retained.",
       "englishDetailSummary": "Format, compact and validate JSON without precision loss."
     },
     {
@@ -235,6 +236,18 @@
       "introduction": "在本地查看并批量处理图片。支持压缩、裁剪、拼图与导出。",
       "englishIntroduction": "Preview and batch-process images locally, including compression, cropping, collages and export.",
       "englishDetailSummary": "Compress, crop, combine and batch-process images locally."
+    },
+    {
+      "id": "official.sql",
+      "name": "SQL助手",
+      "runtime": "web",
+      "homeEntry": "window",
+      "category": 2,
+      "discoveryOrder": 18,
+      "summary": "美化、压缩与净化标准 SQL，定位语法错误。",
+      "introduction": "导入 UTF-8 SQL 文件或输入查询。按 Ctrl+Enter 美化，调整关键字大小写和缩进，复制或保存结果。所有处理均在本机完成。",
+      "englishIntroduction": "Import a UTF-8 SQL file or type a query. Press Ctrl+Enter to format, adjust keyword case and indentation, then copy or save the result. Processing is local.",
+      "englishDetailSummary": "Format, minify and clean standard SQL and locate syntax errors."
     }
   ]
 }

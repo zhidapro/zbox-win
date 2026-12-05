@@ -11,7 +11,7 @@ function Action($id,$inputFields,$outputFields,$requiresUI=$true){
 }
 
 # Windows Web light apps use independently versioned manifests.
-foreach($webApp in @(@('json','JSON助手','1.9.15'),@('diff','文本比对','1.8.16'),@('wechat-editor','公众号排版','2.0.1'),@('calendar','中华日历','1.0.11'),@('image-workbench','图像处理','1.0.15'),@('translator','外语翻译','1.0.12'))){
+foreach($webApp in @(@('json','JSON助手','1.9.16'),@('sql','SQL助手','1.0.1'),@('diff','文本比对','1.8.16'),@('wechat-editor','公众号排版','2.0.2'),@('calendar','中华日历','1.0.11'),@('image-workbench','图像处理','1.0.15'),@('translator','外语翻译','1.0.12'))){
 $slug=$webApp[0];$id='official.'+$slug
 $manifest=[ordered]@{schemaVersion=2;id=$id;name=$webApp[1];version=$webApp[2];hostProtocol=1;minimumHostVersion='0.1.0';platforms=@('windows-x86_64');runtime='web';entry='index.html';icon='icon.png';hoverIcon='icon-hover.png';appearanceIcons=[ordered]@{};capabilities=@('clipboard.writeText');preparesClose=($slug -eq 'diff');actions=@((Action 'open' ([ordered]@{}) ([ordered]@{status='Window status'})))}
 if($slug -eq 'translator'){$manifest.actions[0].agentCallable=$true;$manifest.capabilities=@('clipboard.writeText','clipboard.readText','network.request','settings.read','settings.open');$manifest.preparesClose=$false;$manifest.web=Get-Content -Raw -LiteralPath (Join-Path $root 'plugins/translator-web.json')|ConvertFrom-Json -AsHashtable}
@@ -19,6 +19,15 @@ if($slug -eq 'wechat-editor'){$manifest.capabilities=@('archive.manage','clipboa
 if($slug -eq 'image-workbench'){$manifest.capabilities=@('file.export','settings.open');$manifest.preparesClose=$true;$manifest.web=[ordered]@{window=[ordered]@{width=1200;height=800;minimumWidth=760;minimumHeight=600;englishTitle='Image Studio'}}}
 if($slug -eq 'calendar'){$manifest.capabilities=@('network.fetch','storage.readText','storage.writeText');$manifest.preparesClose=$false;$manifest.web=[ordered]@{networkResources=@('https://raw.githubusercontent.com/NateScarlet/holiday-cn/master/{year}.json');storageDirectories=@('calendar-data');storageRoot='business';window=[ordered]@{width=640;height=800;minimumWidth=640;minimumHeight=780;englishTitle='Zhonghua Calendar';readOnly=$true}}}
 $items=@()
+if($slug -in @('json','sql')){
+    $manifest.capabilities+='file.export'
+    $items+=,@('export-text.js',[IO.File]::ReadAllBytes((Join-Path $root 'resources/web/export-text.js')))
+}
+if($slug -eq 'sql'){
+    $manifest.capabilities+=@('storage.readText','storage.writeText')
+    $manifest.preparesClose=$true
+    $manifest.web=[ordered]@{storageDirectories=@('preferences');window=[ordered]@{width=1080;height=680;minimumWidth=720;minimumHeight=480;englishTitle='SQL Assistant'}}
+}
 if($slug -eq 'calendar'){$years=@(2024..2026|ForEach-Object {Get-Content -Raw -LiteralPath (Join-Path $root "resources/calendar-data/$_.json")|ConvertFrom-Json});$items+=,@('data.js',[Text.UTF8Encoding]::new($false).GetBytes(('window.CalendarSchedules='+($years|ConvertTo-Json -Depth 12 -Compress)+';')));$items+=,@('holiday-cn-LICENSE.txt',[IO.File]::ReadAllBytes((Join-Path $root 'resources/calendar-data/holiday-cn-LICENSE.txt')))}
 foreach($skin in @('clear-sky','rose-white','lavender','minimal','minimal-dark')){$manifest.appearanceIcons[$skin]=[ordered]@{icon=$skin+'/icon.png';hoverIcon=$skin+'/icon-hover.png'};foreach($suffix in @('','-hover')){$items+=,@(($skin+'/icon'+$suffix+'.png'),[IO.File]::ReadAllBytes((Join-Path $root ('assets/visual-identity/tools/'+$skin+'/'+$slug+$suffix+'-1024.png'))))}}
 foreach($suffix in @('','-hover')){$items+=,@(('icon'+$suffix+'.png'),[IO.File]::ReadAllBytes((Join-Path $root ('assets/visual-identity/tools/png/'+$slug+$suffix+'-120.png'))))}
@@ -44,7 +53,7 @@ try{foreach($item in $items){$entry=$zip.CreateEntry($item[0],[IO.Compression.Co
 }
 foreach($id in @('official.screenshot','official.pin','official.capture-pin')){
     $pin=$id -eq 'official.pin'
-    $version=switch($id){'official.screenshot'{'1.16.0'} 'official.pin'{'1.8.28'} 'official.capture-pin'{'3.5.30'}}
+    $version=switch($id){'official.screenshot'{'1.16.0'} 'official.pin'{'1.8.29'} 'official.capture-pin'{'3.5.30'}}
     if(!$version){throw "Missing version source for $id"}
     $outputs=if($pin){[ordered]@{status='Window status'}}else{[ordered]@{status='Capture result';handle='Owned shared image handle';width='Pixel width';height='Pixel height'}}
     $actions=@((Action 'open' ([ordered]@{}) $outputs))
