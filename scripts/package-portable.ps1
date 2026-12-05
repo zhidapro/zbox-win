@@ -40,7 +40,7 @@ try {
     @"
 zbox $version - Windows x64 portable
 
-Extract to a writable directory on a fixed NTFS volume. Start zbox-host.exe.
+Extract to a writable directory on a fixed NTFS volume. Start ZBox.exe.
 Minimum Windows version: $minimum. Web light apps use the installed
 Microsoft Edge WebView2 Evergreen Runtime.
 
@@ -59,7 +59,7 @@ Bundled/official.recording.zhplugin.
         $files = Get-ChildItem -LiteralPath $stage -File -Recurse | Sort-Object FullName
         foreach ($file in $files) {
             $relative = [IO.Path]::GetRelativePath($stage, $file.FullName).Replace('\', '/')
-            if ($relative -in @('zBox.exe','zbox-updater.exe')) { continue }
+            if ($relative -in @('zbox-host.exe','zbox-updater.exe')) { continue }
             $compression = if ($relative -match '\.(zhplugin|tar\.gz)$') { 'NoCompression' } else { 'Optimal' }
             [IO.Compression.ZipFileExtensions]::CreateEntryFromFile(
                 $zip, $file.FullName, "$baseName/$relative", $compression

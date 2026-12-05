@@ -3,8 +3,8 @@
 int main() {
     using zbox::AutostartState;
     const auto path=L"Software\\zBox\\Validation\\AutostartTest-"+std::to_wstring(GetCurrentProcessId());
-    const auto command=zbox::AutostartCommand(L"C:\\Program Files\\zBox\\zbox-host.exe");
-    const auto legacy=zbox::AutostartCommand(L"C:\\Program Files\\zBox\\zBox.exe");
+    const auto command=zbox::AutostartCommand(L"C:\\Program Files\\zBox\\ZBox.exe");
+    const auto legacy=zbox::AutostartCommand(L"C:\\Program Files\\zBox\\zbox-host.exe");
     const auto moved=zbox::AutostartCommand(L"D:\\Development\\zbox\\zBox.exe");
     struct Cleanup{const wchar_t* path;~Cleanup(){RegDeleteTreeW(HKEY_CURRENT_USER,path);}} cleanup{path.c_str()};
     const auto state=[&]{return zbox::ReadAutostart(HKEY_CURRENT_USER,path.c_str(),command,legacy);};
@@ -13,11 +13,13 @@ int main() {
     const auto seed=[&](const std::wstring& entry){zbox::WriteAutostart(HKEY_CURRENT_USER,path.c_str(),entry,true);};
     try {
         if(std::wstring(zbox::AutostartLabel(false,false,false))!=L"登录时启动：状态不可用" || std::wstring(zbox::AutostartLabel(false,true,true))!=L"登录时启动：开启" || std::wstring(zbox::AutostartLabel(false,true,false))!=L"登录时启动：关闭" || std::wstring(zbox::AutostartLabel(true,false,false))!=L"Launch at login: unavailable" || std::wstring(zbox::AutostartLabel(true,true,true))!=L"Launch at login: on" || std::wstring(zbox::AutostartLabel(true,true,false))!=L"Launch at login: off") return 7;
-        if(command!=L"\"C:\\Program Files\\zBox\\zbox-host.exe\" --background 1") return 1;
+        if(command!=L"\"C:\\Program Files\\zBox\\ZBox.exe\" --background 1") return 1;
         if(restore(true)||state()!=AutostartState::Off) return 2;
         if(!restore(false,true)||state()!=AutostartState::On) return 12;
         set(false);
         if(restore(true)||state()!=AutostartState::Off) return 13;
+        seed(zbox::AutostartCommand(L"C:\\Program Files\\zBox\\zBox.exe"));
+        if(state()!=AutostartState::On) return 14;
         seed(legacy);
         if(state()!=AutostartState::On) return 3;
         set(false);

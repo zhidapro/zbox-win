@@ -139,7 +139,7 @@ int wmain(int argc,wchar_t** argv){
     try{
         const bool startupDefaultFixture=argc==3&&std::wstring_view(argv[2])==L"--autostart-default";
         constexpr auto startupPath=L"Software\\zBox\\Validation\\Startup";
-        const auto startupCommand=AutostartCommand((ExeDirectory()/L"zbox-host.exe").wstring());
+        const auto startupCommand=AutostartCommand((ExeDirectory()/L"ZBox.exe").wstring());
         struct StartupCleanup{
             const wchar_t* path;
             bool owned=false;
@@ -354,7 +354,7 @@ int wmain(int argc,wchar_t** argv){
         }
         if(argc==3&&std::wstring_view(argv[2])==L"--autostart-recovery"){
             constexpr auto path=L"Software\\zBox\\Validation\\Startup";
-            const auto command=AutostartCommand((ExeDirectory()/L"zbox-host.exe").wstring());
+            const auto command=AutostartCommand((ExeDirectory()/L"ZBox.exe").wstring());
             Require(ReadAutostart(HKEY_CURRENT_USER,path,command)==AutostartState::Off,"isolated startup entry must be empty");
             struct Cleanup{~Cleanup(){RegDeleteKeyValueW(HKEY_CURRENT_USER,L"Software\\zBox\\Validation\\Startup",L"zBox");}} cleanup;
             Command(window,299);

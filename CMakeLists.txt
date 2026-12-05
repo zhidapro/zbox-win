@@ -40,9 +40,10 @@ target_sources(zbox-host PRIVATE src/host_tray.rc)
 foreach(app IN ITEMS screenshot pin switch layout clipboard reply)
   target_sources(zbox-${app} PRIVATE src/app.rc)
 endforeach()
-# Old installers and login entries still start zBox.exe.
+set_target_properties(zbox-host PROPERTIES OUTPUT_NAME "ZBox")
+# Keep previously installed shortcuts and update helpers working.
 add_executable(zbox-legacy-launcher WIN32 src/legacy_host_launcher.cpp)
-set_target_properties(zbox-legacy-launcher PROPERTIES OUTPUT_NAME "zBox")
+set_target_properties(zbox-legacy-launcher PROPERTIES OUTPUT_NAME "zbox-host")
 add_dependencies(zbox-host zbox-legacy-launcher)
 target_link_libraries(zbox-host PRIVATE zbox-runtime comctl32)
 add_library(zbox-usage-history STATIC src/usage_history.cpp src/usage_store.cpp)
@@ -206,6 +207,11 @@ find_program(ZBOX_PWSH NAMES pwsh PATHS
 if(NOT ZBOX_PWSH)
   message(FATAL_ERROR "PowerShell 7 (pwsh.exe) is required to generate build resources. Install PowerShell 7 or add its directory to PATH.")
 endif()
+set_property(TARGET zbox-host APPEND PROPERTY LINK_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/scripts/build-host-shortcut.ps1")
+add_custom_command(TARGET zbox-host POST_BUILD
+  BYPRODUCTS "${CMAKE_CFG_INTDIR}/ZBox.lnk"
+  COMMAND "${ZBOX_PWSH}" -NoProfile -File "${CMAKE_CURRENT_SOURCE_DIR}/scripts/build-host-shortcut.ps1" "$<TARGET_FILE:zbox-host>"
+  VERBATIM)
 set(ZBOX_APP_ICONS ${CMAKE_CURRENT_BINARY_DIR}/generated/app-icons)
 set(ZBOX_TRAY_ICON ${ZBOX_APP_ICONS}/tray.ico)
 add_custom_command(OUTPUT ${ZBOX_APP_ICONS}/colorpicker.ico ${ZBOX_APP_ICONS}/host.ico ${ZBOX_TRAY_ICON} ${ZBOX_APP_ICONS}/installer.ico ${ZBOX_APP_ICONS}/screenshot.ico ${ZBOX_APP_ICONS}/pin.ico ${ZBOX_APP_ICONS}/switch.ico ${ZBOX_APP_ICONS}/layout.ico ${ZBOX_APP_ICONS}/clipboard.ico ${ZBOX_APP_ICONS}/reply.ico ${ZBOX_APP_ICONS}/habit.ico ${ZBOX_APP_ICONS}/input-source.ico ${ZBOX_APP_ICONS}/recording.ico ${ZBOX_APP_ICONS}/recorder.ico

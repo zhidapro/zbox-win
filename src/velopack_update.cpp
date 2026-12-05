@@ -91,18 +91,28 @@ bool Installed(){
     }catch(...){return false;}
 }
 void RepairOwnedShortcuts(){
-    if(!Installed()||!DefaultUserInstall(ExeDirectory().parent_path()))return;
+    const auto dir=ExeDirectory(),root=dir.parent_path();
+    if(!Installed()||!DefaultUserInstall(root))return;
+    auto host=root/L"ZBox.exe";
+    if(!std::filesystem::is_regular_file(host))host=dir/L"ZBox.exe";
     for(auto folder:{FOLDERID_Desktop,FOLDERID_Programs}){
-        PWSTR raw{};if(FAILED(SHGetKnownFolderPath(folder,0,nullptr,&raw)))continue;auto path=std::filesystem::path(raw)/L"zBox.lnk";CoTaskMemFree(raw);if(!std::filesystem::is_regular_file(path))continue;
+        PWSTR raw{};if(FAILED(SHGetKnownFolderPath(folder,0,nullptr,&raw)))continue;
+        auto path=std::filesystem::path(raw)/L"ZBox.lnk";CoTaskMemFree(raw);
+        WIN32_FIND_DATAW data{};
+        auto found=FindFirstFileW(path.c_str(),&data);if(found==INVALID_HANDLE_VALUE)continue;
+        FindClose(found);
         Microsoft::WRL::ComPtr<IShellLinkW> link;Microsoft::WRL::ComPtr<IPersistFile> file;
         if(FAILED(CoCreateInstance(CLSID_ShellLink,nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(&link)))||FAILED(link.As(&file))||FAILED(file->Load(path.c_str(),STGM_READWRITE)))continue;
         wchar_t target[32768]{};if(FAILED(link->GetPath(target,32768,nullptr,SLGP_RAWPATH)))continue;
-        auto root=ExeDirectory().parent_path();auto actual=std::filesystem::path(target).lexically_normal();
-        if(actual!=ExeDirectory()/L"zhida-host.exe"&&actual!=root/L"zhida-host.exe"&&
-           actual!=ExeDirectory()/L"zBox.exe"&&actual!=root/L"zBox.exe")continue;
-        auto host=root/L"zbox-host.exe";
-        if(!std::filesystem::is_regular_file(host))host=ExeDirectory()/L"zbox-host.exe";
-        if(SUCCEEDED(link->SetPath(host.c_str()))&&SUCCEEDED(link->SetDescription(L"zbox")))file->Save(path.c_str(),TRUE);
+        const auto actual=std::filesystem::path(target).lexically_normal();
+        const auto parent=actual.parent_path(),name=actual.filename();
+        if(_wcsicmp(parent.c_str(),root.c_str())&&_wcsicmp(parent.c_str(),dir.c_str()))continue;
+        if(_wcsicmp(name.c_str(),L"ZBox.exe")&&_wcsicmp(name.c_str(),L"zbox-host.exe")&&_wcsicmp(name.c_str(),L"zhida-host.exe"))continue;
+        if(actual!=host&&(FAILED(link->SetPath(host.c_str()))||FAILED(file->Save(path.c_str(),TRUE))))continue;
+        if(path.filename()!=data.cFileName){
+            file.Reset();link.Reset();
+            MoveFileExW((path.parent_path()/data.cFileName).c_str(),path.c_str(),0);
+        }
     }
 }
 static std::optional<Listing> ParseListingValue(yyjson_val* obj,const std::string& current){

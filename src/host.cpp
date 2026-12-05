@@ -164,7 +164,7 @@ constexpr auto StartupRegistryPath=L"Software\\zBox\\Validation\\Startup";
 #else
 constexpr auto StartupRegistryPath=L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
 #endif
-std::wstring StartupCommand(bool legacy=false){return AutostartCommand((ExeDirectory()/(legacy?L"zBox.exe":L"zbox-host.exe")).wstring());}
+std::wstring StartupCommand(bool legacy=false){return AutostartCommand((ExeDirectory()/(legacy?L"zbox-host.exe":L"ZBox.exe")).wstring());}
 bool ReadLoginStartup(bool repair=false,bool firstUse=false){
     return RestoreAutostart(HKEY_CURRENT_USER,StartupRegistryPath,StartupCommand(),StartupCommand(true),repair,firstUse);
 }

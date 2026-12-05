@@ -56,7 +56,7 @@ if ($hash -ine $expectedHash) { throw 'ZIP checksum mismatch.' }
 
 $catalog = Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot '../resources/catalog.json') | ConvertFrom-Json
 $rootFiles = @(
-    'zbox-host.exe', 'zbox-web-container.exe', 'velopack_libc.dll', 'README-PORTABLE.txt',
+    'ZBox.exe', 'zbox-web-container.exe', 'velopack_libc.dll', 'README-PORTABLE.txt',
     'generated/Brand/classic.png', 'licenses/zbox-MIT.txt', 'licenses/THIRD_PARTY_NOTICES.md',
     'licenses/yyjson-LICENSE.txt', 'licenses/miniz-LICENSE.txt', 'licenses/Velopack-LICENSE.txt',
     'licenses/WebView2-SDK-LICENSE.txt', 'licenses/WebView2-SDK-NOTICE.txt'
@@ -70,6 +70,7 @@ $webNotices = @{
 $archive = [IO.Compression.ZipFile]::OpenRead($package.FullName)
 try {
     $entries = Get-ZipEntries $archive "$($package.BaseName)/"
+    if ($entries.Keys -cnotcontains 'ZBox.exe') { throw 'Expected ZBox.exe in the portable package.' }
     foreach ($name in $rootFiles) {
         if (!$entries.ContainsKey($name) -or $entries[$name].Length -eq 0) { throw "Missing or empty ZIP entry: $name" }
     }
@@ -82,7 +83,7 @@ try {
 
     $versionProbe = [IO.Path]::GetTempFileName()
     try {
-        [IO.Compression.ZipFileExtensions]::ExtractToFile($entries['zbox-host.exe'], $versionProbe, $true)
+        [IO.Compression.ZipFileExtensions]::ExtractToFile($entries['ZBox.exe'], $versionProbe, $true)
         $hostVersion = [Diagnostics.FileVersionInfo]::GetVersionInfo($versionProbe).ProductVersion
         if ($hostVersion -cne $version) { throw "Host version $hostVersion differs from package version $version." }
     } finally {

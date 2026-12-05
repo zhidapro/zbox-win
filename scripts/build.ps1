@@ -39,7 +39,7 @@ if (!$vsPath) { throw '需要 Visual Studio C++ x64 Build Tools 和 Windows SDK�
 $devCmd = Join-Path $vsPath 'Common7/Tools/VsDevCmd.bat'
 $buildDir = if ($BuildDirectory) { [IO.Path]::GetFullPath($BuildDirectory) } else { Join-Path $projectRoot "build-$($Configuration.ToLowerInvariant())" }
 New-Item -ItemType Directory -Path $buildDir -Force | Out-Null
-$hostExecutable = Join-Path $buildDir 'zbox-host.exe'
+$hostExecutable = Join-Path $buildDir 'ZBox.exe'
 function Request-BuildHostExit {
     param([Diagnostics.Process]$Process)
     Add-Type -TypeDefinition @'
@@ -133,8 +133,8 @@ try {
     & $cmake "-DZBOX_PWSH=$powerShell" -S $projectRoot -B $buildDir -G Ninja "-DCMAKE_BUILD_TYPE=$Configuration" "-DCMAKE_MAKE_PROGRAM=$ninja" "-DZBOX_FILE_VERSION=$FileVersion" "-DZBOX_PUBLISHER=$Publisher" "-DZBOX_REQUIRE_SIGNING=$($RequireSigning.IsPresent)" "-DZBOX_PORTABLE_BUILD=$($Portable.IsPresent)"
     if ($LASTEXITCODE) { throw 'CMake configure failed' }
     if ($Run) {
-        Get-Process -Name zbox-host -ErrorAction SilentlyContinue |
-            Where-Object { $_.Path -eq $hostExecutable } |
+        Get-Process -Name ZBox,zbox-host -ErrorAction SilentlyContinue |
+            Where-Object { $_.Path -in @($hostExecutable, (Join-Path $buildDir 'zbox-host.exe')) } |
             ForEach-Object { Request-BuildHostExit $_ }
     }
     & $cmake --build $buildDir --target $Target --parallel 4 2>&1 | Where-Object { $_ -notmatch '^(注意: 包含文件:|Note: including file:)' }

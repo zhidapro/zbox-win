@@ -7,7 +7,7 @@ int WINAPI wWinMain(HINSTANCE,HINSTANCE,PWSTR arguments,int) {
     wchar_t path[32768];
     auto length=GetModuleFileNameW(nullptr,path,ARRAYSIZE(path));
     if(!length||length==ARRAYSIZE(path))return 1;
-    auto host=std::filesystem::path(path).parent_path()/L"zbox-host.exe";
+    auto host=std::filesystem::path(path).parent_path()/L"ZBox.exe";
     auto command=L"\""+host.wstring()+L"\" "+arguments;
     STARTUPINFOW startup{sizeof(startup)};
     PROCESS_INFORMATION process{};

@@ -1,7 +1,7 @@
 import hashlib, pathlib, subprocess, sys, tempfile, time, shutil
 helper, fixture = map(pathlib.Path, sys.argv[1:])
 with tempfile.TemporaryDirectory(prefix='zbox-updater-') as tmp:
-    root=pathlib.Path(tmp); installer=root/'setup.exe'; shutil.copy2(fixture,installer); shutil.copy2(fixture,root/'zbox-host.exe')
+    root=pathlib.Path(tmp); installer=root/'setup.exe'; shutil.copy2(fixture,installer); shutil.copy2(fixture,root/'ZBox.exe')
     sha=hashlib.sha256(installer.read_bytes()).hexdigest()
     def launch(pid, digest=sha):
         return subprocess.Popen([str(helper),'--pid',str(pid),'--installer',str(installer),'--directory',str(root),'--sha256',digest,'--bytes',str(installer.stat().st_size),'--error-file',str(root/'error.txt')])

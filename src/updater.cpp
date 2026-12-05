@@ -11,7 +11,7 @@ Handle StartProcess(const std::filesystem::path& executable,std::wstring command
     return Handle(process.hProcess);
 }
 void Restart(const std::filesystem::path& directory){
-    const auto exe=directory/L"zbox-host.exe";
+    const auto exe=directory/L"ZBox.exe";
     StartProcess(exe,L"\""+exe.wstring()+L"\"");
 }
 void InstallMsi(const std::filesystem::path& installer,const std::filesystem::path& directory,

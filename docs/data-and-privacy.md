@@ -5,7 +5,7 @@
 | 模式 | 应用数据目录 |
 | --- | --- |
 | 常规构建 | `%LOCALAPPDATA%\zBox` |
-| 便携构建 | `zbox-host.exe` 所在目录下的 `Data/Local/zBox` |
+| 便携构建 | `ZBox.exe` 所在目录下的 `Data/Local/zBox` |
 
 根目录包含 `initialization.json` 及 `preferences.json`。已安装的轻应用在 `plugins/<id>/current`，轻应用配置、历史、缓存和 WebView2 配置按 ID 存在 `business/<id>` 下。使用统计保存于数据根目录。
 

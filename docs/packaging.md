@@ -33,7 +33,7 @@ pwsh -NoProfile -File .\scripts\verify-portable.ps1 -PackagePath .\dist\zbox-0.1
 
 ## 实际运行验收
 
-1. 从最终 ZIP 解压到可写的本地 NTFS 路径，启动其中的 `zbox-host.exe`。
+1. 从最终 ZIP 解压到可写的本地 NTFS 路径，启动其中的 `ZBox.exe`。
 2. 完成首次初始化，确认 `Data/Local/zBox` 写入包目录，并核对首页与上一版本说明中的轻应用清单。
 3. 打开一个原生轻应用和一个 Web 轻应用。可用 JSON 助手格式化虚构样本。关闭并重新启动，确认数据可复用。
 4. 若同机运行常规版，按可执行文件路径确认目标实例，再抽查常规版的偏好和登录启动项。验收记录应区分静态校验、实际运行和自动化回归。

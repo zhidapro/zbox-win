@@ -20,7 +20,7 @@ inline bool IsZboxAutostartCommand(std::wstring_view value) {
     const auto matches=[&](const wchar_t* expected){
         return CompareStringOrdinal(name.data(),static_cast<int>(name.size()),expected,-1,TRUE)==CSTR_EQUAL;
     };
-    return matches(L"zbox-host.exe")||matches(L"zBox.exe")||matches(L"zhida-host.exe");
+    return matches(L"zbox-host.exe")||matches(L"ZBox.exe")||matches(L"zhida-host.exe");
 }
 inline AutostartState ReadAutostart(HKEY root, const wchar_t* path, const std::wstring& command,const std::wstring& legacy={}) {
     HKEY key{}; auto error=RegOpenKeyExW(root,path,0,KEY_QUERY_VALUE,&key);
@@ -33,7 +33,10 @@ inline AutostartState ReadAutostart(HKEY root, const wchar_t* path, const std::w
     const std::wstring_view entry(value,size/sizeof(wchar_t)-1);
     if(entry.find(L'\0')!=entry.npos)throw std::runtime_error("autostart_value_invalid");
     if(command==entry||(!legacy.empty()&&legacy==entry))return AutostartState::On;
-    if(IsZboxAutostartCommand(entry))return AutostartState::PreviousLocation;
+    if(IsZboxAutostartCommand(entry)){
+        if(CompareStringOrdinal(command.c_str(),-1,value,-1,TRUE)==CSTR_EQUAL)return AutostartState::On;
+        return AutostartState::PreviousLocation;
+    }
     throw std::runtime_error("autostart_other_installation");
 }
 inline void WriteAutostart(HKEY root,const wchar_t* path,const std::wstring& command,bool enabled) {
