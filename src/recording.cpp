@@ -15,7 +15,8 @@ using namespace zbox;
 namespace {
 constexpr UINT Request=WM_APP+1,ParentClosed=WM_APP+2,Prepared=WM_APP+3,Finished=WM_APP+4,Tray=WM_APP+5,KeyPressed=WM_APP+6,Started=WM_APP+7,Finalizing=WM_APP+8;
 enum class Stage{Idle,Selecting,Preparing,Countdown,Starting,Recording,Finishing,Saved,Error};
-struct Display{HMONITOR monitor{};RECT bounds{};HWND window{};};
+struct Display{HMONITOR monitor{};RECT bounds{},hover{};HWND window{};};
+std::vector<RECT> windowFrames;
 using Finalization=recording::Session::Finalization;
 struct Result{std::filesystem::path path;std::string error;};
 HWND controller{},panel{},cameraWindow{},keyWindow{};std::wstring visibleKey;ULONGLONG visibleKeyAt{};std::unique_ptr<NativeEndpoint> endpoint;PluginManifest manifest;ui::ReminderContext theme;std::filesystem::path dataRoot,savedFile;recording::Preferences preferences;std::unique_ptr<recording::Session> session;Stage stage=Stage::Idle;std::vector<std::unique_ptr<Display>> displays;Display* selected{};
@@ -38,6 +39,36 @@ bool HasRegion(HWND window){
 }
 bool Picking(){return stage==Stage::Selecting||stage==Stage::Preparing||stage==Stage::Countdown;}
 bool Floating(){return stage==Stage::Starting||stage==Stage::Recording||stage==Stage::Finishing;}
+void SnapshotWindows(){
+    windowFrames.clear();
+    EnumWindows([](HWND window,LPARAM)->BOOL{
+        DWORD pid{},cloaked{};
+        GetWindowThreadProcessId(window,&pid);
+        if(pid==GetCurrentProcessId()||!IsWindowVisible(window)||IsIconic(window)||
+           (GetWindowLongPtrW(window,GWL_EXSTYLE)&(WS_EX_TRANSPARENT|WS_EX_NOACTIVATE)))return TRUE;
+        wchar_t name[64]{};
+        GetClassNameW(window,name,ARRAYSIZE(name));
+        if(window==GetShellWindow()||wcscmp(name,L"WorkerW")==0||wcscmp(name,L"Progman")==0||
+           wcscmp(name,L"Shell_TrayWnd")==0||wcscmp(name,L"Shell_SecondaryTrayWnd")==0)return TRUE;
+        DwmGetWindowAttribute(window,DWMWA_CLOAKED,&cloaked,sizeof(cloaked));
+        RECT frame{};
+        if(cloaked||(FAILED(DwmGetWindowAttribute(window,DWMWA_EXTENDED_FRAME_BOUNDS,&frame,sizeof(frame)))&&
+                    !GetWindowRect(window,&frame)))return TRUE;
+        const int minimum=Scale(window,30);
+        if(frame.right-frame.left>minimum&&frame.bottom-frame.top>minimum)windowFrames.push_back(frame);
+        return TRUE;
+    },0);
+}
+RECT CandidateAt(const Display& display,POINT point){
+    if(!PtInRect(&display.bounds,point))return {};
+    const int minimum=Scale(display.window,16);
+    for(const auto& frame:windowFrames){
+        RECT clipped{};
+        if(PtInRect(&frame,point)&&IntersectRect(&clipped,&display.bounds,&frame)&&
+           clipped.right-clipped.left>=minimum&&clipped.bottom-clipped.top>=minimum)return clipped;
+    }
+    return display.bounds;
+}
 void RenderOverlay(Display& display){
     const int width=display.bounds.right-display.bounds.left,height=display.bounds.bottom-display.bounds.top;
     auto dc=CreateCompatibleDC(nullptr);
@@ -48,7 +79,8 @@ void RenderOverlay(Display& display){
     if(!bitmap){DeleteDC(dc);return;}
     auto old=SelectObject(dc,bitmap);
     auto pixels=static_cast<uint32_t*>(bytes);
-    const bool picking=Picking(),chosen=selected==&display&&(HasRegion(display.window)||dragging);
+    const bool picking=Picking(),chosen=selected==&display&&!IsRectEmpty(&region);
+    const bool preview=stage==Stage::Selecting&&!IsRectEmpty(&display.hover);
     std::fill(pixels,pixels+size_t(width)*height,picking?0x5c000000u:0u);
     auto rect=[&](RECT r,uint32_t color){
         r.left=std::clamp<LONG>(r.left,0,width);r.right=std::clamp<LONG>(r.right,0,width);
@@ -90,11 +122,11 @@ void RenderOverlay(Display& display){
         SelectObject(maskDC,oldFont);DeleteObject(font);
         SelectObject(maskDC,oldBitmap);DeleteObject(maskBitmap);DeleteDC(maskDC);
     };
-    if(chosen){
-        auto r=region;
+    if(chosen||preview){
+        auto r=chosen?region:display.hover;
         OffsetRect(&r,-display.bounds.left,-display.bounds.top);
         if(picking){
-            const int line=scale(2);
+            constexpr int line=1;
             rect(r,0x03030303u);
             auto accent=theme.skin==ui::Skin::Minimal?ui::Colors(theme).accent:RGB(59,123,248);
             uint32_t blue=0xff000000u|(GetRValue(accent)<<16)|(GetGValue(accent)<<8)|GetBValue(accent);
@@ -102,7 +134,7 @@ void RenderOverlay(Display& display){
             rect({r.left,r.bottom-line,r.right,r.bottom},blue);
             rect({r.left,r.top,r.left+line,r.bottom},blue);
             rect({r.right-line,r.top,r.right,r.bottom},blue);
-            if(stage==Stage::Selecting&&HasRegion(display.window)){
+            if(stage==Stage::Selecting&&chosen&&HasRegion(display.window)){
                 int handle=scale(4);
                 for(auto x:{r.left,(r.left+r.right)/2,r.right}){
                     for(auto y:{r.top,(r.top+r.bottom)/2,r.bottom}){
@@ -127,7 +159,7 @@ void RenderOverlay(Display& display){
                 whiteText(std::to_wstring(countdown),badge,60);
             }
         }else if(stage==Stage::Recording){
-            constexpr int line=2;
+            constexpr int line=1;
             const auto accent=ui::Colors(theme).accent;
             const uint32_t border=0xff000000u|(GetRValue(accent)<<16)|(GetGValue(accent)<<8)|GetBValue(accent);
             rect({r.left,r.top,r.right,r.top+line},border);
@@ -135,9 +167,17 @@ void RenderOverlay(Display& display){
             rect({r.left,r.top,r.left+line,r.bottom},border);
             rect({r.right-line,r.top,r.right,r.bottom},border);
         }
-    }else if(stage==Stage::Selecting&&!selected){
-        whiteText(Tr(L"拖动选择录屏范围 · Esc 取消",L"Drag to select a recording area · Esc to cancel"),
-                  {0,height/2-scale(20),width,height/2+scale(20)},18);
+    }
+    if(stage==Stage::Selecting&&!chosen&&(selected!=&display||preview)){
+        auto hint=Tr(L"单击选取 · 拖动自定义范围 · Esc 取消",L"Click to select · Drag for a custom area · Esc to cancel");
+        auto font=Font(18,true,GetDpiForWindow(display.window));
+        auto previous=SelectObject(dc,font);
+        SIZE size{};GetTextExtentPoint32W(dc,hint.c_str(),static_cast<int>(hint.size()),&size);
+        SelectObject(dc,previous);DeleteObject(font);
+        int half=std::min(width/2,int(size.cx/2)+scale(12)),bottom=height-scale(26);
+        RECT badge{width/2-half,bottom-size.cy-scale(12),width/2+half,bottom};
+        rect(badge,0xba000000u);
+        whiteText(hint,badge,18);
     }
     POINT target{display.bounds.left,display.bounds.top},source{};
     SIZE size{width,height};
@@ -327,7 +367,36 @@ void PanelLayout(){
     ShowWindow(panel,SW_SHOWNOACTIVATE);
     InvalidateRect(panel,nullptr,TRUE);
 }
-void Open(){if(stage!=Stage::Idle){if(IsWindowVisible(panel))SetForegroundWindow(panel);else if(focusedDisplay)SetForegroundWindow(focusedDisplay->window);return;}region={};selected=nullptr;cancelled=false;closing=false;stopAfterStart=false;failure.clear();savedFile.clear();preferences=recording::Preferences(ReadLightAppSettings(dataRoot,recording::ID));stage=Stage::Selecting;EnumDisplayMonitors(nullptr,nullptr,[](HMONITOR m,HDC,LPRECT r,LPARAM)->BOOL{auto d=std::make_unique<Display>();d->monitor=m;d->bounds=*r;d->window=CreateWindowExW(WS_EX_TOPMOST|WS_EX_APPWINDOW|WS_EX_LAYERED,L"zBox.Recording.Selection",Tr(L"任意录屏 · 选择区域",L"Screen recording · Select a region").c_str(),WS_POPUP,r->left,r->top,r->right-r->left,r->bottom-r->top,nullptr,nullptr,GetModuleHandleW(nullptr),d.get());Check(d->window!=nullptr,"Selection window");ui::ApplyLightAppIcon(d->window,theme);ShowWindow(d->window,SW_SHOW);RenderOverlay(*d);displays.push_back(std::move(d));return TRUE;},0);POINT point{};GetCursorPos(&point);for(auto& d:displays)if(PtInRect(&d->bounds,point))focusedDisplay=d.get();if(!focusedDisplay&&!displays.empty())focusedDisplay=displays.front().get();if(focusedDisplay)SetForegroundWindow(focusedDisplay->window);Usage(true);PanelLayout();}
+void Open(){
+    if(stage!=Stage::Idle){
+        if(IsWindowVisible(panel))SetForegroundWindow(panel);
+        else if(focusedDisplay)SetForegroundWindow(focusedDisplay->window);
+        return;
+    }
+    region={};selected=nullptr;cancelled=false;closing=false;stopAfterStart=false;failure.clear();savedFile.clear();
+    preferences=recording::Preferences(ReadLightAppSettings(dataRoot,recording::ID));
+    SnapshotWindows();stage=Stage::Selecting;
+    EnumDisplayMonitors(nullptr,nullptr,[](HMONITOR monitor,HDC,LPRECT bounds,LPARAM)->BOOL{
+        auto d=std::make_unique<Display>();d->monitor=monitor;d->bounds=*bounds;
+        d->window=CreateWindowExW(WS_EX_TOPMOST|WS_EX_APPWINDOW|WS_EX_LAYERED,L"zBox.Recording.Selection",
+            Tr(L"任意录屏 · 选择区域",L"Screen recording · Select a region").c_str(),WS_POPUP,
+            bounds->left,bounds->top,bounds->right-bounds->left,bounds->bottom-bounds->top,
+            nullptr,nullptr,GetModuleHandleW(nullptr),d.get());
+        Check(d->window!=nullptr,"Selection window");
+        ui::ApplyLightAppIcon(d->window,theme);
+        POINT point{};GetCursorPos(&point);
+        if(PtInRect(bounds,point)){focusedDisplay=d.get();d->hover=CandidateAt(*d,point);}
+        ShowWindow(d->window,SW_SHOW);RenderOverlay(*d);displays.push_back(std::move(d));
+        return TRUE;
+    },0);
+    if(!focusedDisplay&&!displays.empty())focusedDisplay=displays.front().get();
+    if(focusedDisplay){
+        SetForegroundWindow(focusedDisplay->window);
+        TRACKMOUSEEVENT track{sizeof(track),TME_LEAVE,focusedDisplay->window};TrackMouseEvent(&track);
+        SetCursor(LoadCursorW(nullptr,IDC_CROSS));
+    }
+    Usage(true);PanelLayout();
+}
 void Begin(){if(stage!=Stage::Selecting||!selected||dragging||!HasRegion(selected->window))return;preferences=recording::Preferences(ReadLightAppSettings(dataRoot,recording::ID));SetStage(Stage::Preparing);session=std::make_unique<recording::Session>(preferences,selected->monitor,region,[]{PostMessageW(controller,Prepared,0,0);},[](auto path,auto error){auto result=new Result{std::move(path),std::move(error)};if(!PostMessageW(controller,Finished,0,reinterpret_cast<LPARAM>(result)))delete result;},[]{PostMessageW(controller,Started,0,0);},
         [](Finalization phase){PostMessageW(controller,Finalizing,static_cast<WPARAM>(phase),0);});}
 void SetFinalization(Finalization phase){
@@ -370,11 +439,109 @@ bool ConfirmStop(){
     if(deferredResult&&PostMessageW(controller,Finished,0,reinterpret_cast<LPARAM>(deferredResult.get())))deferredResult.release();
     return result;
 }
-LRESULT CALLBACK SelectionProc(HWND w,UINT m,WPARAM wp,LPARAM lp){auto d=reinterpret_cast<Display*>(GetWindowLongPtrW(w,GWLP_USERDATA));if(m==WM_NCCREATE){d=static_cast<Display*>(reinterpret_cast<CREATESTRUCTW*>(lp)->lpCreateParams);SetWindowLongPtrW(w,GWLP_USERDATA,reinterpret_cast<LONG_PTR>(d));return TRUE;}if(!d)return DefWindowProcW(w,m,wp,lp);if(m==WM_KEYDOWN){if(wp==VK_ESCAPE)Cancel();else if(wp==VK_RETURN)Begin();return 0;}if(m==WM_CLOSE){Cancel();return 0;}if(stage!=Stage::Selecting)return DefWindowProcW(w,m,wp,lp);
-    POINT p{GET_X_LPARAM(lp)+d->bounds.left,GET_Y_LPARAM(lp)+d->bounds.top};auto hit=[&]{int n=Scale(w,8),edge=0;if(selected==d){if(abs(p.x-region.left)<n)edge|=1;if(abs(p.x-region.right)<n)edge|=2;if(abs(p.y-region.top)<n)edge|=4;if(abs(p.y-region.bottom)<n)edge|=8;if(edge&&p.x>=region.left-n&&p.x<=region.right+n&&p.y>=region.top-n&&p.y<=region.bottom+n)return edge;if(PtInRect(&region,p))return 16;}return 0;};
-    if(m==WM_LBUTTONDOWN){focusedDisplay=d;drag=hit();if(!drag){selected=d;region={p.x,p.y,p.x,p.y};}beforeDrag=region;dragStart=p;dragging=true;SetCapture(w);SetForegroundWindow(w);RenderAll();PanelLayout();return 0;}
-    if(m==WM_MOUSEMOVE){if(dragging){p.x=std::clamp(p.x,d->bounds.left,d->bounds.right);p.y=std::clamp(p.y,d->bounds.top,d->bounds.bottom);if(!drag){region={std::min(p.x,dragStart.x),std::min(p.y,dragStart.y),std::max(p.x,dragStart.x),std::max(p.y,dragStart.y)};}else if(drag==16){region=beforeDrag;int dx=std::clamp<LONG>(p.x-dragStart.x,d->bounds.left-region.left,d->bounds.right-region.right),dy=std::clamp<LONG>(p.y-dragStart.y,d->bounds.top-region.top,d->bounds.bottom-region.bottom);OffsetRect(&region,dx,dy);}else{region=beforeDrag;if(drag&1)region.left=p.x;if(drag&2)region.right=p.x;if(drag&4)region.top=p.y;if(drag&8)region.bottom=p.y;if(region.left>region.right)std::swap(region.left,region.right);if(region.top>region.bottom)std::swap(region.top,region.bottom);}RenderOverlay(*d);PanelLayout();}else{int h=hit();SetCursor(LoadCursorW(nullptr,h==16?IDC_SIZEALL:h==5||h==10?IDC_SIZENWSE:h==6||h==9?IDC_SIZENESW:h==1||h==2?IDC_SIZEWE:h==4||h==8?IDC_SIZENS:IDC_CROSS));}return 0;}
-    if((m==WM_LBUTTONUP||m==WM_CAPTURECHANGED)&&dragging){dragging=false;if(m==WM_LBUTTONUP)ReleaseCapture();if(!HasRegion(w)){region={};selected=nullptr;}RenderAll();PanelLayout();return 0;}return DefWindowProcW(w,m,wp,lp);
+enum DragPart { NewArea=0,Left=1,Right=2,Top=4,Bottom=8,Move=16 };
+int HitSelection(const Display& display,POINT point){
+    if(selected!=&display||IsRectEmpty(&region))return NewArea;
+    const int radius=Scale(display.window,8);
+    RECT hit=region;InflateRect(&hit,radius,radius);
+    if(!PtInRect(&hit,point))return NewArea;
+    const auto left=abs(point.x-region.left),right=abs(point.x-region.right);
+    const auto top=abs(point.y-region.top),bottom=abs(point.y-region.bottom);
+    int edge=NewArea;
+    if(std::min(left,right)<radius)edge|=left<=right?Left:Right;
+    if(std::min(top,bottom)<radius)edge|=top<=bottom?Top:Bottom;
+    return edge?edge:PtInRect(&region,point)?Move:NewArea;
+}
+void SelectionCursor(int part){
+    auto cursor=IDC_CROSS;
+    switch(part){
+    case Move:cursor=IDC_SIZEALL;break;
+    case Left:case Right:cursor=IDC_SIZEWE;break;
+    case Top:case Bottom:cursor=IDC_SIZENS;break;
+    case Top|Left:case Bottom|Right:cursor=IDC_SIZENWSE;break;
+    case Top|Right:case Bottom|Left:cursor=IDC_SIZENESW;break;
+    }
+    SetCursor(LoadCursorW(nullptr,cursor));
+}
+void UpdateDrag(Display& display,POINT p){
+    const RECT bounds=display.bounds;
+    p.x=std::clamp(p.x,bounds.left,bounds.right);
+    p.y=std::clamp(p.y,bounds.top,bounds.bottom);
+    auto dx=p.x-dragStart.x,dy=p.y-dragStart.y;
+    int cursor=drag;
+    if(drag==NewArea){
+        int threshold=Scale(display.window,3);
+        if(!IsRectEmpty(&display.hover)&&double(dx)*dx+double(dy)*dy<double(threshold)*threshold)return;
+        display.hover={};
+        region={std::min(p.x,dragStart.x),std::min(p.y,dragStart.y),std::max(p.x,dragStart.x),std::max(p.y,dragStart.y)};
+    }else if(drag==Move){
+        region=beforeDrag;
+        OffsetRect(&region,std::clamp(dx,bounds.left-region.left,bounds.right-region.right),
+                           std::clamp(dy,bounds.top-region.top,bounds.bottom-region.bottom));
+    }else{
+        region=beforeDrag;
+        if(drag&Left)region.left=std::clamp(region.left+dx,bounds.left,bounds.right);
+        if(drag&Right)region.right=std::clamp(region.right+dx,bounds.left,bounds.right);
+        if(drag&Top)region.top=std::clamp(region.top+dy,bounds.top,bounds.bottom);
+        if(drag&Bottom)region.bottom=std::clamp(region.bottom+dy,bounds.top,bounds.bottom);
+        if(region.left>region.right){std::swap(region.left,region.right);cursor^=Left|Right;}
+        if(region.top>region.bottom){std::swap(region.top,region.bottom);cursor^=Top|Bottom;}
+    }
+    SelectionCursor(cursor);
+}
+LRESULT CALLBACK SelectionProc(HWND w,UINT m,WPARAM wp,LPARAM lp){
+    auto d=reinterpret_cast<Display*>(GetWindowLongPtrW(w,GWLP_USERDATA));
+    if(m==WM_NCCREATE){
+        d=static_cast<Display*>(reinterpret_cast<CREATESTRUCTW*>(lp)->lpCreateParams);
+        SetWindowLongPtrW(w,GWLP_USERDATA,reinterpret_cast<LONG_PTR>(d));return TRUE;
+    }
+    if(!d)return DefWindowProcW(w,m,wp,lp);
+    if(m==WM_KEYDOWN){if(wp==VK_ESCAPE)Cancel();else if(wp==VK_RETURN)Begin();return 0;}
+    if(m==WM_CLOSE){Cancel();return 0;}
+    if(stage!=Stage::Selecting)return DefWindowProcW(w,m,wp,lp);
+    if(m==WM_SETCURSOR&&LOWORD(lp)==HTCLIENT){
+        if(!dragging){POINT point{};GetCursorPos(&point);SelectionCursor(HitSelection(*d,point));}
+        return TRUE;
+    }
+    POINT p{GET_X_LPARAM(lp)+d->bounds.left,GET_Y_LPARAM(lp)+d->bounds.top};
+    if(m==WM_LBUTTONDOWN){
+        focusedDisplay=d;drag=HitSelection(*d,p);
+        for(auto& display:displays)display->hover={};
+        if(drag==NewArea){selected=d;region={};d->hover=CandidateAt(*d,p);}
+        beforeDrag=region;dragStart=p;dragging=true;
+        SetCapture(w);SetForegroundWindow(w);SelectionCursor(drag);RenderAll();PanelLayout();return 0;
+    }
+    if(m==WM_MOUSEMOVE){
+        if(dragging&&selected==d){
+            UpdateDrag(*d,p);RenderOverlay(*d);
+        }else if(!dragging){
+            SelectionCursor(HitSelection(*d,p));
+            if(selected!=d){
+                TRACKMOUSEEVENT track{sizeof(track),TME_LEAVE,w};TrackMouseEvent(&track);
+                auto hover=CandidateAt(*d,p);
+                if(!EqualRect(&hover,&d->hover)){d->hover=hover;RenderOverlay(*d);}
+            }
+        }
+        return 0;
+    }
+    if(m==WM_MOUSELEAVE&&!dragging&&!IsRectEmpty(&d->hover)){
+        d->hover={};RenderOverlay(*d);return 0;
+    }
+    if((m==WM_LBUTTONUP||m==WM_CAPTURECHANGED)&&dragging&&selected==d){
+        if(m==WM_LBUTTONUP){
+            UpdateDrag(*d,p);
+            if(!IsRectEmpty(&d->hover))region=d->hover;
+        }
+        dragging=false;d->hover={};
+        if(m==WM_LBUTTONUP)ReleaseCapture();
+        if(!HasRegion(w)){
+            region={};selected=nullptr;
+            if(m==WM_LBUTTONUP)d->hover=CandidateAt(*d,p);
+        }
+        if(m==WM_LBUTTONUP)SelectionCursor(HitSelection(*d,p));
+        RenderAll();PanelLayout();return 0;
+    }
+    return DefWindowProcW(w,m,wp,lp);
 }
 LRESULT CALLBACK PanelProc(HWND w,UINT m,WPARAM wp,LPARAM lp){
     if(m==WM_ERASEBKGND)return 1;

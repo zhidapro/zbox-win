@@ -86,6 +86,8 @@ void ResetHomeDrag(){
     auto drag=std::exchange(homeDrag,{});
     if(!drag.tile)return;
     if(GetCapture()==drag.tile)ReleaseCapture();
+    hovered[drag.tile]=false;
+    InvalidateRect(drag.tile,nullptr,FALSE);
     if(!drag.moving)return;
     for(const auto& slot:drag.slots)
         SetWindowPos(slot.window,nullptr,slot.bounds.left,slot.bounds.top,0,0,SWP_NOSIZE|SWP_NOZORDER|SWP_NOACTIVATE);
@@ -104,6 +106,7 @@ void PressHomeTile(HWND tile,POINT grip){
         homeDrag.slots.push_back({window,bounds});
     }
     SetFocus(tile);SetCapture(tile);
+    InvalidateRect(tile,nullptr,FALSE);
 }
 int HomeDropSlot(POINT point){
     RECT client{};GetClientRect(mainWindow,&client);if(!PtInRect(&client,point))return -1;
@@ -906,7 +909,15 @@ void DrawControl(const DRAWITEMSTRUCT& item) {
         if(id==MinimizeWindowButton)Fill(dc,R((w-10)/2,h/2,(w+10)/2,h/2+1),palette.secondary);
         else Glyph(dc,id==207?L"info":id==208?L"settings":L"close",(w-16)/2,(h-16)/2,16);
     } else if(homeApp||importedHomeApp) {
-        bool chosen=GetFocus()==item.hwndItem;buttonBox({0,0,w,h},chosen||hover?palette.soft:palette.surface,10);
+        hover=hovered[item.hwndItem];
+        const bool pressed=down||homeDrag.tile==item.hwndItem;
+        const auto pressedFill=context.skin==ui::Skin::ClearSky&&!ui::IsDark(context)?RGB(221,233,255):SidebarColors().selection;
+        const auto fill=pressed?pressedFill:hover?palette.soft:palette.surface;
+        Box(dc,{0,0,w,h},fill,pressed?palette.accent:fill,10);
+        if((item.itemState&ODS_FOCUS)&&!(item.itemState&ODS_NOFOCUSRECT)){
+            auto focus=item.rcItem;InflateRect(&focus,-Scale(mainWindow,4),-Scale(mainWindow,4));
+            DrawFocusRect(dc,&focus);
+        }
         auto icon=R(14,(h-40)/2,54,(h+40)/2);
         if(homeApp)CatalogIcon(dc,homeApp,hover,icon);
         else if(importedHomeApp->icon)ui::ImageFile(dc,dataRoot/L"plugins"/Wide(importedHomeApp->id)/L"current"/ui::ManifestIcon(*importedHomeApp,context,hover),icon);

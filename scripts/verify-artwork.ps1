@@ -50,7 +50,7 @@ public static class ArtworkResource {
 }
 '@
 foreach($app in @('host','host-validation','screenshot','pin','switch','layout')){
-    $exe=Join-Path $BuildDirectory $(if($app -eq 'host-validation'){"zbox-$app.exe"}else{"zbox-$app.exe"});$icon=if($app -eq 'host-validation'){'host'}else{$app}
+    $exe=Join-Path $BuildDirectory $(if($app -eq 'host'){'ZBox.exe'}else{"zbox-$app.exe"});$icon=if($app -eq 'host-validation'){'host'}else{$app}
     $ico=[IO.File]::ReadAllBytes((Join-Path $BuildDirectory "generated/app-icons/$icon.ico"));$group=[ArtworkResource]::Read($exe,101,14)
     $count=[BitConverter]::ToUInt16($ico,4);if([BitConverter]::ToUInt16($group,4) -ne $count){throw 'PE icon representation count'}
     for($i=0;$i -lt $count;$i++){

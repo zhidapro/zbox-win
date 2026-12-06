@@ -851,6 +851,11 @@ LRESULT CALLBACK HostProc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
             return 0;
         }
         if(msg==WM_COMMAND) {
+            if(page==Home&&lp&&HIWORD(wp)==BN_CLICKED&&HomeTileAppID(LOWORD(wp))){
+                auto tile=reinterpret_cast<HWND>(lp);
+                hovered[tile]=false;
+                RedrawWindow(tile,nullptr,nullptr,RDW_INVALIDATE|RDW_UPDATENOW);
+            }
             if(LOWORD(wp)==404){InstallHostUpdate();return 0;}
             if(HIWORD(wp)==BN_CLICKED&&LOWORD(wp)==FollowWechatButton){ToggleWechatPopover();return 0;}
             if(HIWORD(wp)==BN_CLICKED&&(LOWORD(wp)==GiteeRepositoryButton||LOWORD(wp)==GitHubRepositoryButton)){

@@ -126,6 +126,21 @@ void CheckHomeDrag(HWND window,const fs::path& data,const fs::path& output){
         Require(EqualRect(&a,&original)&&EqualRect(&b,&destination)&&ReadHostPreferences(data).order==before,"cancel restores positions and saved order");
     };
     SetForegroundWindow(window);
+    auto tileColor=[&]{
+        RedrawWindow(source,nullptr,nullptr,RDW_INVALIDATE|RDW_UPDATENOW);
+        auto dc=GetDC(source);
+        auto color=GetPixel(dc,(original.right-original.left)/2,Scale(source,8));
+        ReleaseDC(source,dc);
+        Require(color!=CLR_INVALID,"tile background is readable");
+        return color;
+    };
+    SetCursorPos(original.left-2,original.top);
+    SendMessageW(source,WM_MOUSELEAVE,0,0);
+    auto normal=tileColor();
+    mouse(WM_LBUTTONDOWN,{original.left+grip.x,original.top+grip.y});
+    Require(tileColor()!=normal,"pressed tile has a distinct background");
+    mouse(WM_LBUTTONUP,{original.left-2,original.top});
+    Require(tileColor()==normal,"release outside restores the focused tile background");
     drag();SendMessageW(source,WM_KEYDOWN,VK_ESCAPE,0);cancelled();
     drag();POINT outside{original.left,0};mouse(WM_LBUTTONUP,outside);cancelled();
     drag();Shot(window,output/L"home-drag-preview.png");mouse(WM_LBUTTONUP,pointer);
@@ -698,6 +713,35 @@ int wmain(int argc,wchar_t** argv){
             Command(window,299);
             Require(WaitForSingleObject(host->process.get(),10000)==WAIT_OBJECT_0,"home grid fixture exits");
             std::cout<<"PASS fixed home spacing, overflow scrolling, search and appended SQL tile hit testing\n";return 0;
+        }
+        if(argc==3&&std::wstring_view(argv[2])==L"--recording-selection"){
+            Fixture fixture;
+            Command(window,26);
+            Await(host->pid,L"zBox.Recording.Selection",true);
+            POINT point{180,200};
+            auto overlay=WindowFromPoint(point);
+            wchar_t name[64]{};
+            GetClassNameW(overlay,name,ARRAYSIZE(name));
+            DWORD owner{};GetWindowThreadProcessId(overlay,&owner);
+            auto children=Children(host->pid);
+            Require(std::wstring_view(name)==L"zBox.Recording.Selection"&&
+                    std::find(children.begin(),children.end(),owner)!=children.end(),"fixture host owns selection overlay");
+            ScreenToClient(overlay,&point);
+            auto position=MAKELPARAM(point.x,point.y);
+            SendMessageW(overlay,WM_LBUTTONDOWN,MK_LBUTTON,position);
+            SendMessageW(overlay,WM_LBUTTONUP,0,position);
+            auto panel=Await(host->pid,L"zBox.Recording.Panel",true);
+            Require(IsWindowVisible(GetDlgItem(panel,1)),"single click offers Start");
+            RECT frame{},toolbar{},screen{};
+            GetWindowRect(fixture.window,&frame);GetWindowRect(panel,&toolbar);GetWindowRect(overlay,&screen);
+            int gap=Scale(overlay,8);
+            if(frame.bottom+gap+toolbar.bottom-toolbar.top+Scale(overlay,12)<=screen.bottom)
+                Require(toolbar.top==frame.bottom+gap,"toolbar is anchored to the clicked window");
+            PostMessageW(overlay,WM_KEYDOWN,VK_ESCAPE,0);
+            Wait([&]{return !IsWindow(overlay);},"Escape dismisses selection");
+            Command(window,299);
+            Require(WaitForSingleObject(host->process.get(),10000)==WAIT_OBJECT_0,"recording fixture exits");
+            std::cout<<"PASS single click selects fixture window and Escape cancels\n";return 0;
         }
         if(argc==3&&std::wstring_view(argv[2])==L"--home-drag"){
             CheckHomeDrag(window,data,root);
