@@ -5,10 +5,21 @@
 using namespace zbox;
 namespace {
 HWND target{},source{},password{},rememberedFocus{};std::filesystem::path folder;HFONT font{};
+bool delayedFocus=false;
 void Put(HWND owner,UINT format,const void* bytes,size_t count){auto memory=GlobalAlloc(GMEM_MOVEABLE,count);Check(memory!=nullptr,"allocate");auto p=GlobalLock(memory);memcpy(p,bytes,count);GlobalUnlock(memory);if(!OpenClipboard(owner)){GlobalFree(memory);throw std::runtime_error("clipboard busy");}EmptyClipboard();if(!SetClipboardData(format,memory)){CloseClipboard();GlobalFree(memory);throw std::runtime_error("clipboard write");}CloseClipboard();}
 LRESULT CALLBACK Proc(HWND w,UINT m,WPARAM wp,LPARAM lp){try{
-    if(m==WM_ACTIVATE){if(LOWORD(wp)==WA_INACTIVE)rememberedFocus=GetFocus();else if(IsChild(w,rememberedFocus))SetFocus(rememberedFocus);return 0;}
+    if(m==WM_ACTIVATE){
+        KillTimer(w,1);
+        if(LOWORD(wp)==WA_INACTIVE)rememberedFocus=GetFocus();
+        else if(IsChild(w,rememberedFocus)){
+            if(delayedFocus){SetFocus(w);SetTimer(w,1,220,nullptr);}
+            else SetFocus(rememberedFocus);
+        }
+        return 0;
+    }
+    if(m==WM_TIMER&&wp==1){KillTimer(w,1);if(GetFocus()==w)SetFocus(rememberedFocus);return 0;}
     if(m==WM_CREATE){
+        delayedFocus=Argument(L"--delayed-focus")==L"1";
         source=CreateWindowExW(WS_EX_CLIENTEDGE,L"EDIT",L"zBox Clipboard QA — 中文文本 A\r\nSecond line: 12345",WS_CHILD|WS_VISIBLE|WS_TABSTOP|ES_MULTILINE|ES_AUTOVSCROLL,20,40,660,90,w,reinterpret_cast<HMENU>(101),nullptr,nullptr);
         target=CreateWindowExW(WS_EX_CLIENTEDGE,L"EDIT",L"",WS_CHILD|WS_VISIBLE|WS_TABSTOP|ES_MULTILINE|ES_AUTOVSCROLL|WS_VSCROLL,20,210,660,150,w,reinterpret_cast<HMENU>(102),nullptr,nullptr);
         password=CreateWindowExW(WS_EX_CLIENTEDGE,L"EDIT",L"",WS_CHILD|WS_VISIBLE|WS_TABSTOP|ES_PASSWORD,20,405,420,30,w,reinterpret_cast<HMENU>(103),nullptr,nullptr);

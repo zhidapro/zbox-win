@@ -23,7 +23,16 @@ constexpr auto HostWindowClass = L"ZboxHostPreview";
 void Require(bool value,const char* message){if(!value)throw std::runtime_error(message);}
 struct Child {Handle process;DWORD pid{};~Child(){if(process&&WaitForSingleObject(process.get(),0)==WAIT_TIMEOUT){EnumWindows([](HWND window,LPARAM param)->BOOL{DWORD owner{};GetWindowThreadProcessId(window,&owner);if(owner!=static_cast<DWORD>(param))return TRUE;wchar_t title[2048]{};GetWindowTextW(window,title,2048);std::cout<<"HOST_WINDOW "<<Utf8(title)<<" visible="<<IsWindowVisible(window)<<" enabled="<<IsWindowEnabled(window)<<'\n';EnumChildWindows(window,[](HWND child,LPARAM)->BOOL{wchar_t name[80]{},text[2048]{};GetClassNameW(child,name,80);if(std::wstring_view(name)==L"Static"){GetWindowTextW(child,text,2048);std::cout<<"HOST_TEXT "<<Utf8(text)<<'\n';}std::cout<<"HOST_CONTROL class="<<Utf8(name)<<" id="<<GetDlgCtrlID(child)<<" hwnd="<<child<<std::endl;return TRUE;},0);return TRUE;},pid);TerminateProcess(process.get(),91);WaitForSingleObject(process.get(),5000);}}};
 fs::path busyTracePath;
-std::unique_ptr<Child> Start(const fs::path& local,bool trace=false,bool usageFixture=false,bool updateFixture=false,bool background=false,bool defaultAutostart=false){auto result=std::make_unique<Child>();auto exe=ExeDirectory()/L"zbox-host-validation.exe";auto command=L"\""+exe.wstring()+L"\" --preview 1 --validation-local \""+local.wstring()+L"\""+(trace?L" --validation-busy-trace 1":L"")+(usageFixture?L" --validation-usage-fixture 1":L"")+(updateFixture?L" --validation-update-progress 1":L"")+(background?L" --background 1":L"")+(defaultAutostart?L" --validation-default-autostart 1":L"");if(trace)busyTracePath=local/L"busy-trace.csv";STARTUPINFOW startup{sizeof(startup)};PROCESS_INFORMATION process{};Check(CreateProcessW(exe.c_str(),command.data(),nullptr,nullptr,FALSE,CREATE_NO_WINDOW,nullptr,nullptr,&startup,&process),"Validation host");result->process=Handle(process.hProcess);Handle thread(process.hThread);result->pid=process.dwProcessId;return result;}
+std::unique_ptr<Child> StartValidationHost(const fs::path& local,const std::wstring& options){
+    auto result=std::make_unique<Child>();
+    const auto exe=ExeDirectory()/L"zbox-host-validation.exe";
+    auto command=L"\""+exe.wstring()+L"\" --validation-local \""+local.wstring()+L"\" "+options;
+    STARTUPINFOW startup{sizeof(startup)};PROCESS_INFORMATION process{};
+    Check(CreateProcessW(exe.c_str(),command.data(),nullptr,nullptr,FALSE,CREATE_NO_WINDOW,nullptr,nullptr,&startup,&process),"Validation host");
+    result->process=Handle(process.hProcess);Handle thread(process.hThread);result->pid=process.dwProcessId;
+    return result;
+}
+std::unique_ptr<Child> Start(const fs::path& local,bool trace=false,bool usageFixture=false,bool updateFixture=false,bool background=false,bool defaultAutostart=false){if(trace)busyTracePath=local/L"busy-trace.csv";return StartValidationHost(local,std::wstring(L"--preview 1")+(trace?L" --validation-busy-trace 1":L"")+(usageFixture?L" --validation-usage-fixture 1":L"")+(updateFixture?L" --validation-update-progress 1":L"")+(background?L" --background 1":L"")+(defaultAutostart?L" --validation-default-autostart 1":L""));}
 std::vector<DWORD> Children(DWORD parent){std::vector<DWORD> result;Handle snapshot(CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS,0));PROCESSENTRY32W entry{sizeof(entry)};if(Process32FirstW(snapshot.get(),&entry))do{if(entry.th32ParentProcessID==parent)result.push_back(entry.th32ProcessID);}while(Process32NextW(snapshot.get(),&entry));return result;}
 HWND Find(const std::vector<DWORD>& pids,const wchar_t* name,bool visible=true){struct Search{const std::vector<DWORD>& pids;const wchar_t* name;bool visible;HWND found=nullptr;}search{pids,name,visible};EnumWindows([](HWND window,LPARAM param)->BOOL{auto& search=*reinterpret_cast<Search*>(param);DWORD pid{};GetWindowThreadProcessId(window,&pid);wchar_t name[160]{};GetClassNameW(window,name,160);if(std::find(search.pids.begin(),search.pids.end(),pid)!=search.pids.end()&&std::wstring_view(name)==search.name&&(!search.visible||IsWindowVisible(window))){search.found=window;return FALSE;}return TRUE;},reinterpret_cast<LPARAM>(&search));return search.found;}
 template<class F> void Wait(F predicate,const char* reason){auto end=GetTickCount64()+10000;while(GetTickCount64()<end){try{if(predicate())return;}catch(const InstallError&){}Sleep(20);}throw std::runtime_error(reason);}
@@ -211,6 +220,72 @@ int wmain(int argc,wchar_t** argv){
             Command(window,299);
             Require(WaitForSingleObject(host->process.get(),10000)==WAIT_OBJECT_0,"restarted host exits");
             std::cout<<"PASS first-use startup default, safe cancellation and persisted opt-out\n";return 0;
+        }
+        if(argc==3&&std::wstring_view(argv[2])==L"--reply-paste-regression"){
+            SaveLightAppDocument(data,"official.reply","phrases.json",
+                R"({"groups":[{"id":"g","name":"Test"}],"phrases":[{"id":"p","group":"g","title":"Test","text":"test phrase"}]})");
+            Command(window,299);
+            Require(WaitForSingleObject(host->process.get(),10000)==WAIT_OBJECT_0,"preview host exits");
+            auto prefs=ReadHostPreferences(data);
+            for(auto& entry:prefs.windowsShortcuts)entry.second=0;
+            prefs.windowsShortcuts["official.reply"]=MAKEWORD(VK_F24,HOTKEYF_CONTROL|HOTKEYF_ALT);
+            SaveHostPreferences(data,prefs);
+            busyTracePath=local/L"busy-trace.csv";
+            host=StartValidationHost(local,L"--validation-busy-trace 1");
+            window=Await(host->pid,HostWindowClass);
+            waitForStartupSync();
+            const auto exe=ExeDirectory()/L"zbox-clipboard-owned-fixture.exe";
+            std::wstring args=L"\""+exe.wstring()+L"\" --delayed-focus 1";
+            STARTUPINFOW startup{sizeof(startup)};
+            PROCESS_INFORMATION process{};
+            Check(CreateProcessW(exe.c_str(),args.data(),nullptr,nullptr,FALSE,0,nullptr,nullptr,&startup,&process),"paste target fixture");
+            Child target{Handle(process.hProcess),process.dwProcessId};
+            Handle thread(process.hThread);
+            const auto app=Await(target.pid,L"ZBox.Clipboard.OwnedFixture");
+            const auto edit=Control(app,102),password=Control(app,103);
+            for(auto field:{edit,edit,password}){
+                SetWindowPos(app,HWND_TOPMOST,0,0,0,0,SWP_NOMOVE|SWP_NOSIZE|SWP_NOACTIVATE);
+                POINT previous{},point{4,4};GetCursorPos(&previous);ClientToScreen(field,&point);
+                SetCursorPos(point.x,point.y);
+                Require(WindowFromPoint(point)==field,"fixture field at click location");
+                INPUT click[2]{};
+                click[0].type=click[1].type=INPUT_MOUSE;
+                click[0].mi.dwFlags=MOUSEEVENTF_LEFTDOWN;click[1].mi.dwFlags=MOUSEEVENTF_LEFTUP;
+                Require(SendInput(2,click,sizeof(INPUT))==2,"focus fixture input");
+                Wait([&]{GUITHREADINFO info{sizeof(info)};return GetForegroundWindow()==app&&
+                    GetGUIThreadInfo(process.dwThreadId,&info)&&info.hwndFocus==field;},"fixture input has focus");
+                SetCursorPos(previous.x,previous.y);
+                SetWindowPos(app,HWND_NOTOPMOST,0,0,0,0,SWP_NOMOVE|SWP_NOSIZE|SWP_NOACTIVATE);
+                SendMessageW(edit,WM_SETTEXT,0,reinterpret_cast<LPARAM>(L""));
+                INPUT chord[6]{};
+                const WORD keys[]={VK_CONTROL,VK_MENU,VK_F24,VK_F24,VK_MENU,VK_CONTROL};
+                for(size_t i=0;i<6;++i){
+                    chord[i].type=INPUT_KEYBOARD;chord[i].ki.wVk=keys[i];
+                    if(i>=3)chord[i].ki.dwFlags=KEYEVENTF_KEYUP;
+                }
+                Require(SendInput(6,chord,sizeof(INPUT))==6,"invoke global quick reply shortcut");
+                const auto panel=Await(host->pid,L"ZBox.QuickReplies",true);
+                Wait([&]{return GetForegroundWindow()==panel;},"quick reply panel has focus");
+                PostMessageW(Control(panel,100),WM_KEYDOWN,'1',0);
+                PostMessageW(Control(panel,100),WM_KEYUP,'1',0);
+                Wait([&]{return !IsWindowVisible(panel);},"phrase selected by number");
+                if(field==edit){
+                    Wait([&]{return SendMessageW(edit,WM_GETTEXTLENGTH,0,0)>0;},"paste after delayed input focus");
+                    wchar_t value[64]{};
+                    SendMessageW(edit,WM_GETTEXT,64,reinterpret_cast<LPARAM>(value));
+                    Require(std::wstring_view(value)==L"test phrase","phrase pasted exactly once");
+                }else{
+                    const auto notice=Await(host->pid,ui::RecoveryWindowClass,true);
+                    Require(!SendMessageW(password,WM_GETTEXTLENGTH,0,0),"password input stays empty");
+                    Command(notice,IDCANCEL);
+                }
+                Ready(window,200);
+            }
+            PostMessageW(app,WM_CLOSE,0,0);
+            Require(WaitForSingleObject(target.process.get(),5000)==WAIT_OBJECT_0,"paste target exits");
+            Command(window,299);
+            Require(WaitForSingleObject(host->process.get(),10000)==WAIT_OBJECT_0,"reply fixture host exits");
+            std::cout<<"PASS delayed reply paste and password rejection\n";return 0;
         }
         if(argc==3&&std::wstring_view(argv[2])==L"--reply-editor-regression"){
             SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);

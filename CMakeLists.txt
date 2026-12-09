@@ -473,6 +473,7 @@ set_tests_properties(habit-session PROPERTIES TIMEOUT 45 RUN_SERIAL TRUE)
 
 add_executable(zbox-clipboard-owned-fixture WIN32 tests/clipboard_fixture.cpp)
 target_link_libraries(zbox-clipboard-owned-fixture PRIVATE zbox-common)
+add_dependencies(zbox-host-ui-tests zbox-clipboard-owned-fixture)
 
 # Input Switch: no ordinary UI, host settings and the shared native endpoint.
 add_library(zbox-input-source-core STATIC src/input_source_core.cpp src/input_source_thread.cpp)

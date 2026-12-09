@@ -17,6 +17,7 @@ void OpenReplyPanel(){
     Begin([](Result& result){
         result.app=reply::ID;
         EnsureSession(result.app);
+        if(auto pid=supervisor->Pid(result.app))AllowSetForegroundWindow(pid);
         RequireResult(supervisor->Call(result.app,"open",{},false,5000));
     });
 }
