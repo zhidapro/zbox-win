@@ -25,6 +25,6 @@ public:
     explicit Arranger(DWORD excluded):excluded_(excluded){}
     bool CanRestore(Target target);
     void Forget(HWND window){records_.erase(window);}
-    void Apply(Target target,std::string_view action);
+    bool Apply(Target target,std::string_view action);
 };
 }

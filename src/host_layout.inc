@@ -20,5 +20,20 @@ std::map<std::string,std::string> LayoutTarget(){
     }
     return {{"window",std::to_string(reinterpret_cast<UINT_PTR>(window))},{"pid",std::to_string(pid)}};
 }
-void RunLayout(const std::string& action){auto state=PluginInstaller::Read(dataRoot,"official.layout");if(!state||!state->enabled){Notice(context.english?L"Enable Desktop layout in settings first.":L"请先在设置中启用桌面排列。");return;}auto arguments=LayoutTarget();if(action!="open")arguments["action"]=action;Begin([action,arguments](Result& result){result.app="official.layout";EnsureSession(result.app);if(action=="open"){RequireResult(supervisor->Call(result.app,"select-target",arguments,false,5000));RequireResult(supervisor->Call(result.app,"open",{},false,5000));}else RequireResult(supervisor->Call(result.app,"layout",arguments,false,5000));result.status=action=="open"?L"桌面排列面板已打开":L"已完成窗口排列";});}
+void RunLayout(const std::string& action){
+    auto state=PluginInstaller::Read(dataRoot,"official.layout");if(!state||!state->enabled){Notice(context.english?L"Enable Desktop layout in settings first.":L"请先在设置中启用桌面排列。");return;}
+    auto arguments=LayoutTarget();if(action!="open")arguments["action"]=action;
+    Begin([action,arguments](Result& result){
+        result.app="official.layout";EnsureSession(result.app);
+        if(action=="open"){
+            RequireResult(supervisor->Call(result.app,"select-target",arguments,false,5000));
+            RequireResult(supervisor->Call(result.app,"open",{},false,5000));
+            result.status=L"桌面排列面板已打开";
+        }else{
+            auto reply=supervisor->Call(result.app,"layout",arguments,false,5000);
+            RequireResult(reply);
+            if(reply.result.values.at("status")=="arranged")result.status=L"已完成窗口排列";
+        }
+    });
+}
 void ToggleLayoutHover(){auto values=ReadLightAppSettings(dataRoot,"official.layout");values["hoverEnabled"]=LayoutHoverEnabled()?"false":"true";SaveLightAppSettings(dataRoot,"official.layout",values);RenderPage();Begin([](Result& result){result.app="official.layout";auto state=PluginInstaller::Read(dataRoot,result.app);if(state&&state->enabled){if(LayoutHoverEnabled())EnsureSession(result.app);if(supervisor->Contains(result.app)&&!CollectSession(result.app))RequireResult(supervisor->Call(result.app,"settings",{},false,5000));}result.status=L"悬停设置已保存";});}

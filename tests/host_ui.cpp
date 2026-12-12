@@ -221,6 +221,50 @@ int wmain(int argc,wchar_t** argv){
             Require(WaitForSingleObject(host->process.get(),10000)==WAIT_OBJECT_0,"restarted host exits");
             std::cout<<"PASS first-use startup default, safe cancellation and persisted opt-out\n";return 0;
         }
+        if(argc==3&&std::wstring_view(argv[2])==L"--layout-restrictions"){
+            std::atomic<unsigned> layouts{};
+            InstalledNativeSupervisor runtime(data,WindowsHost);
+            runtime.Start("official.layout",{{"dataRoot",Utf8(data.wstring())}},5000,[&](const auto& message){
+                if(message.action=="usage.performed")++layouts;
+            });
+            const auto targetWindow=window;
+            std::map<std::string,std::string> layoutRequest{
+                {"window",std::to_string(reinterpret_cast<UINT_PTR>(targetWindow))},{"pid",std::to_string(host->pid)},{"action","center"}};
+            auto normal=runtime.Call("official.layout","layout",layoutRequest).result;
+            Require(normal.ok&&normal.values.at("status")=="arranged","resizable window still arranges");
+            const auto style=GetWindowLongPtrW(targetWindow,GWL_STYLE);
+            Require(SetWindowLongPtrW(targetWindow,GWL_STYLE,style&~WS_THICKFRAME)!=0,"make the fixture fixed-size");
+            Require(SetWindowPos(targetWindow,nullptr,42,54,0,0,SWP_NOSIZE|SWP_NOZORDER|SWP_NOACTIVATE|SWP_FRAMECHANGED),"position the fixed-size fixture");
+            RECT before{},after{};
+            GetWindowRect(targetWindow,&before);
+            layoutRequest["action"]="left";
+            auto skipped=runtime.Call("official.layout","layout",layoutRequest).result;
+            GetWindowRect(targetWindow,&after);
+            Require(skipped.ok&&skipped.values.at("status")=="skipped"&&EqualRect(&before,&after),"fixed-size split is silently skipped");
+            layoutRequest["action"]="center";
+            auto centered=runtime.Call("official.layout","layout",layoutRequest).result;
+            GetWindowRect(targetWindow,&after);
+            Require(centered.ok&&centered.values.at("status")=="arranged"&&!EqualRect(&before,&after)&&
+                before.right-before.left==after.right-after.left&&before.bottom-before.top==after.bottom-after.top,"fixed-size centering moves without resizing");
+            layoutRequest["action"]="restore";
+            auto restored=runtime.Call("official.layout","layout",layoutRequest).result;
+            GetWindowRect(targetWindow,&after);
+            Require(restored.ok&&restored.values.at("status")=="arranged"&&EqualRect(&before,&after),"fixed-size centering can be undone");
+            MONITORINFO monitor{sizeof(monitor)};
+            Require(GetMonitorInfoW(MonitorFromWindow(targetWindow,MONITOR_DEFAULTTONEAREST),&monitor),"fixture monitor bounds");
+            SetWindowLongPtrW(targetWindow,GWL_STYLE,WS_POPUP|WS_VISIBLE);
+            auto bounds=monitor.rcMonitor;
+            Require(SetWindowPos(targetWindow,nullptr,bounds.left,bounds.top,bounds.right-bounds.left,bounds.bottom-bounds.top,
+                SWP_NOZORDER|SWP_NOACTIVATE|SWP_FRAMECHANGED),"cover monitor with the fixture");
+            layoutRequest["action"]="center";
+            auto fullscreen=runtime.Call("official.layout","layout",layoutRequest).result;
+            Require(fullscreen.ok&&fullscreen.values.at("status")=="skipped","full-screen layout is silently skipped");
+            Require(layouts==3,"only completed layouts count as usage");
+            runtime.Stop("official.layout");
+            Command(window,299);
+            Require(WaitForSingleObject(host->process.get(),10000)==WAIT_OBJECT_0,"layout fixture host exits");
+            std::cout<<"PASS fixed-size split, center, restore, full-screen skip and usage counts\n";return 0;
+        }
         if(argc==3&&std::wstring_view(argv[2])==L"--reply-paste-regression"){
             SaveLightAppDocument(data,"official.reply","phrases.json",
                 R"({"groups":[{"id":"g","name":"Test"}],"phrases":[{"id":"p","group":"g","title":"Test","text":"test phrase"}]})");

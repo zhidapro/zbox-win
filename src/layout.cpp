@@ -22,11 +22,12 @@ std::wstring Tr(const wchar_t* zh,const wchar_t* en){return context.english?en:z
 void Refresh(){status=statusCode=="arranged"?Tr(L"已完成排列",L"Layout applied"):statusCode=="selected"?Tr(L"已选择目标窗口",L"Target window selected"):statusCode.empty()?L"":layout::Explain(statusCode,context.english);if(panel){SetWindowTextW(panel,Tr(L"桌面排列",L"Desktop layout").c_str());ui::ThemeWindow(panel,context);ui::UseLightAppIcon(ExeDirectory()/ui::ManifestIcon(manifest,context));ui::ApplyLightAppIcon(panel,context);titleBar.SetAppearance(context);for(size_t i=0;i<13&&i<buttons.size();++i){SetWindowTextW(buttons[i],context.english?layout::Actions[i].en:layout::Actions[i].zh);EnableWindow(buttons[i],i==10?arranger->CanRestore(selected):i>=11?layout::Monitors().size()>1:TRUE);}InvalidateRect(panel,nullptr,FALSE);}hover->Configure(hoverEnabled,context);}
 UINT hoverInterval=50;
 void Configure(){auto settings=ReadLightAppSettings(root,"official.layout");hoverEnabled=settings.contains("hoverEnabled")&&settings.at("hoverEnabled")=="true";if(hoverEnabled)SetTimer(controller,1,hoverInterval=50,nullptr);else KillTimer(controller,1);Refresh();}
-void Arrange(layout::Target target,std::string_view action){
-    arranger->Apply(target,action);
+bool Arrange(layout::Target target,std::string_view action){
+    if(!arranger->Apply(target,action))return false;
     endpoint->Performed(++executions);
+    return true;
 }
-void Apply(layout::Target target,std::string_view action,bool fromHover){try{Arrange(target,action);statusCode="arranged";}catch(const layout::Error& e){statusCode=e.what();if(fromHover)ui::ConfirmReminder(IsWindowVisible(panel)?panel:nullptr,{{L"无法排列窗口",layout::Explain(e.what(),false),L"",L"",L"返回"},{L"Cannot arrange window",layout::Explain(e.what(),true),L"",L"",L"Back"}},context);}Refresh();}
+void Apply(layout::Target target,std::string_view action,bool fromHover){try{statusCode=Arrange(target,action)?"arranged":"";}catch(const layout::Error& e){statusCode=e.what();if(fromHover)ui::ConfirmReminder(IsWindowVisible(panel)?panel:nullptr,{{L"无法排列窗口",layout::Explain(e.what(),false),L"",L"",L"返回"},{L"Cannot arrange window",layout::Explain(e.what(),true),L"",L"",L"Back"}},context);}Refresh();}
 void PositionButtons(){RECT r{};GetClientRect(panel,&r);int width=MulDiv(r.right,96,GetDpiForWindow(panel));int cell=(width-48-24)/3;for(int i=0;i<13;++i)SetWindowPos(buttons[i],nullptr,Scale(panel,24+(i%3)*(cell+12)),Scale(panel,Header+114+(i/3)*58),Scale(panel,cell),Scale(panel,48),SWP_NOZORDER|SWP_NOACTIVATE);}
 LRESULT CALLBACK PanelProc(HWND w,UINT m,WPARAM wp,LPARAM lp){
     if(auto result=titleBar.Message(m,wp,lp))return *result;
@@ -96,7 +97,7 @@ LRESULT CALLBACK ControllerProc(HWND w,UINT m,WPARAM wp,LPARAM lp){
         else if(request->action=="select-target"){lastExternal=TargetFrom(*request);endpoint->Reply(*request,{{"status","selected"}});}
         else if(request->action=="open"){Open(TargetFrom(*request));endpoint->Reply(*request,{{"status","opened"}});}
         else if(request->action=="listen"||request->action=="settings"){Configure();endpoint->Reply(*request,{{"status",hoverEnabled?"listening":"idle"}});if(!hoverEnabled&&!IsWindowVisible(panel))PostQuitMessage(0);}
-        else if(request->action=="layout"){Arrange(TargetFrom(*request),request->values.at("action"));endpoint->Reply(*request,{{"status","arranged"}});Refresh();}
+        else if(request->action=="layout"){bool applied=Arrange(TargetFrom(*request),request->values.at("action"));endpoint->Reply(*request,{{"status",applied?"arranged":"skipped"}});Refresh();}
         else endpoint->Reject(*request,"unknown_action","Unknown action");
     }catch(const layout::Error&e){endpoint->Reject(*request,e.what(),Utf8(layout::Explain(e.what(),context.english)));}catch(const std::exception&){endpoint->Reject(*request,"layout_failed",Utf8(Tr(L"无法完成排列，请重试。",L"Could not arrange the window. Please retry.")));}return 0;}
     return DefWindowProcW(w,m,wp,lp);
