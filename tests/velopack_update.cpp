@@ -24,7 +24,7 @@ void CheckGiteeSourceArchives(){
 }
 void CheckFeedNames(const std::string& prefix){
     std::cerr<<"parse listing\n";
-    const std::string id=vupdates::PackageID,name=prefix+"-0.1.2-full.nupkg",setup=prefix+"-win-Setup.exe",base="https://gitee.com/zhidapro/zbox-win/releases/download/v0.1.2/";
+    const std::string id=vupdates::PackageID,name=prefix+"-0.1.2-full.nupkg",setup=(prefix==id?id:"zBox")+"-win-Setup.exe",base="https://gitee.com/zhidapro/zbox-win/releases/download/v0.1.2/";
     std::string listing="{\"tag_name\":\"v0.1.2\",\"assets\":[{\"name\":\"releases.win.json\",\"browser_download_url\":\""+base+"releases.win.json\"},{\"name\":\""+name+"\",\"browser_download_url\":\""+base+name+"\"},{\"name\":\""+setup+"\",\"browser_download_url\":\""+base+setup+"\"}]}";
     auto l=vupdates::ParseListing(listing,"0.1.1");Need(l.has_value());Need(!vupdates::ParseListing(listing,"0.1.2"));std::cerr<<"parse feed\n";
     auto full="{\"PackageId\":\""+id+"\",\"Version\":\"0.1.2\",\"Type\":\"Full\",\"FileName\":\""+name+"\",\"SHA1\":\""+std::string(40,'a')+"\",\"SHA256\":\""+std::string(64,'b')+"\",\"Size\":3}";
@@ -51,10 +51,14 @@ void CheckFeedNames(const std::string& prefix){
     Need(release.bytes==3&&release.fileName==name&&release.catalogURL==base+name+".cat");
     auto versioned=*l;versioned.assets.erase(setup);
     const auto versionedSetup="zBox-0.1.2-windows-x64-setup.exe";
-    if(prefix=="zBox"){
+    if(prefix!=id){
         versioned.assets.emplace("zBox-0.1.3-windows-x64-setup.exe",base+"zBox-0.1.3-windows-x64-setup.exe");
         Reject([&]{vupdates::ParseFeed(feed,versioned);});
         versioned.assets.emplace(versionedSetup,base+versionedSetup);
+        Need(vupdates::ParseFeed(feed,versioned).fileName==name);
+        versioned.assets.erase(versionedSetup);
+        const auto lowercaseSetup="zbox-0.1.2-windows-x64-setup.exe";
+        versioned.assets.emplace(lowercaseSetup,base+lowercaseSetup);
         Need(vupdates::ParseFeed(feed,versioned).fileName==name);
     }else{
         versioned.assets.emplace(versionedSetup,base+versionedSetup);
@@ -70,6 +74,23 @@ void CheckFeedNames(const std::string& prefix){
     auto old=*l;old.assets.emplace(prefix+"-0.1.1-full.nupkg",base+"old");Reject([&]{vupdates::ParseFeed(feed,old);});
     auto wrong=listing;wrong.replace(wrong.find("https://gitee.com"),16,"http://evil.test");Reject([&]{vupdates::ParseListing(wrong,"0.1.1");});
 }
+void CheckMsiAssetNames(){
+    const std::string legacy="zBox-0.1.2-windows-x64.msi",lowercase="zbox-0.1.2-windows-x64.msi";
+    const std::string base="https://gitee.com/zhidapro/zbox-win/releases/download/0.1.2/";
+    const std::string legacyHash(64,'a'),lowercaseHash(64,'b');
+    const auto legacySum=legacyHash+"  "+legacy+"\n",lowercaseSum=lowercaseHash+"  "+lowercase+"\n";
+    vupdates::Listing listing{"0.1.2","0.1.2",{{lowercase,base+lowercase}}};
+    Reject([&]{vupdates::ParseMsiRelease(listing,legacySum);});
+    const auto release=vupdates::ParseMsiRelease(listing,lowercaseSum);
+    Need(release.url==base+lowercase&&release.sha256==lowercaseHash&&release.version=="0.1.2"&&release.tag=="0.1.2");
+    listing.assets.emplace(legacy,base+legacy);
+    const auto compatible=vupdates::ParseMsiRelease(listing,legacySum+lowercaseSum);
+    Need(compatible.url==base+legacy&&compatible.sha256==legacyHash);
+    listing.assets.erase(lowercase);
+    Need(vupdates::ParseMsiRelease(listing,legacySum).sha256==legacyHash);
+    listing.assets.clear();
+    Reject([&]{vupdates::ParseMsiRelease(listing,legacySum+lowercaseSum);});
+}
 int main(int argc,char** argv){try{
     if(argc==3&&std::string_view(argv[1])=="--live"){
         std::atomic<bool> cancel=false;
@@ -80,7 +101,9 @@ int main(int argc,char** argv){try{
     }
     CheckGiteeSourceArchives();
     CheckFeedNames("zBox");
+    CheckFeedNames("zbox");
     CheckFeedNames(vupdates::PackageID);
+    CheckMsiAssetNames();
     std::cerr<<"installation guard\n";Need(!vupdates::Installed());
     std::atomic<bool> cancel=false;std::atomic<unsigned> progress=0;
     Reject([&]{vupdates::Download({}, {}, cancel, progress);});

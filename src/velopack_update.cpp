@@ -137,12 +137,12 @@ std::optional<Listing> ParseListing(const std::string& text,const std::string& c
 Release ParseFeed(const std::string& text,const Listing& listing){
     Json json(text);auto assets=yyjson_obj_get(json.root(),"Assets");Need(yyjson_is_arr(assets),"invalid_release_feed");Release result;unsigned full=0;std::set<std::string> seen;
     const auto suffix="-"+listing.version+"-full.nupkg";
-    const auto brandedFull="zBox"+suffix,legacyFull=PackageID+suffix;
+    const auto brandedFull="zBox"+suffix,lowercaseFull="zbox"+suffix,legacyFull=PackageID+suffix;
     std::string catalogName;
     size_t i,n;yyjson_val* item;yyjson_arr_foreach(assets,i,n,item){
         Need(Str(item,"PackageId")==PackageID,"update_wrong_package");Need(Str(item,"Version")==listing.version,"update_version_mismatch");auto type=Str(item,"Type"),name=Str(item,"FileName");Need(seen.insert(name).second,"duplicate_feed_asset");Need(type!="Delta","delta_updates_disabled");Need(listing.assets.contains(name),"update_attachment_missing");
         if(type=="Catalog"){
-            Need(catalogName.empty()&&(name==brandedFull+".cat"||name==legacyFull+".cat"),"invalid_update_catalog");
+            Need(catalogName.empty()&&(name==brandedFull+".cat"||name==lowercaseFull+".cat"||name==legacyFull+".cat"),"invalid_update_catalog");
             catalogName=name;result.catalogURL=listing.assets.at(name);result.catalogHash=Str(item,"SHA256");for(auto& c:result.catalogHash)c=static_cast<char>(tolower(static_cast<unsigned char>(c)));
             auto size=yyjson_obj_get(item,"Size");Need(yyjson_is_uint(size),"invalid_catalog_size");result.catalogBytes=yyjson_get_uint(size);Need(result.catalogBytes>0&&result.catalogBytes<=1024*1024&&result.catalogHash.size()==64&&result.catalogHash.find_first_not_of("0123456789abcdef")==result.catalogHash.npos,"invalid_update_catalog");continue;
         }
@@ -150,7 +150,7 @@ Release ParseFeed(const std::string& text,const Listing& listing){
         if(yyjson_obj_get(item,"MinimumSystemVersion"))
             Need(updates::WindowsMeetsMinimum(Str(item,"MinimumSystemVersion")),"update_requires_newer_windows");
         Need(++full==1,"multiple_full_packages");result.version=listing.version;result.tag=listing.tag;result.fileName=name;
-        Need(name==brandedFull||name==legacyFull,"update_filename_mismatch");result.url=listing.assets.at(name);result.sha256=Str(item,"SHA256");result.sha1=Str(item,"SHA1");
+        Need(name==brandedFull||name==lowercaseFull||name==legacyFull,"update_filename_mismatch");result.url=listing.assets.at(name);result.sha256=Str(item,"SHA256");result.sha1=Str(item,"SHA1");
         for(auto* hash:{&result.sha256,&result.sha1}){for(auto& c:*hash)c=static_cast<char>(tolower(static_cast<unsigned char>(c)));Need(hash->find_first_not_of("0123456789abcdef")==hash->npos,"invalid_update_hash");}
         Need(result.sha256.size()==64&&result.sha1.size()==40,"invalid_update_hash");auto size=yyjson_obj_get(item,"Size");Need(yyjson_is_uint(size),"invalid_update_size");result.bytes=yyjson_get_uint(size);Need(result.bytes>0&&result.bytes<=2ull*1024*1024*1024,"invalid_update_size");
     }
@@ -159,10 +159,12 @@ Release ParseFeed(const std::string& text,const Listing& listing){
 #endif
     Need(full==1,"missing_full_package");
     Need(catalogName.empty()||catalogName==result.fileName+".cat","invalid_update_catalog");
-    const auto setupPrefix=result.fileName==brandedFull?"zBox":PackageID;
+    const bool branded=result.fileName!=legacyFull;
+    const auto setupPrefix=branded?"zBox":PackageID;
     const auto previousSetup=std::string(setupPrefix)+"-win-Setup.exe";
-    const auto versionedSetup="zBox-"+listing.version+"-windows-x64-setup.exe";
-    Need(listing.assets.contains(previousSetup)||(result.fileName==brandedFull&&listing.assets.contains(versionedSetup)),"missing_setup");
+    const auto setupSuffix="-"+listing.version+"-windows-x64-setup.exe";
+    Need(listing.assets.contains(previousSetup)||
+        (branded&&(listing.assets.contains("zBox"+setupSuffix)||listing.assets.contains("zbox"+setupSuffix))),"missing_setup");
     for(const auto& [name,url]:listing.assets)if(name.ends_with(".nupkg"))Need(name==result.fileName,"extra_update_package");
     return result;
 }
@@ -180,6 +182,13 @@ std::string ParseMsiChecksum(const std::string& text,const std::string& fileName
     Need(!digest.empty(),"missing_update_msi_checksum");
     return digest;
 }
+updates::Release ParseMsiRelease(const Listing& listing,const std::string& checksums){
+    const auto suffix="-"+listing.version+"-windows-x64.msi";
+    auto asset=listing.assets.find("zBox"+suffix);
+    if(asset==listing.assets.end())asset=listing.assets.find("zbox"+suffix);
+    Need(asset!=listing.assets.end(),"update_msi_not_published");
+    return {listing.version,asset->second,ParseMsiChecksum(checksums,asset->first),0,listing.tag};
+}
 std::optional<Release> CheckLatest(const std::string& current,std::atomic<bool>& cancel){
     std::optional<Listing> selected;
     for(unsigned page=1;page<=100;++page){
@@ -193,11 +202,10 @@ std::optional<Release> CheckLatest(const std::string& current,std::atomic<bool>&
             if(!selected)return {};
             auto release=ParseFeed(updates::FetchNetwork(selected->assets.at("releases.win.json"),1024*1024,nullptr,&cancel),*selected);
             if(Installed()&&RegisteredMsi(ExeDirectory().parent_path())!=updates::MsiScope::None){
-                const auto msi="zBox-"+release.version+"-windows-x64.msi";
-                const auto url=selected->assets.find(msi),sums=selected->assets.find("SHA256SUMS.txt");
-                Need(url!=selected->assets.end()&&sums!=selected->assets.end(),"update_msi_not_published");
+                const auto sums=selected->assets.find("SHA256SUMS.txt");
+                Need(sums!=selected->assets.end(),"update_msi_not_published");
                 const auto checksum=updates::FetchNetwork(sums->second,64*1024,nullptr,&cancel);
-                release.msi=updates::Release{release.version,url->second,ParseMsiChecksum(checksum,msi),0,release.tag};
+                release.msi=ParseMsiRelease(*selected,checksum);
             }
             return release;
         }
