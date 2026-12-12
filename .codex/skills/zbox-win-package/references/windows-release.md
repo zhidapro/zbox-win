@@ -11,12 +11,12 @@
 | `release-notes.md` | 版本说明与实际验证范围 |
 | `releases.win.json` | 已安装版读取的更新清单 |
 | `SHA256SUMS.txt` | 同版本其他附件的 SHA-256 |
-| `zBox-<version>-full.nupkg` | Setup 安装版使用的 Full 更新包 |
-| `zBox-<version>-windows-x64-portable.zip` | Velopack 便携 ZIP |
-| `zBox-<version>-windows-x64-setup.exe` | Windows x64 初装程序 |
-| `zBox-<version>-windows-x64.msi` | MSI 初装及原地更新 |
+| `zbox-<version>-full.nupkg` | Setup 安装版使用的 Full 更新包 |
+| `zbox-<version>-windows-x64-portable.zip` | Velopack 便携 ZIP |
+| `zbox-<version>-windows-x64-setup.exe` | Windows x64 初装程序 |
+| `zbox-<version>-windows-x64.msi` | MSI 初装及原地更新 |
 
-旧版要求签名时，还要交付 `zBox-<version>-full.nupkg.cat` 并写入 feed 和 SHA-256 清单。Gitee 自动生成的源码 ZIP 与 tar.gz 不属于本地附件集。
+旧版要求签名时，还要交付 `zbox-<version>-full.nupkg.cat` 并写入 feed 和 SHA-256 清单。Gitee 自动生成的源码 ZIP 与 tar.gz 不属于本地附件集。
 
 ## 从空目录打包
 
@@ -32,6 +32,12 @@
 ## 交付前静态校验
 
 - 使用历史 `scripts/validate-package.ps1 -PackageDirectory <候选目录>` 或其适配版复验。将其依赖的最低系统版本、应用清单和上一实际发行基线对齐目标 checkout。检查附件完整性、Setup 内嵌 Full、MSI 身份、安装载荷与 Full 一致性、签名和全量 SHA-256。历史验证器按 `v<version>` 校验标签。若采用无 `v` 的标签，校验器和 `build-metadata.json` 都要使用实际发布标签。
+- 区分产品显示名与内部标识。核对 Setup PE 产品名和 Full 的标题均为 `ZBox`，MSI 的 `RustAppTitle`、应用列表的 `DisplayName` 和快捷方式均为 `ZBox`。MSI 的内部 `ProductName=zBox` 用于 1.0.5 的身份校验。
+
+## 准备 1.0.5 兼容附件
+
+- 从已校验的 `dist/` 运行 [`./scripts/prepare-gitee-release.ps1`](../../../../scripts/prepare-gitee-release.ps1)。默认在 `.artifacts/windows-release-<version>/gitee/` 下生成 `attachments/` 和 `update-compatibility/`。发布时只上传一个 Full，使用 1.0.5 识别的 `zBox-<version>-full.nupkg`，签名版的 `.cat` 使用同一前缀。暂存脚本同步更新 feed 和附件索引。小写安装包和便携 ZIP 位于 `attachments/`，同字节的 `zBox-<version>-windows-x64-setup.exe` 和 `zBox-<version>-windows-x64.msi` 位于 `update-compatibility/`。用 `attachments/SHA256SUMS.txt` 核对全部 Gitee 附件。本地 `dist/SHA256SUMS.txt` 覆盖其余八项本地附件，签名版另含 `.cat`。
+- 按实际暂存文件名和 Gitee 下载地址构造附件列表。用公开 1.0.5 标签中的 [更新逻辑](../../../../src/velopack_update.cpp)离线核对 Setup 安装版能发现并校验原有命名格式的 Full 更新包，MSI 安装版能找到旧拼写的 MSI，并用同一拼写读到正确的 SHA-256、通过 MSI 身份检查。记录离线结果及线上验证范围。
 
 ## 按需执行升级验收
 
@@ -42,6 +48,8 @@
 
 ## 经授权发布后
 
+- 将暂存目录中 `attachments/` 和 `update-compatibility/` 的附件上传到同一个发行版，并使用暂存目录里的发布用 `SHA256SUMS.txt`。
 - 在 `gitee.com/zhidapro/zbox-win` 使用与 `VERSION` 对应的实际标签。先在未转正式的发行中上传整套同版本文件，最后上传 `releases.win.json`。公开前核对无漏传、重复或旧版本载荷。常规附件路径为 `https://gitee.com/zhidapro/zbox-win/releases/download/<tag>/<filename>`。以匿名访问回读附件名称、字节数和 SHA-256，确认已上传的字节与本地验证过的候选一致，再设为正式发行。
+- 从匿名 API 回读精确拼写，逐个校验 Full 和四个安装包附件的 URL 及 SHA-256。全部可下载并通过校验后再公开。若 Gitee 拒绝同时保留两种安装包拼写，保留未公开状态并报告缺失的附件。
 - 正式发行后，用匿名 API 和实际下载地址再次核对附件。公开发行的同版本文件保持不变，修正后用更高版本重新打包。
 - 用户单独要求线上升级验收时，在隔离 VM 恢复上一版 Setup 与 MSI 快照，通过旧应用的检查、下载、安装与重启流程确认新版本已正确安装，用户设置与业务数据可继续使用。通过后记录线上自动升级已验收。

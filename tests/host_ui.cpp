@@ -252,6 +252,24 @@ int wmain(int argc,wchar_t** argv){
             Require(restored.ok&&restored.values.at("status")=="arranged"&&EqualRect(&before,&after),"fixed-size centering can be undone");
             MONITORINFO monitor{sizeof(monitor)};
             Require(GetMonitorInfoW(MonitorFromWindow(targetWindow,MONITOR_DEFAULTTONEAREST),&monitor),"fixture monitor bounds");
+            SetWindowLongPtrW(targetWindow,GWL_STYLE,style);
+            SetWindowPos(targetWindow,nullptr,75,84,0,0,SWP_NOSIZE|SWP_NOZORDER|SWP_NOACTIVATE|SWP_FRAMECHANGED);
+            MINMAXINFO limits{};
+            SendMessageW(targetWindow,WM_GETMINMAXINFO,0,reinterpret_cast<LPARAM>(&limits));
+            unsigned expectedLayouts=3;
+            if(limits.ptMinTrackSize.x>(monitor.rcWork.right-monitor.rcWork.left)/2+20){
+                GetWindowRect(targetWindow,&before);
+                layoutRequest["action"]="topLeft";
+                auto partial=runtime.Call("official.layout","layout",layoutRequest).result;
+                GetWindowRect(targetWindow,&after);
+                Require(partial.ok&&partial.values.at("status")=="skipped"&&!EqualRect(&before,&after),"partial layout moves without claiming success");
+                layoutRequest["action"]="restore";
+                auto undo=runtime.Call("official.layout","layout",layoutRequest).result;
+                GetWindowRect(targetWindow,&after);
+                Require(undo.ok&&undo.values.at("status")=="arranged"&&EqualRect(&before,&after),"partial layout restores original placement");
+                ++expectedLayouts;
+                std::cout<<"PASS constrained quarter layout and restore\n";
+            }
             SetWindowLongPtrW(targetWindow,GWL_STYLE,WS_POPUP|WS_VISIBLE);
             auto bounds=monitor.rcMonitor;
             Require(SetWindowPos(targetWindow,nullptr,bounds.left,bounds.top,bounds.right-bounds.left,bounds.bottom-bounds.top,
@@ -259,7 +277,7 @@ int wmain(int argc,wchar_t** argv){
             layoutRequest["action"]="center";
             auto fullscreen=runtime.Call("official.layout","layout",layoutRequest).result;
             Require(fullscreen.ok&&fullscreen.values.at("status")=="skipped","full-screen layout is silently skipped");
-            Require(layouts==3,"only completed layouts count as usage");
+            Require(layouts==expectedLayouts,"only completed layouts count as usage");
             runtime.Stop("official.layout");
             Command(window,299);
             Require(WaitForSingleObject(host->process.get(),10000)==WAIT_OBJECT_0,"layout fixture host exits");

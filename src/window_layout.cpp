@@ -24,40 +24,48 @@ bool Arranger::Apply(Target t,std::string_view action){
     if(!Valid(t,excluded_))throw Error("target_unavailable");auto w=t.window;auto monitors=Monitors();if(monitors.empty())throw Error("display_unavailable");auto current=Frame(w);auto index=Screen(current,monitors);auto style=GetWindowLongPtrW(w,GWL_STYLE);
     if(!(style&WS_CAPTION)&&!IsZoomed(w)&&Near(current,monitors[index].bounds))return false;
     const bool fixedSize=!(style&WS_THICKFRAME);
-    if(fixedSize&&(IsZoomed(w)||(action!="center"&&action!="restore")))return false;
+    const bool crossing=action=="previous"||action=="next";
+    if(fixedSize&&(IsZoomed(w)||(!crossing&&action!="center"&&action!="restore")))return false;
     Handle process(OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION,FALSE,t.pid));HANDLE raw{};if(!process||!OpenProcessToken(process.get(),TOKEN_QUERY,&raw))throw Error("access_denied");Handle token(raw);TOKEN_ELEVATION elevation{};DWORD bytes{};if(!GetTokenInformation(token.get(),TokenElevation,&elevation,sizeof(elevation),&bytes)||elevation.TokenIsElevated)throw Error("access_denied");
     auto existing=records_.find(w);bool continuing=existing!=records_.end()&&existing->second.target==t&&Near(current,existing->second.last)&&bool(IsZoomed(w))==existing->second.zoomed;
     WINDOWPLACEMENT placement{sizeof(placement)};if(!GetWindowPlacement(w,&placement))throw Error("target_unavailable");
     if(action=="restore"){
         if(!continuing){records_.erase(w);if(fixedSize)return false;throw Error("restore_unavailable");}
-        const auto& r=existing->second;
+        auto& r=existing->second;
         if(fixedSize&&(r.placement.showCmd==SW_SHOWMAXIMIZED||r.original.right-r.original.left!=current.right-current.left||r.original.bottom-r.original.top!=current.bottom-current.top))return false;
         if(!CanRestore(t))throw Error("display_disconnected");
         if(!SetWindowPlacement(w,&r.placement))throw Error("access_denied");
         for(int i=0;i<20&&!Near(Frame(w),r.original);++i)Sleep(15);
-        if(!Near(Frame(w),r.original)){
-            if(!SetWindowPlacement(w,&placement))throw Error("access_denied");
+        if(!Valid(t,excluded_))throw Error("target_unavailable");
+        const auto restored=Frame(w);
+        const bool zoomed=IsZoomed(w)!=FALSE;
+        if(!Near(restored,r.original)||zoomed!=(r.placement.showCmd==SW_SHOWMAXIMIZED)){
+            if(!Near(restored,current)||zoomed!=r.zoomed){r.last=restored;r.zoomed=zoomed;r.layout.clear();}
             return false;
         }
         records_.erase(w);return true;
     }
     Record record=continuing?existing->second:Record{t,placement,current,current,IsZoomed(w)!=FALSE,monitors[index].device,L""};
     RECT desired{};bool maximize=action=="maximize";std::wstring layout=Wide(std::string(action));
-    if(action=="previous"||action=="next"){
-        if(monitors.size()<2)throw Error("single_display");auto next=(index+monitors.size()+(action=="next"?1:-1))%monitors.size();auto known=continuing?Utf8(record.layout):"";
-        if(known=="maximize"){desired=monitors[next].work;maximize=true;}else if(!known.empty()&&known!="center"){desired=Geometry(known,current,monitors[next].work);}else desired=Transfer(current,monitors[index].work,monitors[next].work);layout=continuing?record.layout:L"";
+    auto destination=index;
+    if(crossing){
+        if(monitors.size()<2)throw Error("single_display");destination=(index+monitors.size()+(action=="next"?1:-1))%monitors.size();auto known=continuing?Utf8(record.layout):"";
+        if(known=="maximize"){desired=monitors[destination].work;maximize=true;}else if(!known.empty()&&known!="center"){desired=Geometry(known,current,monitors[destination].work);}else desired=Transfer(current,monitors[index].work,monitors[destination].work);layout=continuing?record.layout:L"";
     }else desired=Geometry(action,current,monitors[index].work);
     if(IsZoomed(w)){ShowWindowAsync(w,SW_RESTORE);for(int i=0;i<20&&IsZoomed(w);++i)Sleep(15);}
     RECT rawRect{};GetWindowRect(w,&rawRect);auto visible=Frame(w);RECT actual{desired.left-(visible.left-rawRect.left),desired.top-(visible.top-rawRect.top),desired.right+(rawRect.right-visible.right),desired.bottom+(rawRect.bottom-visible.bottom)};
     if(!SetWindowPos(w,nullptr,actual.left,actual.top,actual.right-actual.left,actual.bottom-actual.top,SWP_NOZORDER|SWP_NOACTIVATE|SWP_ASYNCWINDOWPOS|(fixedSize?SWP_NOSIZE:0)))throw Error("access_denied");
     for(int i=0;i<20&&!Near(Frame(w),desired);++i)Sleep(15);
     if(maximize){ShowWindowAsync(w,SW_MAXIMIZE);for(int i=0;i<20&&!IsZoomed(w);++i)Sleep(15);}
-    if((maximize&&!IsZoomed(w))||(!maximize&&!Near(Frame(w),desired))){
-        if(!SetWindowPlacement(w,&placement))throw Error("access_denied");
-        return false;
-    }
-    record.last=Frame(w);record.zoomed=IsZoomed(w)!=FALSE;record.layout=layout;if(records_.size()>=100&&!records_.contains(w))records_.erase(records_.begin());records_[w]=record;
-    return true;
+    if(!Valid(t,excluded_))throw Error("target_unavailable");
+    const auto finalFrame=Frame(w);
+    const bool zoomed=IsZoomed(w)!=FALSE;
+    const POINT center{(finalFrame.left+finalFrame.right)/2,(finalFrame.top+finalFrame.bottom)/2};
+    const bool applied=crossing?PtInRect(&monitors[destination].bounds,center):(maximize?zoomed:Near(finalFrame,desired));
+    if(!applied&&Near(finalFrame,current)&&zoomed==(placement.showCmd==SW_SHOWMAXIMIZED))return false;
+    record.last=finalFrame;record.zoomed=zoomed;record.layout=applied?layout:L"";
+    if(records_.size()>=100&&!records_.contains(w))records_.erase(records_.begin());records_[w]=record;
+    return applied;
 }
 std::wstring Explain(std::string_view code,bool en){
     if(code=="restore_unavailable")return en?L"No restore record, or this window was moved manually.":L"没有可用的恢复记录，或窗口已被手动移动。";
