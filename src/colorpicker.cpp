@@ -287,7 +287,7 @@ void ShowDisplays(Captured captured) {
     Check(selected!=displays.end(),"Display changed during capture");
     for(auto& display:displays){
         auto rect=display.rect;
-        Check(CreateWindowExW(WS_EX_TOPMOST,L"zBox.ColorPicker",
+        Check(CreateWindowExW(WS_EX_TOPMOST|WS_EX_TOOLWINDOW,L"zBox.ColorPicker",
             theme.english?L"Screen color picker":L"屏幕取色",WS_POPUP,
             rect.left,rect.top,rect.right-rect.left,rect.bottom-rect.top,nullptr,nullptr,GetModuleHandleW(nullptr),&display)!=nullptr,"Color picker overlay");
         ui::ApplyLightAppIcon(display.window,theme);

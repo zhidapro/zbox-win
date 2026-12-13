@@ -202,6 +202,6 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int){
         entryURL=std::wstring(LocalOrigin)+Wide(manifest.entry);
         WNDCLASSW cls{};cls.lpfnWndProc=Proc;cls.hInstance=instance;cls.lpszClassName=L"zBoxWebContainer";cls.hCursor=LoadCursorW(nullptr,IDC_ARROW);RegisterClassW(&cls);
         auto dpi=GetDpiForSystem();RECT rect{0,0,MulDiv(1080,dpi,96),MulDiv(804,dpi,96)};
-        window=CreateWindowExW(0,cls.lpszClassName,Wide(manifest.name).c_str(),WS_OVERLAPPEDWINDOW|WS_CLIPCHILDREN,CW_USEDEFAULT,CW_USEDEFAULT,rect.right-rect.left,rect.bottom-rect.top,nullptr,nullptr,instance,nullptr);Check(window!=nullptr,"web_window");titleBar.Attach(window,[]{endpoint->OpenSettings();});endpoint=std::make_unique<NativeEndpoint>(window,Request,ParentClosed,manifest);auto code=MessageLoop();endpoint.reset();return code;
+        window=CreateWindowExW(WS_EX_TOOLWINDOW,cls.lpszClassName,Wide(manifest.name).c_str(),WS_OVERLAPPEDWINDOW|WS_CLIPCHILDREN,CW_USEDEFAULT,CW_USEDEFAULT,rect.right-rect.left,rect.bottom-rect.top,nullptr,nullptr,instance,nullptr);Check(window!=nullptr,"web_window");titleBar.Attach(window,[]{endpoint->OpenSettings();});endpoint=std::make_unique<NativeEndpoint>(window,Request,ParentClosed,manifest);auto code=MessageLoop();endpoint.reset();return code;
     }catch(const std::exception& error){ShowError(nullptr,error);return 1;}
 }

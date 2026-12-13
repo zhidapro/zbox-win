@@ -713,7 +713,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
         cls.lpfnWndProc = WindowProc;
         cls.lpszClassName = L"zBox.VoiceRecorder";
         Check(RegisterClassW(&cls) != 0, "Recorder window class");
-        auto window = CreateWindowExW(0, cls.lpszClassName, L"录音机", WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
+        auto window = CreateWindowExW(WS_EX_TOOLWINDOW, cls.lpszClassName, L"录音机", WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
                                       CW_USEDEFAULT, CW_USEDEFAULT, 580, 560, nullptr, nullptr, instance, &app);
         Check(window != nullptr, "Recorder window");
         app.titleBar.Attach(window, [&app] { app.endpoint->OpenSettings(); }, 44);

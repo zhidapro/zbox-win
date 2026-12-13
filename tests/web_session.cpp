@@ -5,7 +5,7 @@
 using namespace zbox;
 namespace fs=std::filesystem;
 void Require(bool ok,const char* message){if(!ok)throw std::runtime_error(message);}
-void CheckTitleBar(DWORD pid){
+HWND CheckTitleBar(DWORD pid){
     struct WindowSearch{DWORD pid;HWND window{};} search{pid};
     EnumWindows([](HWND window,LPARAM value)->BOOL{
         auto& match=*reinterpret_cast<WindowSearch*>(value);
@@ -16,6 +16,8 @@ void CheckTitleBar(DWORD pid){
         return FALSE;
     },reinterpret_cast<LPARAM>(&search));
     Require(search.window!=nullptr,"Web light app title bar");
+    Require((GetWindowLongPtrW(search.window,GWL_EXSTYLE)&(WS_EX_TOOLWINDOW|WS_EX_APPWINDOW))==WS_EX_TOOLWINDOW,
+        "Web light app has no taskbar button");
     const int barHeight=Scale(search.window,ui::LightAppTitleBar::Height);
     for(int id=0xE100;id<=0xE103;++id){
         RECT bounds{};
@@ -23,6 +25,7 @@ void CheckTitleBar(DWORD pid){
         MapWindowPoints(HWND_DESKTOP,search.window,reinterpret_cast<POINT*>(&bounds),2);
         Require(std::abs(bounds.top+bounds.bottom-barHeight)<=1,"settings and caption buttons share the title bar center");
     }
+    return search.window;
 }
 int main(){try{
     SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
@@ -43,8 +46,11 @@ int main(){try{
     const auto ready=std::chrono::steady_clock::now();
     std::cout<<id<<" start="<<std::chrono::duration_cast<std::chrono::milliseconds>(opening-launch).count()
         <<" ms open="<<std::chrono::duration_cast<std::chrono::milliseconds>(ready-opening).count()<<" ms"<<std::endl;
-    CheckTitleBar(pid);
+    auto window=CheckTitleBar(pid);
+    SendMessageW(GetDlgItem(window,0xE101),BM_CLICK,0,0);
+    Require(IsIconic(window),"Web light app minimizes");
     Require(pid!=0&&supervisor.Call(id,"open").result.ok&&supervisor.Contains(id),"repeat open reuses registered session");
+    Require(IsWindowVisible(window)&&!IsIconic(window),"reopening restores the minimized Web light app");
     supervisor.UpdateContext(id,{{"language","zh-CN"},{"skin","clear-sky"},{"theme","light"},{"jsonIndent","2"},{"dataRoot",Utf8((root/L"data").wstring())},{"closeReminder",std::string_view(id)=="official.wechat-editor"?"false":"true"}});
     supervisor.BeginPrepareClose(id);Require(supervisor.WaitPrepareClose(id)==ClosePreparation::Allowed,"empty Web app closes without reminder");
     auto result=supervisor.Disable(id);Require(!result.state.enabled,"disable persists");

@@ -340,7 +340,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int){
         WNDCLASSW cls{};cls.hInstance=instance;cls.lpfnWndProc=WindowProc;cls.lpszClassName=L"ZBox.QuickReplies";
         cls.hCursor=LoadCursorW(nullptr,IDC_ARROW);cls.hIcon=ui::AppIcon();
         Check(RegisterClassW(&cls)!=0,"reply_window_class");
-        window=CreateWindowExW(WS_EX_APPWINDOW,cls.lpszClassName,L"",WS_OVERLAPPED|WS_CAPTION|WS_THICKFRAME|WS_SYSMENU|WS_CLIPCHILDREN,
+        window=CreateWindowExW(WS_EX_TOOLWINDOW,cls.lpszClassName,L"",WS_OVERLAPPED|WS_CAPTION|WS_THICKFRAME|WS_SYSMENU|WS_CLIPCHILDREN,
             CW_USEDEFAULT,CW_USEDEFAULT,MulDiv(580,GetDpiForSystem(),96),MulDiv(380,GetDpiForSystem(),96),nullptr,nullptr,instance,nullptr);
         Check(window!=nullptr,"reply_window");
         titleBar.Attach(window,{},136);

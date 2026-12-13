@@ -868,6 +868,9 @@ int wmain(int argc,wchar_t** argv){
             SendMessageW(overlay,WM_LBUTTONDOWN,MK_LBUTTON,position);
             SendMessageW(overlay,WM_LBUTTONUP,0,position);
             auto panel=Await(host->pid,L"zBox.Recording.Panel",true);
+            for(auto target:{overlay,panel})
+                Require((GetWindowLongPtrW(target,GWL_EXSTYLE)&(WS_EX_TOOLWINDOW|WS_EX_APPWINDOW))==WS_EX_TOOLWINDOW,
+                    "recording selection and controls have no taskbar buttons");
             Require(IsWindowVisible(GetDlgItem(panel,1)),"single click offers Start");
             RECT frame{},toolbar{},screen{};
             GetWindowRect(fixture.window,&frame);GetWindowRect(panel,&toolbar);GetWindowRect(overlay,&screen);
@@ -1075,6 +1078,8 @@ int wmain(int argc,wchar_t** argv){
             Require(PostMessageW(window,WM_COMMAND,MAKEWPARAM(500,CBN_KILLFOCUS),reinterpret_cast<LPARAM>(appearance))!=FALSE,
                 "dropdown notification dispatched during picker launch");
             auto picker=Await(host->pid,L"zBox.ColorPicker",true);
+            Require((GetWindowLongPtrW(picker,GWL_EXSTYLE)&(WS_EX_TOOLWINDOW|WS_EX_APPWINDOW))==WS_EX_TOOLWINDOW,
+                "color picker has no taskbar button");
             Ready(window,200);
             Require(!Find({host->pid},ui::RecoveryWindowClass),"passive dropdown notification never opens a busy dialog");
             std::ifstream trace(busyTracePath);

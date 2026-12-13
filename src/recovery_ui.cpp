@@ -75,7 +75,9 @@ bool Show(HWND owner,const std::wstring& app,const ReminderContext& context,bool
     WNDCLASSW wc{};wc.lpfnWndProc=Procedure;wc.hInstance=GetModuleHandleW(nullptr);wc.lpszClassName=RecoveryWindowClass;wc.hCursor=LoadCursorW(nullptr,IDC_ARROW);
     if(!RegisterClassW(&wc)&&GetLastError()!=ERROR_CLASS_ALREADY_EXISTS)Check(FALSE,"Register recovery reminder");
     Dialog d;d.owner=owner;d.app=app;d.context=context;d.statusOnly=statusOnly;d.custom=custom;d.option=option;
-    auto window=CreateWindowExW(0,RecoveryWindowClass,L"",WS_POPUP,0,0,400,250,owner,nullptr,wc.hInstance,&d);Check(window!=nullptr,"Create recovery reminder");
+    // An ownerless light-app alert must not create its own taskbar button.
+    const DWORD exStyle=!owner&&!Argument(L"--zbox-control-pipe").empty()?WS_EX_TOOLWINDOW:0;
+    auto window=CreateWindowExW(exStyle,RecoveryWindowClass,L"",WS_POPUP,0,0,400,250,owner,nullptr,wc.hInstance,&d);Check(window!=nullptr,"Create recovery reminder");
     for(size_t i=0;i<d.labels.size();++i)d.labels[i]=CreateWindowExW(0,L"STATIC",L"",WS_CHILD|WS_VISIBLE|SS_LEFT|SS_NOPREFIX,0,0,1,1,window,reinterpret_cast<HMENU>(101+i),wc.hInstance,nullptr);
     if(option){d.checkbox=CreateWindowExW(0,L"BUTTON",L"",WS_CHILD|WS_VISIBLE|WS_TABSTOP|BS_AUTOCHECKBOX|BS_MULTILINE,0,0,1,1,window,reinterpret_cast<HMENU>(104),wc.hInstance,nullptr);SetWindowTheme(d.checkbox,L"",L"");SendMessageW(d.checkbox,BM_SETCHECK,option->checked?BST_CHECKED:BST_UNCHECKED,0);}
     if(!statusOnly)d.secondary=CreateWindowExW(0,L"BUTTON",L"",WS_CHILD|WS_VISIBLE|WS_TABSTOP|BS_OWNERDRAW,0,0,1,1,window,reinterpret_cast<HMENU>(IDOK),wc.hInstance,nullptr);

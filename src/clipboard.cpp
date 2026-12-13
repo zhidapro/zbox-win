@@ -4,6 +4,7 @@
 #include "light_app_titlebar.hpp"
 #include "search_edit.hpp"
 #include <commctrl.h>
+#include <hidusage.h>
 #include <windowsx.h>
 #include <shellapi.h>
 #include <shobjidl.h>
@@ -175,8 +176,31 @@ LRESULT CALLBACK SearchProc(HWND w,UINT m,WPARAM wp,LPARAM lp,UINT_PTR id,DWORD_
     if(m==WM_NCDESTROY)RemoveWindowSubclass(w,SearchProc,id);
     return DefSubclassProc(w,m,wp,lp);
 }
+bool OutsideClick(HRAWINPUT input){
+    RAWINPUT event{};
+    UINT size=sizeof(event);
+    if(GetRawInputData(input,RID_INPUT,&event,&size,sizeof(RAWINPUTHEADER))==UINT(-1)||
+        event.header.dwType!=RIM_TYPEMOUSE)return false;
+    constexpr USHORT down=RI_MOUSE_LEFT_BUTTON_DOWN|RI_MOUSE_RIGHT_BUTTON_DOWN|RI_MOUSE_MIDDLE_BUTTON_DOWN|
+        RI_MOUSE_BUTTON_4_DOWN|RI_MOUSE_BUTTON_5_DOWN;
+    if(!(event.data.mouse.usButtonFlags&down))return false;
+    const auto pos=GetMessagePos();
+    DWORD pid{};
+    GetWindowThreadProcessId(WindowFromPoint({GET_X_LPARAM(pos),GET_Y_LPARAM(pos)}),&pid);
+    return pid!=GetCurrentProcessId();
+}
 LRESULT CALLBACK PanelProc(HWND w,UINT m,WPARAM wp,LPARAM lp){try{
     if(auto result=titleBar.Message(m,wp,lp))return *result;
+    // A click on a non-activating window need not change the foreground window.
+    if(m==WM_SHOWWINDOW||m==WM_DESTROY){
+        const bool shown=m==WM_SHOWWINDOW&&wp;
+        RAWINPUTDEVICE mouse{HID_USAGE_PAGE_GENERIC,HID_USAGE_GENERIC_MOUSE,
+            DWORD(shown?RIDEV_INPUTSINK:RIDEV_REMOVE),shown?w:nullptr};
+        RegisterRawInputDevices(&mouse,1,sizeof(mouse));
+    }
+    // Dialogs disable their owner, menus do not. IME candidates can belong to another process.
+    if(m==WM_INPUT&&!composing&&OutsideClick(reinterpret_cast<HRAWINPUT>(lp))&&IsWindowVisible(w)&&IsWindowEnabled(w))
+        Dismiss();
     if(m==WM_CREATE){
         panel=w;
         historyScroll=CreateWindowExW(0,L"SCROLLBAR",nullptr,WS_CHILD|SBS_HORZ,
@@ -267,4 +291,4 @@ LRESULT CALLBACK ControllerProc(HWND w,UINT m,WPARAM wp,LPARAM lp){if(m==ParentC
     return DefWindowProcW(w,m,wp,lp);
 }
 }
-int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int){try{if(!NativeEndpoint::Requested())return 1;ComApartment com;SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);manifest=ReadOwnNativeManifest();WNDCLASSW cls{};cls.hInstance=instance;cls.lpfnWndProc=ControllerProc;cls.lpszClassName=L"ZBox.Clipboard.Controller";RegisterClassW(&cls);controller=CreateWindowExW(0,cls.lpszClassName,L"",0,0,0,0,0,HWND_MESSAGE,nullptr,instance,nullptr);cls.lpfnWndProc=PanelProc;cls.lpszClassName=L"ZBox.Clipboard.Panel";cls.hCursor=LoadCursorW(nullptr,IDC_ARROW);cls.style=CS_DBLCLKS;RegisterClassW(&cls);cls.lpfnWndProc=PreviewProc;cls.lpszClassName=L"ZBox.Clipboard.Preview";RegisterClassW(&cls);panel=CreateWindowExW(WS_EX_APPWINDOW|WS_EX_TOPMOST|WS_EX_COMPOSITED,L"ZBox.Clipboard.Panel",L"多剪切板",WS_POPUP|WS_BORDER|WS_CLIPCHILDREN,0,0,1100,356,nullptr,nullptr,instance,nullptr);Check(panel!=nullptr,"Clipboard panel");titleBar.Attach(panel,[]{endpoint->OpenSettings();Dismiss();});endpoint=std::make_unique<NativeEndpoint>(controller,Request,ParentClosed,manifest);Theme();auto hook=SetWinEventHook(EVENT_SYSTEM_FOREGROUND,EVENT_SYSTEM_FOREGROUND,nullptr,ForegroundChanged,0,0,WINEVENT_OUTOFCONTEXT|WINEVENT_SKIPOWNPROCESS);MSG msg{};while(GetMessageW(&msg,nullptr,0,0)>0){try{if(Key(msg))continue;}catch(const std::exception& e){Failed(e);}TranslateMessage(&msg);DispatchMessageW(&msg);}if(hook)UnhookWinEvent(hook);RemoveClipboardFormatListener(controller);FlushCaptures();ClosePreview();history.reset();endpoint.reset();DestroyWindow(panel);DestroyWindow(controller);if(searchFont)DeleteObject(searchFont);if(editBrush)DeleteObject(editBrush);for(auto [id,icon]:sourceIcons){(void)id;if(icon)DestroyIcon(icon);}ui::ClearImages();return 0;}catch(...){return 1;}}
+int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int){try{if(!NativeEndpoint::Requested())return 1;ComApartment com;SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);manifest=ReadOwnNativeManifest();WNDCLASSW cls{};cls.hInstance=instance;cls.lpfnWndProc=ControllerProc;cls.lpszClassName=L"ZBox.Clipboard.Controller";RegisterClassW(&cls);controller=CreateWindowExW(0,cls.lpszClassName,L"",0,0,0,0,0,HWND_MESSAGE,nullptr,instance,nullptr);cls.lpfnWndProc=PanelProc;cls.lpszClassName=L"ZBox.Clipboard.Panel";cls.hCursor=LoadCursorW(nullptr,IDC_ARROW);cls.style=CS_DBLCLKS;RegisterClassW(&cls);cls.lpfnWndProc=PreviewProc;cls.lpszClassName=L"ZBox.Clipboard.Preview";RegisterClassW(&cls);panel=CreateWindowExW(WS_EX_TOOLWINDOW|WS_EX_TOPMOST|WS_EX_COMPOSITED,L"ZBox.Clipboard.Panel",L"多剪切板",WS_POPUP|WS_BORDER|WS_CLIPCHILDREN,0,0,1100,356,nullptr,nullptr,instance,nullptr);Check(panel!=nullptr,"Clipboard panel");titleBar.Attach(panel,[]{endpoint->OpenSettings();Dismiss();});endpoint=std::make_unique<NativeEndpoint>(controller,Request,ParentClosed,manifest);Theme();auto hook=SetWinEventHook(EVENT_SYSTEM_FOREGROUND,EVENT_SYSTEM_FOREGROUND,nullptr,ForegroundChanged,0,0,WINEVENT_OUTOFCONTEXT|WINEVENT_SKIPOWNPROCESS);MSG msg{};while(GetMessageW(&msg,nullptr,0,0)>0){try{if(Key(msg))continue;}catch(const std::exception& e){Failed(e);}TranslateMessage(&msg);DispatchMessageW(&msg);}if(hook)UnhookWinEvent(hook);RemoveClipboardFormatListener(controller);FlushCaptures();ClosePreview();history.reset();endpoint.reset();DestroyWindow(panel);DestroyWindow(controller);if(searchFont)DeleteObject(searchFont);if(editBrush)DeleteObject(editBrush);for(auto [id,icon]:sourceIcons){(void)id;if(icon)DestroyIcon(icon);}ui::ClearImages();return 0;}catch(...){return 1;}}

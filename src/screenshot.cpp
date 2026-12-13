@@ -224,7 +224,7 @@ HWND OpenCapturePin() {
     if(bytes>MaxImageBytes)throw std::runtime_error("pin_image_budget");
     capturePins.reserve(capturePins.size()+1);
     auto pin=std::make_unique<CapturePinImage>();pin->image=composed;pin->usage="capture-pin-"+std::to_string(++capturePinSequence);
-    auto hwnd=CreateWindowExW(WS_EX_TOPMOST,L"zBox.CapturePin",L"",WS_POPUP,monitorRect.left+selection.left,monitorRect.top+selection.top,selection.right-selection.left,selection.bottom-selection.top,nullptr,nullptr,GetModuleHandleW(nullptr),nullptr);
+    auto hwnd=CreateWindowExW(WS_EX_TOPMOST|WS_EX_TOOLWINDOW,L"zBox.CapturePin",L"",WS_POPUP,monitorRect.left+selection.left,monitorRect.top+selection.top,selection.right-selection.left,selection.bottom-selection.top,nullptr,nullptr,GetModuleHandleW(nullptr),nullptr);
     Check(hwnd!=nullptr,"Capture pin window");SetWindowLongPtrW(hwnd,GWLP_USERDATA,reinterpret_cast<LONG_PTR>(pin.release()));capturePins.push_back(hwnd);
     auto owned=reinterpret_cast<CapturePinImage*>(GetWindowLongPtrW(hwnd,GWLP_USERDATA));
     RECT bounds{};GetWindowRect(hwnd,&bounds);
@@ -1049,7 +1049,7 @@ void StartOverlay(uint32_t mode){
     LoadCaptureSettings();
     toolbarOrigin={-1,-1};effectsVisible=false;selectionDrag=0;selectedMark=-1;hoverSelection={};colorFeedback.clear();awaitingHostClose=false;finishing=false;dragging=false;
     ResetSnapshot(MonitorFromPoint(point,MONITOR_DEFAULTTOPRIMARY));
-    auto hwnd=CreateWindowExW(WS_EX_TOPMOST,L"ZboxScreenshot",context.english?L"Screenshot · ZBox":L"屏幕截图 · ZBox",WS_POPUP,monitorRect.left,monitorRect.top,monitorRect.right-monitorRect.left,monitorRect.bottom-monitorRect.top,nullptr,nullptr,GetModuleHandleW(nullptr),nullptr);Check(hwnd!=nullptr,"Screenshot overlay");
+    auto hwnd=CreateWindowExW(WS_EX_TOPMOST|WS_EX_TOOLWINDOW,L"ZboxScreenshot",context.english?L"Screenshot · ZBox":L"屏幕截图 · ZBox",WS_POPUP,monitorRect.left,monitorRect.top,monitorRect.right-monitorRect.left,monitorRect.bottom-monitorRect.top,nullptr,nullptr,GetModuleHandleW(nullptr),nullptr);Check(hwnd!=nullptr,"Screenshot overlay");
     screen=capture.get();
     RefreshCaptureFrames();
     hoverPoint={point.x-monitorRect.left,point.y-monitorRect.top};
@@ -1112,7 +1112,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int) {
         if(request.op!=Op::Capture) throw std::runtime_error("Unsupported screenshot action");
         POINT point{}; GetCursorPos(&point); Snapshot(MonitorFromPoint(point,MONITOR_DEFAULTTOPRIMARY));hoverPoint={point.x-monitorRect.left,point.y-monitorRect.top};UpdateHoverSelection();
         WNDCLASSW cls{}; cls.hInstance=instance; cls.lpfnWndProc=OverlayProc; cls.lpszClassName=L"ZboxScreenshot";cls.style=CS_DBLCLKS; cls.hCursor=LoadCursorW(nullptr,IDC_CROSS); cls.hIcon=ui::AppIcon(); RegisterClassW(&cls);
-        auto hwnd=CreateWindowExW(WS_EX_TOPMOST,cls.lpszClassName,L"截图 · ZBox",WS_POPUP,monitorRect.left,monitorRect.top,monitorRect.right-monitorRect.left,monitorRect.bottom-monitorRect.top,nullptr,nullptr,instance,nullptr);
+        auto hwnd=CreateWindowExW(WS_EX_TOPMOST|WS_EX_TOOLWINDOW,cls.lpszClassName,L"截图 · ZBox",WS_POPUP,monitorRect.left,monitorRect.top,monitorRect.right-monitorRect.left,monitorRect.bottom-monitorRect.top,nullptr,nullptr,instance,nullptr);
         Check(hwnd!=nullptr,"Screenshot overlay");
         if(request.mode==static_cast<uint32_t>(CaptureMode::Monitor)) {auto area=MonitorRect(currentMonitor);OffsetRect(&area,-monitorRect.left,-monitorRect.top);SelectArea(area);}
         windowMode=request.mode==static_cast<uint32_t>(CaptureMode::Window);

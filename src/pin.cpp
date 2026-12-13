@@ -436,7 +436,7 @@ void OpenPin(std::unique_ptr<Pin> pin,uint64_t request) {
     auto raw=pin.release();
     const int offset=static_cast<int>(windows.size()%8)*28;
     const auto start=WindowPosition(work,400,300,offset);
-    auto hwnd=CreateWindowExW(WS_EX_APPWINDOW|WS_EX_LAYERED|WS_EX_TOPMOST,L"ZboxPin",context.english?L"Pinned image · ZBox":L"贴图 · ZBox",WS_POPUP,
+    auto hwnd=CreateWindowExW(WS_EX_TOOLWINDOW|WS_EX_LAYERED|WS_EX_TOPMOST,L"ZboxPin",context.english?L"Pinned image · ZBox":L"贴图 · ZBox",WS_POPUP,
         start.x,start.y,400,300,nullptr,nullptr,GetModuleHandleW(nullptr),raw);
     if(!hwnd) { delete raw; throw std::runtime_error("Could not create pin window"); }
     const DWM_WINDOW_CORNER_PREFERENCE corners=DWMWCP_ROUND;
@@ -495,7 +495,7 @@ void OpenEmpty(){
         const auto work=PlacementWorkArea();
         const int width=Scale(controller,470),height=Scale(controller,225);
         const auto start=WindowPosition(work,width,height);
-        emptyWindow=CreateWindowExW(0,L"zBox.PinEmpty",context.english?L"Pinned images":L"贴图展示",
+        emptyWindow=CreateWindowExW(WS_EX_TOOLWINDOW,L"zBox.PinEmpty",context.english?L"Pinned images":L"贴图展示",
             WS_OVERLAPPED|WS_CAPTION|WS_SYSMENU|WS_MINIMIZEBOX|WS_CLIPCHILDREN,start.x,start.y,width,height,
             nullptr,nullptr,GetModuleHandleW(nullptr),nullptr);
         Check(emptyWindow!=nullptr,"Empty pin window");

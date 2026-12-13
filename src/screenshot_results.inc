@@ -214,7 +214,7 @@ void OpenResults(){
     const int w=std::min<int>(Scale(overlay,900),work.right-work.left-Scale(overlay,40));
     const int h=std::min<int>(Scale(overlay,620),work.bottom-work.top-Scale(overlay,40));
     const auto title=(context.english?L"Recognize text":L"OCR 文字识别");
-    resultWindow=CreateWindowExW(WS_EX_TOPMOST,cls.lpszClassName,title,WS_OVERLAPPEDWINDOW|WS_CLIPCHILDREN,
+    resultWindow=CreateWindowExW(WS_EX_TOPMOST|WS_EX_TOOLWINDOW,cls.lpszClassName,title,WS_OVERLAPPEDWINDOW|WS_CLIPCHILDREN,
         work.left+(work.right-work.left-w)/2,work.top+(work.bottom-work.top-h)/2,w,h,nullptr,nullptr,cls.hInstance,nullptr);
     Check(resultWindow!=nullptr,"OCR result window");
     try{

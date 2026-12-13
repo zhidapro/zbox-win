@@ -13,7 +13,7 @@
 #include <iomanip>
 using namespace zbox;
 namespace {
-constexpr UINT Request=WM_APP+1,ParentClosed=WM_APP+2,Prepared=WM_APP+3,Finished=WM_APP+4,Tray=WM_APP+5,KeyPressed=WM_APP+6,Started=WM_APP+7,Finalizing=WM_APP+8;
+constexpr UINT Request=WM_APP+1,ParentClosed=WM_APP+2,Prepared=WM_APP+3,Finished=WM_APP+4,KeyPressed=WM_APP+6,Started=WM_APP+7,Finalizing=WM_APP+8;
 enum class Stage{Idle,Selecting,Preparing,Countdown,Starting,Recording,Finishing,Saved,Error};
 struct Display{HMONITOR monitor{};RECT bounds{},hover{};HWND window{};};
 std::vector<RECT> windowFrames;
@@ -193,15 +193,6 @@ std::wstring Elapsed(){
     text<<std::setfill(L'0')<<std::setw(2)<<seconds/3600<<L':'<<std::setw(2)<<seconds/60%60<<L':'<<std::setw(2)<<seconds%60;
     return text.str();
 }
-void TrayUpdate(UINT message=NIM_MODIFY){
-    NOTIFYICONDATAW icon{sizeof(icon)};
-    icon.hWnd=controller;icon.uID=1;
-    icon.uFlags=NIF_ICON|NIF_MESSAGE|NIF_TIP;
-    icon.uCallbackMessage=Tray;icon.hIcon=ui::AppIcon();
-    auto label=Tr(L"任意录屏 ",L"Screen recording ")+Elapsed()+Tr(L" · 停止并保存",L" · Stop & save");
-    wcsncpy_s(icon.szTip,label.c_str(),_TRUNCATE);
-    Shell_NotifyIconW(message,&icon);
-}
 void ClearKey(){
     visibleKey.clear();
     if(session)session->Key({});
@@ -212,7 +203,6 @@ void Unhook(){
     if(cameraWindow)ShowWindow(cameraWindow,SW_HIDE);
     if(keyboardHook)UnhookWindowsHookEx(std::exchange(keyboardHook,nullptr));
     if(mouseHook)UnhookWindowsHookEx(std::exchange(mouseHook,nullptr));
-    TrayUpdate(NIM_DELETE);
 }
 void ClearOverlays(){
     for(auto& display:displays)DestroyWindow(display->window);
@@ -241,7 +231,6 @@ void CaptureStarted(){
     }
     if(preferences.clicks)mouseHook=SetWindowsHookExW(WH_MOUSE_LL,Mouse,GetModuleHandleW(nullptr),0);
     SetStage(Stage::Recording);
-    TrayUpdate(NIM_ADD);
     SetTimer(controller,1,50,nullptr);
 }
 LRESULT CALLBACK PreviewProc(HWND w,UINT m,WPARAM wp,LPARAM lp){if(m==WM_NCHITTEST)return HTTRANSPARENT;if(m==WM_ERASEBKGND)return 1;if(m==WM_PAINT){PAINTSTRUCT ps{};auto dc=BeginPaint(w,&ps);RECT r{};GetClientRect(w,&r);Fill(dc,r,RGB(24,24,24));if(w==keyWindow)Text(dc,visibleKey,r,20,RGB(255,255,255),false,DT_CENTER|DT_VCENTER|DT_SINGLELINE|DT_END_ELLIPSIS);else if(session){auto frame=session->CameraFrame();if(frame){double ratio=std::max(double(r.right)/frame->width,double(r.bottom)/frame->height);int width=int(frame->width*ratio),height=int(frame->height*ratio),x=(r.right-width)/2,y=(r.bottom-height)/2;SetStretchBltMode(dc,HALFTONE);DrawImage(dc,*frame,{x,y,x+width,y+height});}}EndPaint(w,&ps);return 0;}return DefWindowProcW(w,m,wp,lp);}
@@ -378,7 +367,7 @@ void Open(){
     SnapshotWindows();stage=Stage::Selecting;
     EnumDisplayMonitors(nullptr,nullptr,[](HMONITOR monitor,HDC,LPRECT bounds,LPARAM)->BOOL{
         auto d=std::make_unique<Display>();d->monitor=monitor;d->bounds=*bounds;
-        d->window=CreateWindowExW(WS_EX_TOPMOST|WS_EX_APPWINDOW|WS_EX_LAYERED,L"zBox.Recording.Selection",
+        d->window=CreateWindowExW(WS_EX_TOPMOST|WS_EX_TOOLWINDOW|WS_EX_LAYERED,L"zBox.Recording.Selection",
             Tr(L"任意录屏 · 选择区域",L"Screen recording · Select a region").c_str(),WS_POPUP,
             bounds->left,bounds->top,bounds->right-bounds->left,bounds->bottom-bounds->top,
             nullptr,nullptr,GetModuleHandleW(nullptr),d.get());
@@ -680,7 +669,6 @@ void ApplyContext(const ControlMessage& request){
         SetWindowTextW(display->window,Tr(L"任意录屏 · 选择区域",L"Screen recording · Select a region").c_str());
     }
     PanelLayout();RenderAll();
-    if(stage==Stage::Recording)TrayUpdate();
     EnumThreadWindows(GetCurrentThreadId(),[](HWND dialog,LPARAM)->BOOL{
         wchar_t name[128]{};
         GetClassNameW(dialog,name,128);
@@ -741,7 +729,7 @@ LRESULT CALLBACK ControllerProc(HWND w,UINT m,WPARAM wp,LPARAM lp){try{
     if(m==WM_TIMER){
         if(wp==1&&stage==Stage::Recording){
             if(!visibleKey.empty()&&(GetTickCount64()-visibleKeyAt>=800||PasswordFocus()))ClearKey();
-            InvalidateRect(panel,nullptr,FALSE);TrayUpdate();ShowPreviews();
+            InvalidateRect(panel,nullptr,FALSE);ShowPreviews();
         }else if(wp==2&&stage==Stage::Countdown){
             int remaining=preferences.countdown-int((GetTickCount64()-countAt)/1000);
             if(remaining<=0)Record();
@@ -763,16 +751,6 @@ LRESULT CALLBACK ControllerProc(HWND w,UINT m,WPARAM wp,LPARAM lp){try{
         if(GetKeyNameTextW(LONG((lp&0x1ff)<<16),name,96)){
             visibleKey=label+name;visibleKeyAt=GetTickCount64();
             session->Key(visibleKey);
-        }
-        return 0;
-    }
-    if(m==Tray){
-        if(stage==Stage::Recording&&!confirming){
-            if(lp==WM_LBUTTONUP)Stop();
-            else if(lp==WM_RBUTTONUP){
-                SetForegroundWindow(panel);
-                if(ui::PopupMenu(panel,{{1,Tr(L"停止并保存",L"Stop & save")}},theme)==1&&stage==Stage::Recording)Stop();
-            }
         }
         return 0;
     }
@@ -819,7 +797,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int){try{
     c.lpfnWndProc=SelectionProc;c.lpszClassName=L"zBox.Recording.Selection";RegisterClassW(&c);
     c.lpfnWndProc=PreviewProc;c.lpszClassName=L"zBox.Recording.Preview";RegisterClassW(&c);
     c.lpfnWndProc=PanelProc;c.lpszClassName=L"zBox.Recording.Panel";RegisterClassW(&c);
-    panel=CreateWindowExW(WS_EX_TOPMOST|WS_EX_APPWINDOW,c.lpszClassName,L"任意录屏",WS_POPUP|WS_CLIPCHILDREN,0,0,340,60,nullptr,nullptr,instance,nullptr);
+    panel=CreateWindowExW(WS_EX_TOPMOST|WS_EX_TOOLWINDOW,c.lpszClassName,L"任意录屏",WS_POPUP|WS_CLIPCHILDREN,0,0,340,60,nullptr,nullptr,instance,nullptr);
     endpoint=std::make_unique<NativeEndpoint>(controller,Request,ParentClosed,manifest);
     MSG msg{};
     while(GetMessageW(&msg,nullptr,0,0)>0){

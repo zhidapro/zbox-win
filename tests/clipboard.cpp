@@ -9,7 +9,7 @@ namespace fs=std::filesystem;
 using namespace zbox::clipboard;
 void Require(bool value,const char* message){if(!value)throw std::runtime_error(message);}
 template<class F> void Reject(F action,const char* message){bool failed=false;try{action();}catch(...){failed=true;}Require(failed,message);}
-void CheckHistoryScrolling(DWORD pid){
+HWND CheckHistoryScrolling(DWORD pid){
     struct Search {DWORD pid;HWND panel{};} search{pid};
     EnumWindows([](HWND window,LPARAM param)->BOOL{
         auto& state=*reinterpret_cast<Search*>(param);
@@ -22,6 +22,8 @@ void CheckHistoryScrolling(DWORD pid){
         return FALSE;
     },reinterpret_cast<LPARAM>(&search));
     Require(search.panel!=nullptr,"clipboard history panel is visible");
+    Require((GetWindowLongPtrW(search.panel,GWL_EXSTYLE)&(WS_EX_TOOLWINDOW|WS_EX_APPWINDOW))==WS_EX_TOOLWINDOW,
+        "clipboard history has no taskbar button");
     auto bar=FindWindowExW(search.panel,nullptr,L"ScrollBar",nullptr);
     Require(bar&&IsWindowVisible(bar)&&!(GetWindowLongPtrW(search.panel,GWL_STYLE)&WS_HSCROLL),
         "clipboard history uses a themed child scrollbar");
@@ -44,6 +46,54 @@ void CheckHistoryScrolling(DWORD pid){
     pointer(WM_LBUTTONDOWN,MK_LBUTTON,page);
     pointer(WM_LBUTTONUP,0,page);
     Require(GetScrollPos(bar,SB_CTL)>0,"clicking the history track pages horizontally");
+    return search.panel;
+}
+void CheckOutsideClick(HWND panel){
+    WNDCLASSW cls{};
+    cls.hInstance=GetModuleHandleW(nullptr);
+    cls.lpszClassName=L"ZBox.Clipboard.NoActivateFixture";
+    cls.lpfnWndProc=[](HWND w,UINT m,WPARAM wp,LPARAM lp)->LRESULT{
+        if(m==WM_MOUSEACTIVATE)return MA_NOACTIVATE;
+        if(m==WM_LBUTTONDOWN)SetWindowLongPtrW(w,GWLP_USERDATA,1);
+        return DefWindowProcW(w,m,wp,lp);
+    };
+    Require(RegisterClassW(&cls)!=0,"register non-activating click target");
+    POINT cursor{};
+    Require(GetCursorPos(&cursor),"save cursor");
+    RECT bounds{};
+    Require(GetWindowRect(panel,&bounds),"history bounds");
+    auto outside=CreateWindowExW(WS_EX_TOPMOST|WS_EX_TOOLWINDOW|WS_EX_NOACTIVATE,cls.lpszClassName,L"",
+        WS_POPUP,bounds.left+24,bounds.top-12,24,12,nullptr,nullptr,cls.hInstance,nullptr);
+    Require(outside!=nullptr,"create non-activating click target");
+    struct Cleanup{HWND w;POINT p;~Cleanup(){DestroyWindow(w);SetCursorPos(p.x,p.y);}} cleanup{outside,cursor};
+    const auto click=[](HWND target){
+        RECT rect{};
+        Require(GetWindowRect(target,&rect),"click target bounds");
+        POINT point{(rect.left+rect.right)/2,(rect.top+rect.bottom)/2};
+        Require(SetCursorPos(point.x,point.y)&&WindowFromPoint(point)==target,"click lands on fixture");
+        INPUT input[2]{};
+        input[0].type=input[1].type=INPUT_MOUSE;
+        input[0].mi.dwFlags=MOUSEEVENTF_LEFTDOWN;
+        input[1].mi.dwFlags=MOUSEEVENTF_LEFTUP;
+        Require(SendInput(2,input,sizeof(INPUT))==2,"send mouse click");
+    };
+    auto search=GetDlgItem(panel,1);
+    click(search);
+    GUITHREADINFO info{sizeof(info)};
+    const auto thread=GetWindowThreadProcessId(panel,nullptr);
+    const auto focusDeadline=GetTickCount64()+2000;
+    while(GetTickCount64()<focusDeadline&&GetGUIThreadInfo(thread,&info)&&info.hwndFocus!=search)Sleep(10);
+    Require(info.hwndFocus==search&&IsWindowVisible(panel),"inside click focuses search without closing history");
+    ShowWindow(outside,SW_SHOWNOACTIVATE);
+    click(outside);
+    const auto deadline=GetTickCount64()+2000;
+    while(GetTickCount64()<deadline&&(IsWindowVisible(panel)||!GetWindowLongPtrW(outside,GWLP_USERDATA))){
+        MSG msg{};
+        while(PeekMessageW(&msg,nullptr,0,0,PM_REMOVE))DispatchMessageW(&msg);
+        Sleep(10);
+    }
+    Require(GetWindowLongPtrW(outside,GWLP_USERDATA)&&GetForegroundWindow()!=outside,"outside click delivered without activation");
+    Require(!IsWindowVisible(panel),"click without a foreground change dismisses history");
 }
 int main(){try{
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
@@ -120,7 +170,9 @@ int main(){try{
     }
     PluginInstaller::SetEnabled(root/L"data",ID,true);InstalledNativeSupervisor supervisor(root/L"data",host);auto pid=supervisor.Start(ID,{{"language","zh-CN"},{"skin","clear-sky"},{"theme","light"},{"dataRoot",Utf8((root/L"data").wstring())}});Require(pid!=0,"native process startup");Require(!supervisor.Call(ID,"open").result.ok,"open before listener rejected");Require(supervisor.Call(ID,"listen").result.ok&&supervisor.Call(ID,"listen").result.ok,"repeat listener registration");Require(supervisor.Call(ID,"settings").result.ok,"settings reload");
     Require(supervisor.Call(ID,"open").result.ok,"open clipboard fixture");
-    CheckHistoryScrolling(pid);
+    auto panel=CheckHistoryScrolling(pid);
+    CheckOutsideClick(panel);
+    Require(supervisor.Call(ID,"open").result.ok&&IsWindowVisible(panel),"reopen after outside click");
     supervisor.UpdateContext(ID,{{"language","en"},{"skin","minimal"},{"theme","dark"},{"dataRoot",Utf8((root/L"data").wstring())}});Require(!supervisor.Disable(ID).state.enabled,"disable stops native collector");PluginInstaller::Uninstall(root/L"data",ID);Require(fs::exists(sentinel)&&fs::exists(historyFile),"uninstall retains history and originals");
     std::cout<<"PASS clipboard serialization, validation, retention, cache quota, blacklist, durable writes, failure preservation, package, disabled launch, native listener, settings, context, disable and uninstall retention\n";return 0;
 }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}}
