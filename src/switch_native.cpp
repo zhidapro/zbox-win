@@ -25,6 +25,43 @@ std::wstring ProcessIdentity(DWORD pid){Handle process(OpenProcess(PROCESS_QUERY
 bool StillOwned(const Window& window){auto hwnd=reinterpret_cast<HWND>(window.handle);DWORD pid{};return IsWindow(hwnd)&&GetWindowThreadProcessId(hwnd,&pid)&&pid==window.process;}
 std::wstring ProcessAppID(DWORD pid){Handle process(OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION,FALSE,pid));if(!process)return {};UINT32 size=0;if(GetApplicationUserModelId(process.get(),&size,nullptr)!=ERROR_INSUFFICIENT_BUFFER||size>4096)return {};std::wstring id(size,L'\0');if(GetApplicationUserModelId(process.get(),&size,id.data())!=ERROR_SUCCESS)return {};id.resize(size?size-1:0);return id;}
 std::wstring WindowAppID(HWND window){Microsoft::WRL::ComPtr<IPropertyStore> properties;PROPVARIANT value{};std::wstring id;if(SUCCEEDED(SHGetPropertyStoreForWindow(window,IID_PPV_ARGS(&properties)))&&SUCCEEDED(properties->GetValue(PKEY_AppUserModel_ID,&value))&&value.vt==VT_LPWSTR&&value.pwszVal)id=value.pwszVal;PropVariantClear(&value);return id;}
+
+bool NormalWindow(HWND hwnd){
+    if(!IsWindowVisible(hwnd)||IsIconic(hwnd))return false;
+    const auto style=GetWindowLongPtrW(hwnd,GWL_EXSTYLE);
+    if(style&(WS_EX_TOOLWINDOW|WS_EX_NOACTIVATE|WS_EX_TOPMOST))return false;
+    if(style&WS_EX_LAYERED){
+        BYTE alpha{};DWORD flags{};
+        if(GetLayeredWindowAttributes(hwnd,nullptr,&alpha,&flags)&&(flags&LWA_ALPHA)&&!alpha)return false;
+    }
+    DWORD cloaked{};
+    return FAILED(DwmGetWindowAttribute(hwnd,DWMWA_CLOAKED,&cloaked,sizeof(cloaked)))||!cloaked;
+}
+// Keep a snapshot even if a foreground event cancels the pending request while enumerating.
+std::vector<Window> CoveredWindows(std::vector<Window> app){
+    std::vector<Frame> screens;
+    if(!EnumDisplayMonitors(nullptr,nullptr,[](HMONITOR,HDC,LPRECT r,LPARAM data)->BOOL{
+        reinterpret_cast<std::vector<Frame>*>(data)->push_back({r->left,r->top,r->right,r->bottom});
+        return TRUE;
+    },reinterpret_cast<LPARAM>(&screens))||screens.size()<2)return {};
+
+    // Discover returns the MRU order, so sample the actual desktop Z order after activation.
+    // Match both HWND and PID: a single ApplicationFrameHost can host unrelated apps.
+    struct Snapshot {const std::vector<Window>& app;std::vector<Layer> layers;} snapshot{app,{}};
+    if(!EnumWindows([](HWND hwnd,LPARAM data)->BOOL{
+        if(!NormalWindow(hwnd))return TRUE;
+        auto& s=*reinterpret_cast<Snapshot*>(data);
+        RECT r{};
+        if(FAILED(DwmGetWindowAttribute(hwnd,DWMWA_EXTENDED_FRAME_BOUNDS,&r,sizeof(r)))&&!GetWindowRect(hwnd,&r))return TRUE;
+        DWORD pid{};
+        if(IsRectEmpty(&r)||!GetWindowThreadProcessId(hwnd,&pid))return TRUE;
+        const auto handle=reinterpret_cast<std::uintptr_t>(hwnd);
+        const bool same=std::any_of(s.app.begin(),s.app.end(),[&](const Window& w){return w.handle==handle&&w.process==pid;});
+        s.layers.push_back({{handle,pid,false},{r.left,r.top,r.right,r.bottom},same});
+        return TRUE;
+    },reinterpret_cast<LPARAM>(&snapshot)))return {};
+    return CoveredSiblings(app.front().handle,screens,snapshot.layers);
+}
 }
 bool CouldBeTargetImage(const std::wstring& observed,const Target& target){return EqualPath(observed,target.imageName)||EqualPath(observed,BaseName(target.executable));}
 Target WindowsPlatform::Resolve(const std::wstring& path){
@@ -61,6 +98,10 @@ Target WindowsPlatform::Resolve(const std::wstring& path){
 }
 void WindowsPlatform::RememberForeground(std::uintptr_t window){
     DWORD pid{};if(!window||!GetWindowThreadProcessId(reinterpret_cast<HWND>(window),&pid))return;
+    if(!pending_.empty()){
+        if(window==pending_.front().handle)source_=0;
+        else if(window!=source_)CancelRaise();
+    }
     recent_[window]={pid,++sequence_};if(recent_.size()>128){auto oldest=std::min_element(recent_.begin(),recent_.end(),[](const auto& a,const auto& b){return a.second.second<b.second.second;});recent_.erase(oldest);}
 }
 Discovery WindowsPlatform::Discover(const Target& target){
@@ -89,5 +130,34 @@ bool WindowsPlatform::Launch(const Target& target){
     if(!CreateProcessW(target.executable.c_str(),command.data(),nullptr,nullptr,FALSE,inJob?CREATE_BREAKAWAY_FROM_JOB:0,nullptr,target.directory.empty()?nullptr:target.directory.c_str(),&startup,&process))return false;CloseHandle(process.hThread);WaitForInputIdle(process.hProcess,3000);CloseHandle(process.hProcess);return true;
 }
 bool WindowsPlatform::Restore(const Window& window){return StillOwned(window)&&ShowWindowAsync(reinterpret_cast<HWND>(window.handle),SW_RESTORE)!=FALSE;}
-bool WindowsPlatform::RequestForeground(const Window& window){return StillOwned(window)&&SetForegroundWindow(reinterpret_cast<HWND>(window.handle))!=FALSE;}
+bool WindowsPlatform::RequestForeground(const std::vector<Window>& recentFirst){
+    CancelRaise();
+    source_=reinterpret_cast<std::uintptr_t>(GetForegroundWindow());
+    if(recentFirst.empty()||!StillOwned(recentFirst.front())||!SetForegroundWindow(reinterpret_cast<HWND>(recentFirst.front().handle)))return false;
+    if(recentFirst.size()>1&&GetSystemMetrics(SM_CMONITORS)>1){
+        pending_=recentFirst;
+        deadline_=GetTickCount64()+800;
+    }
+    return true;
+}
+bool WindowsPlatform::RaiseCoveredSiblings(){
+    if(pending_.empty()||GetTickCount64()>=deadline_)return false;
+    const Window recent=pending_.front();
+    const auto anchor=reinterpret_cast<HWND>(recent.handle);
+    if(!StillOwned(recent))return false;
+    const auto front=GetForegroundWindow();
+    if(front!=anchor)return !front||reinterpret_cast<std::uintptr_t>(front)==source_;
+    source_=0;
+    if(IsIconic(anchor))return true; // ShowWindowAsync may still be restoring the recent window.
+    if(!NormalWindow(anchor))return false;
+    const auto covered=CoveredWindows(pending_);
+    for(const auto& sibling:covered){
+        const auto hwnd=reinterpret_cast<HWND>(sibling.handle);
+        if(!StillOwned(sibling)||!NormalWindow(hwnd)||!IsWindowEnabled(hwnd))continue;
+        if(pending_.empty()||GetTickCount64()>=deadline_||GetForegroundWindow()!=anchor||!StillOwned(recent)||!NormalWindow(anchor))return false;
+        // Insert behind the recent window, never above it or into the topmost band.
+        SetWindowPos(hwnd,anchor,0,0,0,0,SWP_NOMOVE|SWP_NOSIZE|SWP_NOACTIVATE|SWP_NOOWNERZORDER|SWP_ASYNCWINDOWPOS);
+    }
+    return !covered.empty();
+}
 }

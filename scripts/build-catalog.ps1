@@ -23,7 +23,7 @@ if($rows.Count -ne $ids.Count -or $order.Count -ne $ids.Count -or
     throw 'Invalid Windows light app catalog or display order.'
 }
 $count=$rows.Count
-$header="#pragma once`n#include <array>`n#include <span>`nnamespace zbox {`nstruct CatalogAction {const char* id;const wchar_t* title;bool requiresUI;};`nstruct CatalogApp {const char* id;const wchar_t* name;const char* runtime;const char* bundledVersion;const char* minimumHostVersion;const char* maximumHostVersion;unsigned hostProtocol;const char* homeEntry;bool available;int category;const wchar_t* summary;const wchar_t* englishSummary;const wchar_t* detailSummary;const wchar_t* englishDetailSummary;const wchar_t* introduction;const wchar_t* englishIntroduction;const wchar_t* platforms;std::span<const CatalogAction> actions;};`n"
+$header="#pragma once`n#include <array>`n#include <span>`nnamespace zbox {`nstruct CatalogAction {const char* id;const wchar_t* title;bool requiresUI;};`nstruct CatalogApp {const char* id;const wchar_t* name;const char* runtime;const char* bundledVersion;const char* minimumHostVersion;const char* maximumHostVersion;unsigned hostProtocol;const char* homeEntry;bool available;int category;const wchar_t* summary;const wchar_t* englishSummary;const wchar_t* detailSummary;const wchar_t* englishDetailSummary;const wchar_t* introduction;const wchar_t* englishIntroduction;const wchar_t* platforms;std::span<const CatalogAction> actions;const wchar_t* englishName;const wchar_t* keywords;};`n"
 $catalogRows=''
 $escape={param([string]$value) $value.Replace('\','\\').Replace('"','\"').Replace("`r",'\r').Replace("`n",'\n').Replace("`t",'\t')}
 foreach($row in $rows){
@@ -40,7 +40,7 @@ foreach($row in $rows){
     $row.maximumHostVersion=[string]$manifest.maximumHostVersion
     $row.hostProtocol=$manifest.hostProtocol
     $row.available=$true
-    $row.englishSummary=if($englishSummaries.ContainsKey($row.id)){$englishSummaries[$row.id]}else{$row.summary}
+    $row.englishSummary=if($englishSummaries.ContainsKey($row.id)){$englishSummaries[$row.id]}elseif($row.englishDetailSummary){$row.englishDetailSummary}else{$row.summary}
     $row.detailSummary=if($manifest.summary){[string]$manifest.summary}else{$row.summary}
     $row.platforms=@($manifest.platforms)
     $row.actions=@(if($null -eq $manifest.actions){@{id='open';title='打开';requiresUI=$true}}else{$manifest.actions})
@@ -49,7 +49,7 @@ foreach($row in $rows){
         '{"'+(&$escape $_.id)+'",L"'+(&$escape $_.title)+'",'+([bool]$_.requiresUI).ToString().ToLowerInvariant()+'}'
     })
     $header+="inline constexpr std::array<CatalogAction,$($actions.Count)> $actionArray={{"+($actions -join ',')+"}};`n"
-    $catalogRows+='    {"'+$row.id+'",L"'+$row.name+'","'+$row.runtime+'","'+$row.version+'","'+$row.minimumHostVersion+'","'+$row.maximumHostVersion+'",'+$row.hostProtocol+',"'+$row.homeEntry+'",'+$row.available.ToString().ToLowerInvariant()+','+$row.category+',L"'+(&$escape $row.summary)+'",L"'+(&$escape $row.englishSummary)+'",L"'+(&$escape $row.detailSummary)+'",L"'+(&$escape $row.englishDetailSummary)+'",L"'+(&$escape $row.introduction)+'",L"'+(&$escape $row.englishIntroduction)+'",L"'+(&$escape ($row.platforms -join ', '))+'",'+$actionArray+'},'+"`n"
+    $catalogRows+='    {"'+$row.id+'",L"'+$row.name+'","'+$row.runtime+'","'+$row.version+'","'+$row.minimumHostVersion+'","'+$row.maximumHostVersion+'",'+$row.hostProtocol+',"'+$row.homeEntry+'",'+$row.available.ToString().ToLowerInvariant()+','+$row.category+',L"'+(&$escape $row.summary)+'",L"'+(&$escape $row.englishSummary)+'",L"'+(&$escape $row.detailSummary)+'",L"'+(&$escape $row.englishDetailSummary)+'",L"'+(&$escape $row.introduction)+'",L"'+(&$escape $row.englishIntroduction)+'",L"'+(&$escape ($row.platforms -join ', '))+'",'+$actionArray+',L"'+(&$escape $row.englishName)+'",L"'+(&$escape $row.keywords)+'"},'+"`n"
 }
 $header+="inline constexpr std::array<CatalogApp,$count> Catalog={{`n"+$catalogRows
 $header+='}};'+"`ninline constexpr std::array<const char*,$count> CatalogOrder={"+(($order|ForEach-Object {'"'+$_+'"'}) -join ',')+"};`n}`n"

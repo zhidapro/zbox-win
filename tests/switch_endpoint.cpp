@@ -30,7 +30,7 @@ public:
     Discovery Discover(const Target&) override{return {scenario_!=L"discovery-fail",false,{},false};}
     bool Launch(const Target&) override{return scenario_!=L"launch-fail";}
     bool Restore(const Window&) override{return false;}
-    bool RequestForeground(const Window&) override{return false;}
+    bool RequestForeground(const std::vector<Window>&) override{return false;}
 };
 const char* Status(Outcome outcome){
     switch(outcome){

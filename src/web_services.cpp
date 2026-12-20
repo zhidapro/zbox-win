@@ -1,4 +1,7 @@
 #include "web_services.hpp"
+#include "host_preferences.hpp"
+#include "host_web_settings.hpp"
+#include "host_prompt_settings.hpp"
 #include "io_path.hpp"
 #include <shobjidl.h>
 #include <shellapi.h>
@@ -266,7 +269,11 @@ std::string Services::Call(const std::string& method,yyjson_val* value){
     if(method.starts_with("storage.")&&!Has(method))Fail("permission_denied");
     if(method=="clipboard.writeRichText"&&!Has(method))Fail("permission_denied");
     if(method.starts_with("transfer.")&&!Has("archive.manage")&&!Has("clipboard.writeRichText")&&!Has("network.image")&&!Has("storage.writeText")&&!Has("file.export"))Fail("permission_denied");
-    if(method=="transfer.begin"){auto size=Number(value,"size");if(size>(Has("archive.manage")||Has("clipboard.writeRichText")||Has("network.image")||Has("file.export")?ItemLimit:128*1024)||reserved+size>TotalLimit||transfers.size()>=CountLimit)Fail("transfer_failed");auto id=UUID();transfers.emplace(id,Transfer{size,{}});reserved+=size;return Quote(id);}
+    const size_t documentLimit=manifest.id=="official.prompt-library"?8*1024*1024:
+        manifest.id=="official.hot-news"?4*1024*1024:
+        manifest.web&&manifest.web->storageRoot=="business"?128*1024:1024*1024;
+    const size_t transferLimit=manifest.id=="official.prompt-library"||manifest.id=="official.hot-news"?documentLimit:128*1024;
+    if(method=="transfer.begin"){auto size=Number(value,"size");if(size>(Has("archive.manage")||Has("clipboard.writeRichText")||Has("network.image")||Has("file.export")?ItemLimit:transferLimit)||reserved+size>TotalLimit||transfers.size()>=CountLimit)Fail("transfer_failed");auto id=UUID();transfers.emplace(id,Transfer{size,{}});reserved+=size;return Quote(id);}
     if(method.starts_with("transfer.")||method=="clipboard.writeRichText"){
         auto token=[&](const std::string& id)->Transfer&{auto it=transfers.find(id);if(it==transfers.end())Fail("transfer_failed");return it->second;};auto discard=[&](const std::string& id){auto it=transfers.find(id);if(it!=transfers.end()){reserved-=it->second.expected;transfers.erase(it);}};
         if(method=="clipboard.writeRichText"){auto html=Get(value,"html"),text=Get(value,"text");auto& h=token(html);auto& t=token(text);if(h.expected!=h.bytes.size()||t.expected!=t.bytes.size())Fail("transfer_failed");WriteRichClipboard(owner,{reinterpret_cast<const char*>(h.bytes.data()),h.bytes.size()},{reinterpret_cast<const char*>(t.bytes.data()),t.bytes.size()});discard(html);discard(text);return "true";}
@@ -276,12 +283,29 @@ std::string Services::Call(const std::string& method,yyjson_val* value){
         auto key=Get(value,"path");auto relative=Relative(key);auto directory=Utf8(relative.begin()->wstring());
         if(!manifest.web||std::find(manifest.web->storageDirectories.begin(),manifest.web->storageDirectories.end(),directory)==manifest.web->storageDirectories.end()||std::distance(relative.begin(),relative.end())<2)Fail("permission_denied");
         auto base=manifest.web->storageRoot=="business"?business:business/L"web-storage",path=base/relative;
-        const size_t limit=manifest.web->storageRoot=="business"?128*1024:1024*1024;
+        const size_t limit=documentLimit;
+        if(manifest.id=="official.prompt-library"&&key!="prompts/library.json")Fail("permission_denied");
+        if(manifest.id=="official.hot-news"){
+            const auto& feeds=websettings::Feeds;
+            const bool allowed=std::any_of(std::begin(feeds),std::end(feeds),[&](const auto& feed){
+                return std::string_view(feed.id)!="x"&&key==std::string("cache/")+feed.id+".json";
+            });
+            if(!allowed)Fail("permission_denied");
+        }
         if(method=="storage.readText"){if(!fs::exists(IoPath(path)))return "null";auto text=ReadText(path,limit);Wide(text);return Quote(text);}
         if(method=="storage.writeText"){
             auto transfer=yyjson_obj_get(value,"transfer");std::string content,token;
             if(transfer){token=Text(transfer);auto found=transfers.find(token);if(found==transfers.end()||found->second.expected!=found->second.bytes.size())Fail("transfer_failed");content.assign(found->second.bytes.begin(),found->second.bytes.end());}else content=Get(value,"text");
             if(content.size()>limit)Fail("transfer_failed");Wide(content);size_t total=content.size(),count=0;
+            if(manifest.id=="official.prompt-library")promptsettings::Validate(content);
+            std::optional<websettings::NewsCacheLock> cacheLock;
+            if(manifest.id=="official.hot-news"){
+                cacheLock.emplace();
+                const auto doc=Parse(content);
+                auto settings=ReadLightAppSettings(business.parent_path().parent_path(),manifest.id);
+                if(Get(yyjson_doc_get_root(doc.get()),"cacheRevision")!=settings["cacheRevision"])
+                    Fail("configuration_changed");
+            }
             for(const auto& dir:manifest.web->storageDirectories){auto folder=base/Wide(dir);Safe(folder);if(fs::exists(IoPath(folder)))for(const auto& file:fs::recursive_directory_iterator(IoPath(folder))){Safe(file.path());if(++count>4096)Fail("quota_exceeded");if(file.is_regular_file()&&file.path()!=path)total+=file.file_size();if(total>32*1024*1024)Fail("quota_exceeded");}}
             WriteText(path,content);if(!token.empty()){reserved-=transfers.at(token).expected;transfers.erase(token);}return "true";
         }Fail("unknown_method");

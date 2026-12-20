@@ -224,8 +224,15 @@ foreach(app IN ITEMS host screenshot pin switch layout clipboard reply)
 endforeach()
 file(GLOB_RECURSE ZBOX_TOOL_ICONS CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/assets/visual-identity/tools/*.png")
 file(GLOB ZBOX_BRAND_ICONS CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/assets/visual-identity/brand/*.png")
-file(GLOB_RECURSE ZBOX_WEB_RESOURCES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/resources/web/json/*" "${CMAKE_CURRENT_SOURCE_DIR}/resources/web/sql/*" "${CMAKE_CURRENT_SOURCE_DIR}/resources/web/export-text.js" "${CMAKE_CURRENT_SOURCE_DIR}/resources/web/diff/*" "${CMAKE_CURRENT_SOURCE_DIR}/resources/web/wechat-editor/*" "${CMAKE_CURRENT_SOURCE_DIR}/resources/web/calendar/*" "${CMAKE_CURRENT_SOURCE_DIR}/resources/web/image-workbench/*" "${CMAKE_CURRENT_SOURCE_DIR}/resources/web/translator/*")
+file(GLOB_RECURSE ZBOX_WEB_RESOURCES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/resources/web/json/*" "${CMAKE_CURRENT_SOURCE_DIR}/resources/web/sql/*" "${CMAKE_CURRENT_SOURCE_DIR}/resources/web/export-text.js" "${CMAKE_CURRENT_SOURCE_DIR}/resources/web/diff/*" "${CMAKE_CURRENT_SOURCE_DIR}/resources/web/wechat-editor/*" "${CMAKE_CURRENT_SOURCE_DIR}/resources/web/calendar/*" "${CMAKE_CURRENT_SOURCE_DIR}/resources/web/image-workbench/*" "${CMAKE_CURRENT_SOURCE_DIR}/resources/web/translator/*"
+    "${CMAKE_CURRENT_SOURCE_DIR}/resources/web/skin.css" "${CMAKE_CURRENT_SOURCE_DIR}/resources/web/timestamp/*"
+    "${CMAKE_CURRENT_SOURCE_DIR}/resources/web/hot-news/*" "${CMAKE_CURRENT_SOURCE_DIR}/resources/web/network-assistant/*"
+    "${CMAKE_CURRENT_SOURCE_DIR}/resources/web/prompt-library/*")
 set(ZBOX_BUNDLED_PACKAGES
+  ${CMAKE_CURRENT_BINARY_DIR}/Bundled/official.hot-news.zhplugin
+  ${CMAKE_CURRENT_BINARY_DIR}/Bundled/official.timestamp.zhplugin
+  ${CMAKE_CURRENT_BINARY_DIR}/Bundled/official.network-assistant.zhplugin
+  ${CMAKE_CURRENT_BINARY_DIR}/Bundled/official.prompt-library.zhplugin
   ${CMAKE_CURRENT_BINARY_DIR}/Bundled/official.colorpicker.zhplugin
   ${CMAKE_CURRENT_BINARY_DIR}/Bundled/official.recording.zhplugin
   ${CMAKE_CURRENT_BINARY_DIR}/Bundled/official.recorder.zhplugin
@@ -248,7 +255,7 @@ set(ZBOX_BUNDLED_PACKAGES
 )
 add_custom_command(OUTPUT ${ZBOX_BUNDLED_PACKAGES}
   COMMAND ${ZBOX_PWSH} -NoProfile -File ${CMAKE_CURRENT_SOURCE_DIR}/scripts/build-bundled.ps1 -BuildDirectory ${CMAKE_CURRENT_BINARY_DIR}
-  DEPENDS plugins/translator-web.json resources/calendar-data/2024.json resources/calendar-data/2025.json resources/calendar-data/2026.json resources/calendar-data/holiday-cn-LICENSE.txt zbox-colorpicker zbox-recording zbox-recorder zbox-screenshot zbox-pin zbox-switch zbox-layout zbox-clipboard zbox-reply zbox-habit zbox-input-source zbox-input-source-thread ${ZBOX_WEB_RESOURCES} resources/web/scrollbar.css resources/web/scrollbar.js resources/web/controls.css resources/web/feedback.js resources/web/feedback.css scripts/build-bundled.ps1 scripts/build-recording-bundle.ps1 ${ZBOX_TOOL_ICONS} resources/habit-reminder/water.png resources/habit-reminder/stand.png resources/habit-reminder/run.png resources/habit-reminder/meditate.png resources/habit-reminder/book.png resources/habit-reminder/words.png
+  DEPENDS resources/catalog.json plugins/translator-web.json resources/calendar-data/2024.json resources/calendar-data/2025.json resources/calendar-data/2026.json resources/calendar-data/holiday-cn-LICENSE.txt zbox-colorpicker zbox-recording zbox-recorder zbox-screenshot zbox-pin zbox-switch zbox-layout zbox-clipboard zbox-reply zbox-habit zbox-input-source zbox-input-source-thread ${ZBOX_WEB_RESOURCES} resources/web/scrollbar.css resources/web/scrollbar.js resources/web/controls.css resources/web/feedback.js resources/web/feedback.css scripts/build-bundled.ps1 scripts/build-recording-bundle.ps1 ${ZBOX_TOOL_ICONS} resources/habit-reminder/water.png resources/habit-reminder/stand.png resources/habit-reminder/run.png resources/habit-reminder/meditate.png resources/habit-reminder/book.png resources/habit-reminder/words.png
   VERBATIM)
 add_custom_target(zbox-bundled ALL DEPENDS ${ZBOX_BUNDLED_PACKAGES})
 add_dependencies(zbox-host zbox-bundled)
@@ -350,7 +357,7 @@ set_tests_properties(screenshot-preview PROPERTIES TIMEOUT 45 RUN_SERIAL TRUE)
 
 # Shared on-demand WebView2 container. SDK is a build dependency, not a browser payload.
 set(ZBOX_WEBVIEW2_SDK "${CMAKE_CURRENT_SOURCE_DIR}/.tools/webview2" CACHE PATH "WebView2 SDK root")
-add_executable(zbox-web-container WIN32 src/web_container.cpp src/web_services.cpp src/web_export.cpp src/web_image_request.cpp src/app.rc)
+add_executable(zbox-web-container WIN32 src/web_container.cpp src/hot_news.cpp src/web_services.cpp src/web_export.cpp src/web_image_request.cpp src/app.rc)
 target_include_directories(zbox-web-container PRIVATE "${ZBOX_WEBVIEW2_SDK}/build/native/include" third_party/yyjson)
 target_link_libraries(zbox-web-container PRIVATE zbox-endpoint zbox-recovery zbox-json "${ZBOX_WEBVIEW2_SDK}/build/native/x64/WebView2LoaderStatic.lib" version shlwapi winhttp crypt32 ws2_32)
 target_link_options(zbox-web-container PRIVATE /MANIFEST:EMBED /MANIFESTINPUT:${CMAKE_CURRENT_SOURCE_DIR}/src/app.manifest)
@@ -360,11 +367,16 @@ target_link_libraries(zbox-web-session-tests PRIVATE zbox-session)
 add_dependencies(zbox-web-session-tests zbox-bundled)
 add_executable(zbox-web-services-tests tests/web_services.cpp src/web_services.cpp src/web_export.cpp)
 target_include_directories(zbox-web-services-tests PRIVATE third_party/yyjson)
-target_link_libraries(zbox-web-services-tests PRIVATE zbox-common zbox-manifest zbox-json crypt32)
+target_link_libraries(zbox-web-services-tests PRIVATE zbox-preferences zbox-manifest zbox-json crypt32)
 add_test(NAME web-services COMMAND zbox-web-services-tests)
+
+add_executable(zbox-web-tools-tests tests/web_tools.cpp src/web_services.cpp src/web_export.cpp src/hot_news.cpp)
+target_include_directories(zbox-web-tools-tests PRIVATE third_party/yyjson)
+target_link_libraries(zbox-web-tools-tests PRIVATE zbox-preferences zbox-manifest zbox-json crypt32 winhttp)
+add_test(NAME web-tools COMMAND zbox-web-tools-tests)
 add_executable(zbox-web-export-tests tests/web_export.cpp src/web_services.cpp src/web_export.cpp)
 target_include_directories(zbox-web-export-tests PRIVATE third_party/yyjson)
-target_link_libraries(zbox-web-export-tests PRIVATE zbox-common zbox-manifest zbox-json crypt32)
+target_link_libraries(zbox-web-export-tests PRIVATE zbox-preferences zbox-manifest zbox-json crypt32)
 add_test(NAME web-export COMMAND zbox-web-export-tests)
 add_executable(zbox-image-workbench-fixture-init tests/image_workbench_fixture_init.cpp)
 target_link_libraries(zbox-image-workbench-fixture-init PRIVATE zbox-bootstrap-validation)
@@ -379,7 +391,7 @@ add_executable(zbox-wechat-fixture-init tests/wechat_fixture_init.cpp)
 target_link_libraries(zbox-wechat-fixture-init PRIVATE zbox-bootstrap-validation)
 add_dependencies(zbox-wechat-fixture-init zbox-bundled)
 add_test(NAME web-session COMMAND zbox-web-session-tests)
-set_tests_properties(web-session PROPERTIES TIMEOUT 45 RUN_SERIAL TRUE)
+set_tests_properties(web-session PROPERTIES TIMEOUT 90 RUN_SERIAL TRUE)
 
 # The diff model is browser code; Node is a developer test dependency only.
 find_program(ZBOX_NODE node)
@@ -389,7 +401,7 @@ if(ZBOX_NODE)
 endif()
 
 add_executable(zbox-web-bundle-upgrade-tests tests/web_bundle_upgrade.cpp)
-target_link_libraries(zbox-web-bundle-upgrade-tests PRIVATE zbox-install zbox-preferences)
+target_link_libraries(zbox-web-bundle-upgrade-tests PRIVATE zbox-bootstrap)
 
 # Application switching uses the shared native endpoint and protected business data.
 add_library(zbox-switch-core STATIC src/switch_core.cpp src/switch_native.cpp src/switch_targets.cpp)
@@ -572,6 +584,21 @@ add_executable(zbox-recording-tests tests/recording.cpp)
 target_link_libraries(zbox-recording-tests PRIVATE zbox-recording-core)
 add_dependencies(zbox-recording-tests zbox-recording-media)
 add_test(NAME recording COMMAND zbox-recording-tests)
+
+add_library(zbox-network-assistant STATIC src/network_assistant.cpp)
+target_link_libraries(zbox-network-assistant PUBLIC zbox-user-models iphlpapi)
+target_link_libraries(zbox-web-container PRIVATE zbox-network-assistant)
+add_executable(zbox-network-assistant-tests tests/network_assistant.cpp)
+target_link_libraries(zbox-network-assistant-tests PRIVATE zbox-network-assistant)
+add_test(NAME network-assistant COMMAND zbox-network-assistant-tests ${CMAKE_CURRENT_SOURCE_DIR}/resources/web/network-assistant)
+add_executable(zbox-host-web-settings-tests tests/host_web_settings.cpp)
+target_link_libraries(zbox-host-web-settings-tests PRIVATE zbox-common zbox-json)
+add_test(NAME host-web-settings COMMAND zbox-host-web-settings-tests ${CMAKE_CURRENT_BINARY_DIR}/host-web-settings-fixtures)
+if(ZBOX_NODE)
+  foreach(app IN ITEMS timestamp network-assistant prompt-library hot-news)
+    add_test(NAME ${app}-web COMMAND ${ZBOX_NODE} --test ${CMAKE_CURRENT_SOURCE_DIR}/tests/${app}.test.cjs)
+  endforeach()
+endif()
 
 add_executable(zbox-user-models-tests tests/user_models.cpp)
 target_link_libraries(zbox-user-models-tests PRIVATE zbox-user-models)

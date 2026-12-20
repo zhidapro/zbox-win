@@ -274,6 +274,11 @@ PluginManifest ReadPluginManifest(std::string_view json, const HostCompatibility
     m.capabilities=Strings(yyjson_obj_get(object,"capabilities"),"$.capabilities");
     std::set<std::string> capabilities={"audio.capture","camera.capture","keyboard.observe","screen.capture","clipboard.writeImage","clipboard.readImage","clipboard.writeText","network.request","app.activate","window.arrange","clipboard.history","clipboard.write","target.paste","settings.write"};
     if(m.runtime=="web") capabilities={"file.export","settings.open","clipboard.readText","settings.read","network.request","clipboard.writeText","clipboard.writeRichText","archive.manage","network.image","network.fetch","storage.readText","storage.writeText"};
+    if(m.runtime=="web"&&source==PackageSource::Bundled){
+        if(m.id=="official.network-assistant")capabilities.insert("assistant.request");
+        if(m.id=="official.hot-news")capabilities.insert("news.fetch");
+        if(m.id=="official.hot-news"||m.id=="official.prompt-library")capabilities.insert("links.open");
+    }
     for(size_t i=0;i<m.capabilities.size();++i) if(!capabilities.contains(m.capabilities[i])) Fail("unsupported_capability","$.capabilities["+std::to_string(i)+"]");
     if(std::find(m.capabilities.begin(),m.capabilities.end(),"network.fetch")!=m.capabilities.end()&&(!m.web||m.web->networkResources.empty()))Fail("missing_network_resources","$.web.networkResources");
     auto has=[&](const char* c){return std::find(m.capabilities.begin(),m.capabilities.end(),c)!=m.capabilities.end();};

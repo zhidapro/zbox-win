@@ -81,7 +81,7 @@ LRESULT CALLBACK DetailValueProc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp,UINT_PTR
     return DefSubclassProc(hwnd,msg,wp,lp);
 }
 
-void AddDetailValue(int index,const std::wstring& value,int x,int y,int width,int height){
+HWND AddDetailValue(int index,const std::wstring& value,int x,int y,int width,int height){
     auto field=CreateWindowExW(0,L"EDIT",value.c_str(),WS_CHILD|WS_VISIBLE|WS_TABSTOP|ES_MULTILINE|ES_READONLY,
         Scale(mainWindow,x),Scale(mainWindow,y),Scale(mainWindow,width),Scale(mainWindow,height),settingsPane,
         reinterpret_cast<HMENU>(static_cast<INT_PTR>(DetailValueFirst+index)),GetModuleHandleW(nullptr),nullptr);
@@ -94,6 +94,7 @@ void AddDetailValue(int index,const std::wstring& value,int x,int y,int width,in
     SetWindowSubclass(field,DetailValueProc,1,0);
     controls.push_back(field);
     paneControls.push_back({field,y});
+    return field;
 }
 
 std::wstring DetailVersionRange(const std::string& minimum,const std::string& maximum){
@@ -104,6 +105,8 @@ std::wstring DetailVersionRange(const std::string& minimum,const std::string& ma
 }
 
 std::wstring DetailActionTitle(std::string_view app,std::wstring_view name,std::string_view id,const std::wstring& title){
+    if(id=="open"&&context.english&&(app=="official.sql"||app=="official.hot-news"||app=="official.timestamp"||
+        app=="official.network-assistant"||app=="official.prompt-library"))return L"Open "+std::wstring(name);
     if(title!=Wide(std::string(id))&&title!=L"打开")return title;
     struct ActionName {std::string_view app,id;const wchar_t* zh;const wchar_t* en;};
     constexpr ActionName labels[]={
@@ -174,7 +177,7 @@ void BuildDetails(int width,int height){
     line(name,27,palette.ink,true);
     y+=7;
     auto detailsSummary=SettingsText(app.detailSummary,app.englishDetailSummary);
-    if(manifest&&manifest->summary&&!manifest->summary->empty()&&Wide(*manifest->summary)!=app.detailSummary)
+    if(manifest&&(!context.english||!*app.englishName)&&manifest->summary&&!manifest->summary->empty()&&Wide(*manifest->summary)!=app.detailSummary)
         detailsSummary=localize(Wide(*manifest->summary));
     line(detailsSummary,13,palette.secondary);
     y+=gap;

@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'">
+  <title>热点新闻</title>
+  <link rel="stylesheet" href="news.css">
+  <link rel="stylesheet" href="skin.css">
+  <link rel="stylesheet" href="feedback.css">
+</head>
+<body>
+<main>
+  <header>
+    <img id="icon" width="46" height="46" src="icon.png" alt="">
+    <div class="heading"><h1 id="heading">热点总览</h1><div id="metadata" aria-live="polite"></div></div>
+    <label class="search">
+      <svg viewBox="0 0 20 20"><circle cx="8.5" cy="8.5" r="6"/><path d="m13 13 4.5 4.5"/></svg>
+      <input type="search" id="search" spellcheck="false" autocomplete="off" aria-keyshortcuts="Control+F" placeholder="搜索全部热点">
+      <kbd>Ctrl F</kbd>
+    </label>
+    <div class="layouts">
+      <button id="grid" aria-label="热点总览" aria-pressed="true">
+        <svg viewBox="0 0 20 20"><rect x="2.5" y="2.5" width="6" height="6" rx="1"/><rect x="11.5" y="2.5" width="6" height="6" rx="1"/><rect x="2.5" y="11.5" width="6" height="6" rx="1"/><rect x="11.5" y="11.5" width="6" height="6" rx="1"/></svg>
+      </button>
+      <button id="list" aria-label="完整榜单" aria-pressed="false">
+        <svg viewBox="0 0 20 20"><path d="M2 4h1m4 0h11M2 10h1m4 0h11M2 16h1m4 0h11"/></svg>
+      </button>
+    </div>
+    <button id="refresh" class="primary" aria-keyshortcuts="Control+R" disabled>
+      <svg viewBox="0 0 20 20"><path d="M3 3v5h5M3.5 7a7 7 0 0 1 13-1M17 17v-5h-5m4.5 1a7 7 0 0 1-13 1"/></svg>
+      <span>刷新</span>
+    </button>
+  </header>
+  <aside id="warnings" role="status" hidden></aside>
+  <div class="body">
+    <nav id="nav" class="panel" hidden></nav>
+    <div id="results" tabindex="0"></div>
+  </div>
+</main>
+<script src="feedback.js"></script>
+<script src="feeds.js"></script>
+<script src="model.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

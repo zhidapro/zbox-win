@@ -10,6 +10,11 @@
 #include "yyjson.h"
 #include "web_services.hpp"
 #include "web_bridge.hpp"
+#include "host_version.h"
+#include "web_tools.hpp"
+#include "network_assistant.hpp"
+#include "hot_news.hpp"
+#include <shellapi.h>
 #include "web_request.hpp"
 #include <future>
 
@@ -74,7 +79,11 @@ void ShowError(HWND owner,const std::exception& error){
     auto detail=Wide(error.what());
     ui::ConfirmReminder(owner,{{L"操作失败",detail,L"",L"",L"返回"},{L"Operation failed",detail,L"",L"Back"}},appearance);
 }
-bool AllowClose(){if((manifest.web&&manifest.web->readOnly)||!dirty||!manifest.preparesClose.value_or(false)||values["closeReminder"]!="true")return true;return ui::ConfirmReminder(window,{{L"关闭当前窗口？",L"关闭后，当前输入将被清空且无法恢复。",L"可在轻应用设置中关闭此提醒。",L"放弃并关闭",L"继续编辑"},{L"Close this window?",L"Closing clears your current input. It cannot be restored.",L"You can turn off this reminder in the light app’s settings.",L"Discard and close",L"Keep editing"}},appearance);}
+bool AllowClose(){
+    if(manifest.id=="official.prompt-library"&&dirty)
+        return ui::ConfirmReminder(window,{{L"放弃未保存的更改？",L"关闭后，当前编辑的内容将丢失。",L"",L"放弃并关闭",L"继续编辑"},
+            {L"Discard unsaved changes?",L"Closing the window will discard your edits.",L"",L"Discard and close",L"Keep editing"}},appearance);
+    if((manifest.web&&manifest.web->readOnly)||!dirty||!manifest.preparesClose.value_or(false)||values["closeReminder"]!="true")return true;return ui::ConfirmReminder(window,{{L"关闭当前窗口？",L"关闭后，当前输入将被清空且无法恢复。",L"可在轻应用设置中关闭此提醒。",L"放弃并关闭",L"继续编辑"},{L"Close this window?",L"Closing clears your current input. It cannot be restored.",L"You can turn off this reminder in the light app’s settings.",L"Discard and close",L"Keep editing"}},appearance);}
 
 void Clipboard(const std::wstring& text){
     Check(OpenClipboard(window),"clipboard_open");struct Close{~Close(){CloseClipboard();}} close;
@@ -113,11 +122,17 @@ void PollArticleList(){
 }
 
 #include "web_translation.inc"
+#include "web_tools.inc"
 HRESULT Configure(ICoreWebView2Controller* value){
     controller=value;controller->get_CoreWebView2(&web);LayoutContent();
     ComPtr<ICoreWebView2Settings> settings;web->get_Settings(&settings);settings->put_AreDevToolsEnabled(FALSE);settings->put_IsStatusBarEnabled(FALSE);settings->put_AreDefaultScriptDialogsEnabled(FALSE);settings->put_AreHostObjectsAllowed(FALSE);
     EventRegistrationToken token{};
-    web->add_NavigationStarting(Callback<ICoreWebView2NavigationStartingEventHandler>([](ICoreWebView2*,ICoreWebView2NavigationStartingEventArgs* args){LPWSTR uri{};args->get_Uri(&uri);args->put_Cancel(!uri||entryURL!=uri);CoTaskMemFree(uri);return S_OK;}).Get(),&token);
+    web->add_NavigationStarting(Callback<ICoreWebView2NavigationStartingEventHandler>([](ICoreWebView2*,ICoreWebView2NavigationStartingEventArgs* args){
+        // Reloading would bypass the host's draft confirmation and reset running checks.
+        LPWSTR uri{};args->get_Uri(&uri);
+        args->put_Cancel(!uri||entryURL!=uri||(loaded&&webtools::BuiltIn(manifest.id)));
+        CoTaskMemFree(uri);return S_OK;
+    }).Get(),&token);
     web->add_FrameNavigationStarting(Callback<ICoreWebView2NavigationStartingEventHandler>([](ICoreWebView2*,ICoreWebView2NavigationStartingEventArgs* args){args->put_Cancel(TRUE);return S_OK;}).Get(),&token);
     web->add_NewWindowRequested(Callback<ICoreWebView2NewWindowRequestedEventHandler>([](ICoreWebView2*,ICoreWebView2NewWindowRequestedEventArgs* args){args->put_Handled(TRUE);return S_OK;}).Get(),&token);
     web->add_PermissionRequested(Callback<ICoreWebView2PermissionRequestedEventHandler>([](ICoreWebView2*,ICoreWebView2PermissionRequestedEventArgs* args){args->put_State(COREWEBVIEW2_PERMISSION_STATE_DENY);return S_OK;}).Get(),&token);
@@ -149,7 +164,7 @@ HRESULT Configure(ICoreWebView2Controller* value){
         LPWSTR json{};args->get_WebMessageAsJson(&json);if(!json)return S_OK;auto bytes=Utf8(json);CoTaskMemFree(json);if(bytes.size()>24001000)return S_OK;
         auto doc=yyjson_read(bytes.data(),bytes.size(),0);if(!doc)return S_OK;auto obj=yyjson_doc_get_root(doc);auto type=yyjson_obj_get(obj,"type");std::string kind=yyjson_is_str(type)?yyjson_get_str(type):"";
         if(kind=="dirty"){auto v=yyjson_obj_get(obj,"value");if(yyjson_is_bool(v))dirty=yyjson_get_bool(v);}
-        else if(kind=="service"&&bytes.size()<=65536){auto id=yyjson_obj_get(obj,"id"),method=yyjson_obj_get(obj,"method"),value=yyjson_obj_get(obj,"value");if(yyjson_is_uint(id)&&yyjson_is_str(method)){auto requestID=yyjson_get_uint(id);std::string name=yyjson_get_str(method);try{if(TranslationService(requestID,name,value)){}else if(name=="settings.open"){if(std::find(manifest.capabilities.begin(),manifest.capabilities.end(),name)==manifest.capabilities.end())throw std::runtime_error("permission_denied");endpoint->OpenSettings();DataReply(requestID,"true");}else if(name=="network.fetch"){
+        else if(kind=="service"&&bytes.size()<=65536){auto id=yyjson_obj_get(obj,"id"),method=yyjson_obj_get(obj,"method"),value=yyjson_obj_get(obj,"value");if(yyjson_is_uint(id)&&yyjson_is_str(method)){auto requestID=yyjson_get_uint(id);std::string name=yyjson_get_str(method);try{if(ToolService(requestID,name,value)||TranslationService(requestID,name,value)){}else if(name=="settings.open"){if(std::find(manifest.capabilities.begin(),manifest.capabilities.end(),name)==manifest.capabilities.end())throw std::runtime_error("permission_denied");endpoint->OpenSettings();DataReply(requestID,"true");}else if(name=="network.fetch"){
             auto url=yyjson_obj_get(value,"url");if(std::find(manifest.capabilities.begin(),manifest.capabilities.end(),name)==manifest.capabilities.end()||!manifest.web||!yyjson_is_str(url))throw std::runtime_error("permission_denied");
             auto address=std::string(yyjson_get_str(url),yyjson_get_len(url));if(!AllowsWebURL(*manifest.web,address))throw std::runtime_error("permission_denied");if(textJobs.size()+imageJobs.size()>=8)throw std::runtime_error("network_failed");
             std::stop_source stop;auto token=stop.get_token();textJobs.push_back({requestID,std::move(stop),std::async(std::launch::async,[address,token]{try{return webservices::FetchText(address,token);}catch(...){throw std::runtime_error("network_failed");}})});SetTimer(window,2,50,nullptr);
@@ -157,7 +172,9 @@ HRESULT Configure(ICoreWebView2Controller* value){
         else if(kind=="copy"){auto id=yyjson_obj_get(obj,"id"),text=yyjson_obj_get(obj,"text");bool ok=false;if(yyjson_is_uint(id)&&yyjson_is_str(text)&&yyjson_get_len(text)<=16000000&&std::find(manifest.capabilities.begin(),manifest.capabilities.end(),"clipboard.writeText")!=manifest.capabilities.end()){try{auto content=Wide(std::string(yyjson_get_str(text),yyjson_get_len(text)));if(content.size()<=4000000){Clipboard(content);ok=true;}}catch(...){} }if(yyjson_is_uint(id))Eval(L"window.__zboxReply("+std::to_wstring(yyjson_get_uint(id))+L","+(ok?L"true":L"false")+L")");}
         yyjson_doc_free(doc);return S_OK;
     }).Get(),&token);
-    web->add_NavigationCompleted(Callback<ICoreWebView2NavigationCompletedEventHandler>([](ICoreWebView2*,ICoreWebView2NavigationCompletedEventArgs* args){BOOL ok{};args->get_IsSuccess(&ok);ComPtr<ICoreWebView2NavigationCompletedEventArgs2> details;int status=0;if(SUCCEEDED(args->QueryInterface(IID_PPV_ARGS(&details))))details->get_HttpStatusCode(&status);if(!ok||status!=200)Failed();else{loaded=true;Opened();}return S_OK;}).Get(),&token);
+    web->add_NavigationCompleted(Callback<ICoreWebView2NavigationCompletedEventHandler>([](ICoreWebView2*,ICoreWebView2NavigationCompletedEventArgs* args){
+        if(loaded&&webtools::BuiltIn(manifest.id))return S_OK; // A cancelled reload leaves the live document intact.
+        BOOL ok{};args->get_IsSuccess(&ok);ComPtr<ICoreWebView2NavigationCompletedEventArgs2> details;int status=0;if(SUCCEEDED(args->QueryInterface(IID_PPV_ARGS(&details))))details->get_HttpStatusCode(&status);if(!ok||status!=200)Failed();else{loaded=true;Opened();}return S_OK;}).Get(),&token);
     web->add_ProcessFailed(Callback<ICoreWebView2ProcessFailedEventHandler>([](ICoreWebView2*,ICoreWebView2ProcessFailedEventArgs*){Failed();return S_OK;}).Get(),&token);
     return web->AddScriptToExecuteOnDocumentCreated(WebServiceSDK,Callback<ICoreWebView2AddScriptToExecuteOnDocumentCreatedCompletedHandler>([](HRESULT hr,LPCWSTR){if(FAILED(hr)||FAILED(web->Navigate(entryURL.c_str())))Failed();return S_OK;}).Get());
 }
@@ -175,6 +192,7 @@ LRESULT CALLBACK Proc(HWND hwnd,UINT message,WPARAM wp,LPARAM lp){
     try{
         if(auto result=titleBar.Message(message,wp,lp))return *result;
         if(message==Request){auto request=endpoint->Take(lp);if(request->action=="context"){values=request->values;Context();}else if(request->action=="prepareClose")endpoint->PreparedClose(*request,AllowClose());else if(request->action=="stop"){if(endpoint->Reply(*request))DestroyWindow(hwnd);}else if(request->action=="open"){opening=std::move(request);if(loaded)Opened();else Start();}else endpoint->Reject(*request,"unsupported_action","Action is not supported by this container.");return 0;}
+        if(message==WM_TIMER&&wp==5){PollTools();return 0;}
         if(message==WM_TIMER&&wp==4){PollArticleList();return 0;}
         if(message==WM_TIMER&&wp==3){TranslationPoll();return 0;}
         if(message==WM_TIMER&&wp==1){Failed();return 0;}
@@ -191,14 +209,14 @@ LRESULT CALLBACK Proc(HWND hwnd,UINT message,WPARAM wp,LPARAM lp){
         if(message==WM_DPICHANGED){auto rect=reinterpret_cast<RECT*>(lp);SetWindowPos(hwnd,nullptr,rect->left,rect->top,rect->right-rect->left,rect->bottom-rect->top,SWP_NOZORDER);LayoutContent();return 0;}
         if(message==WM_SETTINGCHANGE||message==WM_THEMECHANGED){Context();return 0;}
         if(message==WM_SETFOCUS&&controller){controller->MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC);return 0;}
-        if(message==WM_DESTROY){articleListStop.request_stop();if(articleList.valid())articleList.wait();TranslationStop();RememberWindow();for(auto& job:textJobs)job.stop.request_stop();textJobs.clear();for(auto& job:imageJobs)job.stop.request_stop();imageJobs.clear();services.reset();if(visible)endpoint->Usage("main",false);if(controller)controller->Close();web.Reset();controller.Reset();environment.Reset();PostQuitMessage(0);return 0;}
+        if(message==WM_DESTROY){StopTools();articleListStop.request_stop();if(articleList.valid())articleList.wait();TranslationStop();RememberWindow();for(auto& job:textJobs)job.stop.request_stop();textJobs.clear();for(auto& job:imageJobs)job.stop.request_stop();imageJobs.clear();services.reset();if(visible)endpoint->Usage("main",false);if(controller)controller->Close();web.Reset();controller.Reset();environment.Reset();PostQuitMessage(0);return 0;}
     }catch(const std::exception& error){ShowError(hwnd,error);}
     return DefWindowProcW(hwnd,message,wp,lp);
 }
 }
 int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int){
     try{ComApartment apartment;SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);if(!NativeEndpoint::Requested())return 1;
-        root=Argument(L"--zbox-web-root");if(!root.is_absolute())return 1;std::ifstream file(root/L"manifest.json",std::ios::binary);std::string text((std::istreambuf_iterator<char>(file)),{});manifest=ReadPluginManifest(text,{"0.1.0","windows-x86_64",1},PackageSource::Bundled,root);if(manifest.runtime!="web")return 1;
+        root=Argument(L"--zbox-web-root");if(!root.is_absolute())return 1;std::ifstream file(root/L"manifest.json",std::ios::binary);std::string text((std::istreambuf_iterator<char>(file)),{});manifest=ReadPluginManifest(text,{ZBOX_HOST_VERSION,"windows-x86_64",1},PackageSource::Bundled,root);if(manifest.runtime!="web")return 1;
         entryURL=std::wstring(LocalOrigin)+Wide(manifest.entry);
         WNDCLASSW cls{};cls.lpfnWndProc=Proc;cls.hInstance=instance;cls.lpszClassName=L"zBoxWebContainer";cls.hCursor=LoadCursorW(nullptr,IDC_ARROW);RegisterClassW(&cls);
         auto dpi=GetDpiForSystem();RECT rect{0,0,MulDiv(1080,dpi,96),MulDiv(804,dpi,96)};

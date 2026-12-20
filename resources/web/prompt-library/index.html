@@ -1,0 +1,60 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'">
+  <title>提示词库</title>
+  <link rel="stylesheet" href="library.css">
+  <link rel="stylesheet" href="skin.css">
+  <link rel="stylesheet" href="feedback.css">
+</head>
+<body>
+  <svg xmlns="http://www.w3.org/2000/svg" aria-hidden="true" width="0" height="0" class="symbols">
+    <defs>
+      <g id="i-library"><rect x="3" y="4" width="18" height="14" rx="3"/><path d="m7 8 3 3-3 3m6 0h4M7 21h10"/></g>
+      <g id="i-grid"><rect x="3" y="3" width="7" height="7" rx="1.4"/><rect x="14" y="3" width="7" height="7" rx="1.4"/><rect x="3" y="14" width="7" height="7" rx="1.4"/><rect x="14" y="14" width="7" height="7" rx="1.4"/></g>
+      <path id="i-star" d="m12 2.85 2.88 5.81 6.41.94-4.65 4.53 1.1 6.38L12 17.49l-5.74 3.02 1.1-6.38L2.71 9.6l6.41-.94Z"/>
+      <path id="i-folder" d="M3 5h7l2 3h9v12H3Z"/>
+      <g id="i-clock"><circle cx="12" cy="12" r="9"/><path d="M12 6v6l4 2"/></g>
+      <path id="i-chevron" d="m9 5 7 7-7 7"/>
+      <path id="i-close" d="m5 5 14 14M5 19 19 5"/>
+      <g id="i-search"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4.5 4.5"/></g>
+      <g id="i-more"><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></g>
+      <g id="i-copy"><rect x="8" y="8" width="13" height="13" rx="2"/><path d="M16 5V3H3v13h2"/></g>
+      <g id="i-compass"><circle cx="12" cy="12" r="9"/><path d="m16 8-2.5 5.5L8 16l2.5-5.5Z"/></g>
+      <path id="i-external" d="M13 3h8v8m0-8L10 14m0-9H3v16h16v-7"/>
+      <path id="i-plus" d="M12 4v16M4 12h16"/>
+      <path id="i-undo" d="m3 8 5-5M3 8l5 5M3 8h10c9 0 9 12 0 12h-3"/>
+      <path id="i-edit" d="m15 3 6 6-12 12H3v-6Zm-3 3 6 6"/>
+      <path id="i-braces" d="M9 3H8a3 3 0 0 0-3 3v3c0 1.7-.7 3-2.5 3C4.3 12 5 13.3 5 15v3a3 3 0 0 0 3 3h1M15 3h1a3 3 0 0 1 3 3v3c0 1.7.7 3 2.5 3-1.8 0-2.5 1.3-2.5 3v3a3 3 0 0 1-3 3h-1"/>
+      <path id="i-warn" d="m12 3 10 18H2ZM12 9v5m0 3v.1"/>
+    </defs>
+  </svg>
+  <div id="status" class="empty" role="status"></div>
+  <div id="workspace" hidden>
+    <aside>
+      <div id="newAction"></div>
+      <nav id="sidebar"></nav>
+      <div id="marketAction"></div>
+    </aside>
+    <section id="list">
+      <div class="search">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-search"/></svg>
+        <input type="search" id="search" aria-keyshortcuts="Control+f Control+k" autocomplete="off">
+        <kbd>Ctrl F</kbd>
+      </div>
+      <div id="listHeader" class="row"></div>
+      <div id="results"></div>
+    </section>
+    <section id="detail"></section>
+    <section id="market" hidden></section>
+  </div>
+  <div id="menu" popover></div>
+  <dialog id="editor" aria-labelledby="editorTitle"></dialog>
+  <dialog id="reminder" role="alertdialog" aria-labelledby="reminderTitle" aria-describedby="reminderBody"></dialog>
+  <script src="library.js"></script>
+  <script src="feedback.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

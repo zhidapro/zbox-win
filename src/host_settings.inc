@@ -4,7 +4,7 @@ int SettingsTextHeight(const std::wstring& text,int width,int size,bool bold=fal
     if(text.empty())return 0;auto dc=GetDC(mainWindow);auto face=Font(size,bold,GetDpiForWindow(mainWindow));auto old=SelectObject(dc,face);RECT rect{0,0,Scale(mainWindow,std::max(1,width)),0};DrawTextW(dc,text.c_str(),-1,&rect,DT_CALCRECT|DT_WORDBREAK|DT_NOPREFIX);SelectObject(dc,old);DeleteObject(face);ReleaseDC(mainWindow,dc);return MulDiv(rect.bottom,96,GetDpiForWindow(mainWindow));
 }
 LRESULT CALLBACK SettingsChoiceProc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp,UINT_PTR,DWORD_PTR){
-    if(msg==WM_MOUSEWHEEL&&GetDlgCtrlID(hwnd)==591&&!SendMessageW(hwnd,CB_GETDROPPEDSTATE,0,0))return SendMessageW(GetParent(hwnd),msg,wp,lp);
+    if(msg==WM_MOUSEWHEEL&&(GetDlgCtrlID(hwnd)==591||(GetDlgCtrlID(hwnd)>=28200&&GetDlgCtrlID(hwnd)<=28205))&&!SendMessageW(hwnd,CB_GETDROPPEDSTATE,0,0))return SendMessageW(GetParent(hwnd),msg,wp,lp);
     if(msg==WM_PAINT){PAINTSTRUCT ps{};auto dc=BeginPaint(hwnd,&ps);RECT rect{};GetClientRect(hwnd,&rect);int w=MulDiv(rect.right,96,GetDpiForWindow(mainWindow)),h=MulDiv(rect.bottom,96,GetDpiForWindow(mainWindow));Fill(dc,rect,palette.surface);Box(dc,{0,0,w,h},palette.surface,GetFocus()==hwnd?palette.accent:palette.line,6);wchar_t label[256]{};GetWindowTextW(hwnd,label,256);T(dc,label,{10,0,w-28,h},13,palette.ink);auto pen=CreatePen(PS_SOLID,Scale(mainWindow,1),palette.secondary);auto previous=SelectObject(dc,pen);MoveToEx(dc,Scale(mainWindow,w-21),Scale(mainWindow,h/2-2),nullptr);LineTo(dc,Scale(mainWindow,w-17),Scale(mainWindow,h/2+2));LineTo(dc,Scale(mainWindow,w-13),Scale(mainWindow,h/2-2));SelectObject(dc,previous);DeleteObject(pen);EndPaint(hwnd,&ps);return 0;}
     if(msg==WM_SETFOCUS&&!rendering)EnsureVisible(hwnd);if(msg==WM_SETFOCUS||msg==WM_KILLFOCUS)InvalidateRect(hwnd,nullptr,FALSE);
     if(msg==WM_NCDESTROY)RemoveWindowSubclass(hwnd,SettingsChoiceProc,3);
@@ -68,6 +68,7 @@ std::pair<const wchar_t*,COLORREF> SettingsCategoryIcon(const std::wstring& titl
     }
     return {nullptr,0};
 }
+#include "host_web_settings.inc"
 void SettingsContent(){
     copies.clear();surfaces.clear();paneControls.clear();sectionOffsets.clear();sectionNames.clear();shortcutEditors.clear();settingUnavailable.clear();matchCount=0;
     int right=paneWidth-8,y=0,panel=-1;bool pendingGroup=false;std::wstring groupTitle,groupSubtitle,groupSearch,subTitle,subSearch;
@@ -145,9 +146,40 @@ void SettingsContent(){
         else if(id=="official.diff"){sub(L"使用方式",L"Usage");row(L"使用方式",L"Usage",L"行差异、行内高亮、跳转和忽略空白；输入仅保留在当前会话。",L"Line and inline differences, navigation and whitespace options. Session-only inputs.",160,action(351,L"打开",L"Open",enabled));}
         else if(id=="official.image-workbench"){sub(L"使用方式",L"Usage");row(L"使用方式",L"Usage",L"在本机处理图片并导出新文件，不修改原图。",L"Process images locally and export copies without modifying originals.",160,action(351,L"打开",L"Open",enabled));}
         else if(id=="official.calendar"){sub(L"使用方式",L"Usage");row(L"使用方式",L"Usage",L"按北京时间查看农历、节气与节日；内置 2024–2026 年调休数据，打开后每日检查当年及次年，离线沿用已有数据。",L"Lunar dates, solar terms and festivals use China Standard Time. Includes 2024–2026 schedules; checks current and next-year schedules daily while open, with offline cache.",160,action(351,L"打开",L"Open",enabled));}
+        #include "host_web_settings_rows.inc"
         else if(imported){sub(L"使用轻应用",L"Use this light app");row(L"打开轻应用",L"Open light app",L"打开或唤起同一个轻应用窗口。",L"Open or focus the same light app window.",160,action(351,L"打开",L"Open",enabled));}
         else {sub(L"截图与输出",L"Capture & output");row(L"开始截图",L"Start capture",L"拖动框选屏幕区域，再标注、复制或保存。",L"Select a region, then annotate, copy or save.",160,action(311,L"开始截图",L"Capture",enabled));row(L"窗口截图",L"Capture a window",L"选择需要截取的窗口。",L"Select the window to capture.",160,action(312,L"选择窗口",L"Choose window",enabled));row(L"整屏截图",L"Capture a display",L"截取当前显示器的完整画面。",L"Capture the entire current display.",160,action(313,L"截取整屏",L"Capture display",enabled));row(L"完成动作",L"Output",L"复制到剪贴板；仅点击保存时生成 PNG 文件。",L"Copy to the clipboard; save a PNG only when you choose Save.",64,badge(L"PNG",L"PNG"));}
-        if(installed){sub(L"版本与兼容性",L"Version & compatibility");std::wstring version=Wide(state->second.version)+L" · ZBox ≥ 0.1.0";if(imported){auto app=std::find_if(importedApps.begin(),importedApps.end(),[&](const auto& item){return item.id==id;});if(app!=importedApps.end()){version=Wide(app->version)+L" · ZBox ≥ "+Wide(app->minimumHostVersion.value_or("0.1.0"));if(app->maximumHostVersion)version+=L" · ≤ "+Wide(*app->maximumHostVersion);}}row(L"轻应用版本",L"App version",version.c_str(),version.c_str(),72,(id=="official.image-workbench"||id=="official.calendar"||id=="official.wechat-editor"||id=="official.json"||id=="official.sql"||id=="official.diff")?badge(L"Web",L"Web"):badge(L"原生",L"Native"));}
+        if(installed){
+            sub(L"版本与兼容性",L"Version & compatibility");
+            std::wstring version=Wide(state->second.version)+L" · ZBox ≥ 0.1.0";
+            auto app=std::find_if(importedApps.begin(),importedApps.end(),[&](const auto& item){return item.id==id;});
+            if(imported&&app!=importedApps.end()){
+                version=Wide(app->version)+L" · ZBox ≥ "+Wide(app->minimumHostVersion.value_or("0.1.0"));
+                if(app->maximumHostVersion)version+=L" · ≤ "+Wide(*app->maximumHostVersion);
+            }
+            row(L"轻应用版本",L"App version",version.c_str(),version.c_str(),72,
+                app!=importedApps.end()&&app->runtime=="web"?badge(L"Web",L"Web"):badge(L"原生",L"Native"));
+        }
+        if(id==toolSettings::News){
+            group(L"应用数据",L"App data");
+            subSearch=L"清除榜单缓存 Clear cache";
+            row(L"榜单缓存",L"Feed cache",
+                L"X 热议帖仅在窗口中显示，不写入磁盘。其他渠道在本机保留最近一次成功加载的榜单，方便离线查看。",
+                L"X posts are never saved to disk. Other sources keep their last successful results on this PC for offline reading.",
+                160,action(toolSettings::ClearCache,L"清除榜单缓存",L"Clear cache"));
+            toolSettings::WatchData(toolSettings::ClearCache,copies.size()-2);
+        }
+        if(id==toolSettings::Prompts){
+            group(L"应用数据",L"App data");
+            const auto path=promptsettings::Location(dataRoot).parent_path().wstring();
+            subSearch=L"导出 JSON 备份 Export JSON backup "+path;
+            row(L"已保存的提示词",L"Saved prompts",L"",L"",160,
+                action(toolSettings::Export,L"导出 JSON 备份",L"Export JSON backup",enabled));
+            if(GetDlgItem(settingsPane,toolSettings::Export)){
+                toolSettings::WatchData(toolSettings::Export,copies.size()-1);
+                y+=toolSettings::PromptPath(path,right-38,y)+14;
+            }
+        }
         if(id=="official.sql"||id=="official.image-workbench"||id=="official.diff"||id=="official.wechat-editor"){group(L"应用提醒",L"App reminders");row(L"关闭前提醒",L"Confirm before closing",L"有输入内容时，关闭前弹窗确认。关闭提醒后将直接退出，当前输入不会保留。",L"Confirm before closing when there is input. When off, closing discards the input immediately.",40,toggle(356,appData.at(importedID).closeReminder,L"关闭前提醒",L"Confirm before closing"));}
         if(pinPage){group(L"应用提醒",L"App reminders");row(L"关闭前提醒",L"Confirm before closing",L"关闭贴图前确认，取消关闭会保留当前贴图。",L"Confirm before closing; cancelling keeps the current pins.",40,toggle(342,appData.at("official.pin").closeReminder,L"关闭前提醒",L"Confirm before closing"));}
         if(!pinPage&&!imported){group(L"系统权限",L"System permissions");row(L"屏幕捕获",L"Screen capture",L"执行截图时按需捕获。Windows 无需单独开启屏幕录制权限；受保护的画面可能无法截取。",L"Capture only when requested. Windows needs no separate Screen Recording permission; protected content may be unavailable.");}
@@ -207,7 +239,11 @@ void SettingsContent(){
         }
         if(id=="official.json"){group(L"外观界面",L"Appearance");auto settings=ReadLightAppSettings(dataRoot,id);row(L"默认缩进",L"Default indentation",L"应用到当前及新打开的 JSON 编辑器。",L"Applied to current and future JSON editor sessions.",160,[&](int x,int top){Choice(517,x,top,{{"2",SettingsText(L"2 空格",L"2 spaces")},{"4",SettingsText(L"4 空格",L"4 spaces")},{"tab",SettingsText(L"制表符",L"Tab")}},settings.contains("indent")?settings.at("indent"):"2");});}
         if(id=="official.wechat-editor"){group(L"应用数据",L"App data");row(L"文章与保存目录",L"Articles and save location",L"在公众号排版的文章管理中选择目录、迁移和管理文章。",L"Choose a folder, migrate and manage articles in WeChat Formatter.",160,action(351,L"打开轻应用",L"Open light app",enabled));}
-        shortcutGroup();if(pinPage){shortcut(1,id.c_str(),L"打开或唤起贴图窗口",L"Open pinned images");shortcut(2,"official.pin:clipboard",L"从剪贴板创建贴图",L"Pin from clipboard");shortcut(3,"official.pin:toggle",L"隐藏 / 显示全部",L"Hide / show all");}else shortcut(imported?5:4,id.c_str(),capturePinPage?L"开始截屏贴图":imported?L"打开轻应用":L"开始截图",capturePinPage?L"Capture and pin":imported?L"Open light app":L"Start capture");
+        shortcutGroup();
+        if(id==toolSettings::Prompts||id==toolSettings::News||id=="official.network-assistant"||id=="official.timestamp"){
+            auto open=(context.english?L"Open ":L"打开")+name;
+            shortcut(5,id.c_str(),open.c_str(),open.c_str());
+        }else if(pinPage){shortcut(1,id.c_str(),L"打开或唤起贴图窗口",L"Open pinned images");shortcut(2,"official.pin:clipboard",L"从剪贴板创建贴图",L"Pin from clipboard");shortcut(3,"official.pin:toggle",L"隐藏 / 显示全部",L"Hide / show all");}else shortcut(imported?5:4,id.c_str(),capturePinPage?L"开始截屏贴图":imported?L"打开轻应用":L"开始截图",capturePinPage?L"Capture and pin":imported?L"Open light app":L"Start capture");
     }
     closePanel();if(sectionOffsets.empty()){CopyAt(SettingsText(L"没有匹配的设置。清除搜索可显示全部内容。",L"No matching settings. Clear the search to show everything."),0,0,right,80,13,palette.secondary,false,DT_WORDBREAK);y=80;}
     settingsHeight=y+16;

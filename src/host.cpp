@@ -24,6 +24,8 @@
 #include "host_tray.hpp"
 #include "host_tray_resource.h"
 #include "host_bootstrap.hpp"
+#include "host_web_settings.hpp"
+#include "host_prompt_settings.hpp"
 #include "io_path.hpp"
 #include "recovery_ui.hpp"
 #include "host_hotkeys.hpp"
@@ -194,11 +196,15 @@ void UpdateHistoryTimer(){
 }
 #include "host_translator.hpp"
 std::wstring HostLabel(const std::wstring& text,bool english){
-    if(english&&text==L"SQL助手")return L"SQL Assistant";
+    if(english){
+        if(text==L"SQL助手")return L"SQL Assistant";
+        for(const auto& app:Catalog)if(*app.englishName&&text==app.name)return app.englishName;
+    }
     return ui::Localize(text,english);
 }
 void Notice(const wchar_t* message) {ui::ConfirmReminder(mainWindow,{{L"提醒",message,L"",L"",L"返回"},{L"Notice",ui::Localize(message,true),L"",L"",L"Back"}},context);}
 std::map<std::string,std::string> RuntimeContext(const std::string& id=""){auto json=ReadLightAppSettings(dataRoot,"official.json");std::map<std::string,std::string> values{{"jsonIndent",json.contains("indent")?json.at("indent"):"2"},{"dataRoot",Utf8(dataRoot.wstring())},{"language",preferences.language=="auto"?(PRIMARYLANGID(GetUserDefaultUILanguage())==LANG_CHINESE?"zh-CN":"en"):preferences.language},{"theme",preferences.theme},{"skin",preferences.skin},{"closeReminder",closeReminders.contains(id)&&closeReminders.at(id)?"true":"false"}};
+    if(id=="official.prompt-library")values["closeReminder"]="true";
     if(id==colorpicker::ID){
         auto saved=ReadLightAppSettings(dataRoot,id);
         for(const auto* key:{"format","uppercase","prefix"})if(auto found=saved.find(key);found!=saved.end())values.emplace(*found);
@@ -208,7 +214,7 @@ std::map<std::string,std::string> RuntimeContext(const std::string& id=""){auto 
 void RefreshInstalled(const std::vector<BundledUpdateResult>& checked={}){
     try{switchTargets=appswitch::ReadTargets(dataRoot);switchTargetsReady=!switchRecoveryRequired;}catch(...){switchTargetsReady=false;}
     std::map<std::string,std::string> failures;auto states=PluginInstaller::InstalledRecords(dataRoot,&failures);installedIDs.clear();importedApps.clear();registeredApps.clear();
-    for(const auto& state:states){const auto& id=state.id;try{if(state.source==PackageSource::LocalImport||id=="official.translator"||id==recording::ID||id==recorder::ID||id==colorpicker::ID||id=="official.image-workbench"||id=="official.calendar"||id=="official.wechat-editor"||id=="official.sql"||id=="official.json"||id=="official.diff"||id=="official.switch"||id=="official.layout"||id==clipboard::ID||id==habit::ID||id==inputsource::ID||id==reply::ID){
+    for(const auto& state:states){const auto& id=state.id;try{if(state.source==PackageSource::LocalImport||std::any_of(Catalog.begin(),Catalog.end(),[&](const auto& app){return id==app.id&&std::string_view(app.runtime)=="web";})||id==recording::ID||id==recorder::ID||id==colorpicker::ID||id=="official.switch"||id=="official.layout"||id==clipboard::ID||id==habit::ID||id==inputsource::ID||id==reply::ID){
         auto cached=std::find_if(checked.begin(),checked.end(),[&](const auto& item){
             return item.id==id&&item.currentManifest&&item.verifiedSha256==state.sha256&&item.bundledVersion==state.version&&state.source==PackageSource::Bundled;
         });
@@ -265,12 +271,23 @@ void DrainUsage(){DrainHistory();usageLedger.Drain([](const std::string& id,uint
 void FinishUsage(const std::string& id){auto found=usageSessions.find(id);if(found==usageSessions.end())return;PostUsage({id,{},found->second,GetTickCount64(),false,true});usageSessions.erase(found);}
 bool CollectSession(const std::string& id){if(supervisor->Contains(id)&&!supervisor->CollectExited(id))return false;FinishUsage(id);return true;}
 void EnsureSession(const std::string& id){if(!CollectSession(id))return;if(sessionNumber==UsageSessionLedger::HostActions-1)throw std::runtime_error("usage_session_overflow");auto session=++sessionNumber;usageSessions.emplace(id,session);try{supervisor->Start(id,RuntimeContext(id),5000,[id,session](const ControlMessage& message){if(message.action=="settings.patch"){auto request=std::make_unique<SettingsPatchRequest>(SettingsPatchRequest{id,session,message.values});if(PostMessageW(mainWindow,SettingsPatchRequested,0,reinterpret_cast<LPARAM>(request.get())))request.release();}else if(message.action=="settings.open"||message.action=="paste.request"){auto request=std::make_unique<std::pair<std::string,uint64_t>>(id,session);if(PostMessageW(mainWindow,message.action=="paste.request"?PasteRequested:AppSettingsRequested,0,reinterpret_cast<LPARAM>(request.get())))request.release();}else PostUsage({id,message.id,session,GetTickCount64(),message.action=="usage.opened",false,message.action=="usage.performed"});});}catch(...){FinishUsage(id);throw;}supervisor->NotifyExit(id,mainWindow,ChildExited);}
-bool CloseSession(const std::string& id,bool disable=false){if(CollectSession(id))return true;supervisor->BeginPrepareClose(id);if(supervisor->WaitPrepareClose(id,INFINITE)!=ClosePreparation::Allowed)return false;if(disable)supervisor->Disable(id);else supervisor->Stop(id);FinishUsage(id);return true;}
+bool PrepareSessionClose(const std::string& id){
+    supervisor->BeginPrepareClose(id);
+    return supervisor->WaitPrepareClose(id,INFINITE)==ClosePreparation::Allowed;
+}
+bool CloseSession(const std::string& id,bool disable=false){
+    if(CollectSession(id))return true;
+    if(!PrepareSessionClose(id))return false;
+    if(disable)supervisor->Disable(id);else supervisor->Stop(id);
+    FinishUsage(id);
+    return true;
+}
 void RequireResult(const NativeCallResult& result){if(!result.result.ok)throw std::runtime_error(result.result.message.value_or(result.result.code.value_or("action_failed")));}
 using UpdateSessions=std::map<std::string,bool>; // Previously running ID and whether its ordinary window was visible.
 UpdateSessions hostUpdateSessions;
-void StopBundledForUpdate(const std::string& id,UpdateSessions& stopped){
-    if(CollectSession(id))return;
+bool StopBundledForUpdate(const std::string& id,UpdateSessions& stopped){
+    if(CollectSession(id))return true;
+    if(id=="official.prompt-library"&&!PrepareSessionClose(id))return false;
     const auto app=std::find_if(Catalog.begin(),Catalog.end(),[&](const auto& item){return id==item.id;});
     struct Visibility {DWORD pid;bool visible=false;} state{supervisor->Pid(id)};
     if(app!=Catalog.end()&&std::string_view(app->homeEntry)=="window"){
@@ -283,6 +300,7 @@ void StopBundledForUpdate(const std::string& id,UpdateSessions& stopped){
     }
     supervisor->StopForBundledUpdate(id);
     stopped.emplace(id,state.visible);FinishUsage(id);
+    return true;
 }
 void ResumeUpdateSessions(const UpdateSessions& stopped,Result& result){
     for(const auto& [id,show]:stopped){
@@ -373,7 +391,13 @@ void Quit() {
         }
         if(updating){
             hostUpdateSessions.clear();
-            for(const auto& id:installedIDs)if(registeredApps.at(id).source==PackageSource::Bundled)
+            // Confirm edits before stopping the other bundled sessions for restart.
+            const std::string prompts="official.prompt-library";
+            if(!StopBundledForUpdate(prompts,hostUpdateSessions)){
+                result.status=L"已取消退出，保留轻应用内容。";
+                return;
+            }
+            for(const auto& id:installedIDs)if(id!=prompts&&registeredApps.at(id).source==PackageSource::Bundled)
                 StopBundledForUpdate(id,hostUpdateSessions);
             if(!hostUpdateSessions.empty())SaveUpdateSessions(hostUpdateSessions);
         }
@@ -662,6 +686,7 @@ LRESULT CALLBACK HostProc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
         }
         if(msg==WM_PAINT) { Paint(hwnd); return 0; }
         if(msg==WM_ACTIVATE){
+            if(LOWORD(wp)==WA_INACTIVE)ClearControlHover();
             for(int id:{200,201,206,202})
                 if(auto tab=GetDlgItem(hwnd,id))InvalidateRect(tab,nullptr,FALSE);
         }
@@ -853,7 +878,7 @@ LRESULT CALLBACK HostProc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
         if(msg==WM_COMMAND) {
             if(page==Home&&lp&&HIWORD(wp)==BN_CLICKED&&HomeTileAppID(LOWORD(wp))){
                 auto tile=reinterpret_cast<HWND>(lp);
-                hovered[tile]=false;
+                if(hoveredControl==tile)SuppressHomeHover(tile);
                 RedrawWindow(tile,nullptr,nullptr,RDW_INVALIDATE|RDW_UPDATENOW);
             }
             if(LOWORD(wp)==404){InstallHostUpdate();return 0;}
@@ -873,6 +898,7 @@ LRESULT CALLBACK HostProc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
             }
             if(reinterpret_cast<HWND>(lp)==search&&HIWORD(wp)==EN_CHANGE){if(!rendering&&!searchComposing)SetTimer(hwnd,74,180,nullptr);return 0;}
             int id=LOWORD(wp);if(ReplySettingsCommand(id,HIWORD(wp)))return 0;if(TranslatorCommand(id,HIWORD(wp),reinterpret_cast<HWND>(lp)))return 0;
+            if(WebToolSettingsCommand(id,HIWORD(wp),reinterpret_cast<HWND>(lp)))return 0;
             #include "host_recording_commands.inc"
             #include "host_recorder_commands.inc"
             if(page==ImportedSettings&&importedID==colorpicker::ID){
@@ -981,7 +1007,9 @@ LRESULT CALLBACK HostProc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
             if(id==341){Begin([](Result& result){
                 result.installationChanged=true;UpdateSessions stopped;
                 auto updates=UpdateInstalledBundles(dataRoot,staging,WindowsHost,WindowsBundles(),
-                    [&](const auto& app){StopBundledForUpdate(app,stopped);});
+                    [&](const auto& app){
+                        if(!StopBundledForUpdate(app,stopped))throw std::runtime_error("close_denied");
+                    });
                 for(const auto& update:updates)
                     if(update.status==BundledUpdateStatus::Failed||update.status==BundledUpdateStatus::CleanupPending)
                         result.status+=Wide(update.id)+L": "+Wide(update.error)+L" ";

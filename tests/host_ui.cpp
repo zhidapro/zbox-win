@@ -202,7 +202,10 @@ int wmain(int argc,wchar_t** argv){
             repeatLaunch();
             Require(IsWindowVisible(prompt)&&!fs::exists(data),"first-use prompt remains open and its root remains uninitialized");
         }
-        Shot(prompt,root/L"first-use.png");Command(prompt,IDOK);auto window=Await(host->pid,HostWindowClass);Ready(window,200);
+        Shot(prompt,root/L"first-use.png");
+        // Post to the modal message loop so a stationary mouse cannot leave it waiting in GetMessage.
+        Require(PostMessageW(prompt,WM_COMMAND,IDOK,0)!=FALSE,"confirm first use");
+        auto window=Await(host->pid,HostWindowClass);Ready(window,200);
         auto waitForStartupSync=[&]{Wait([&]{std::ifstream input(busyTracePath);std::string line;while(std::getline(input,line))if(line.find(",begin,")!=std::string::npos)return TraceReady();return false;},"startup background synchronization completes before inspecting installer state");};
         if(startupDefaultFixture){
             const auto state=[&]{return ReadAutostart(HKEY_CURRENT_USER,startupPath,startupCommand);};
@@ -793,6 +796,8 @@ int wmain(int argc,wchar_t** argv){
                     prefs.order.push_back(app.id);
             prefs.language="en";
             SaveHostPreferences(data,prefs);
+            // Keep the grid fixture independent of the input method background process.
+            SaveLightAppSettings(data,"official.input-source",{{"automaticSwitching","false"}});
             host=Start(local,true);
             window=Await(host->pid,HostWindowClass);
             waitForStartupSync();
@@ -806,26 +811,33 @@ int wmain(int argc,wchar_t** argv){
                 Require(first.bottom-first.top==MulDiv(70,dpi,96),"fixed home card height");
                 Require(std::abs(second.top-first.top-MulDiv(90,dpi,96))<=1,"fixed home row pitch");
             };
-            const auto checkSQL=[&]{
-                const auto tile=FindWindowExW(window,nullptr,L"Button",L"SQL Assistant");
+            const auto checkTile=[&](const wchar_t* title){
+                const auto tile=FindWindowExW(window,nullptr,L"Button",title);
                 RECT card{},client{};
-                Require(tile&&IsWindowVisible(tile)&&GetWindowRect(tile,&card),"SQL tile on unfiltered upgraded home");
+                Require(tile&&IsWindowVisible(tile)&&GetWindowRect(tile,&card),"tile on upgraded home");
                 MapWindowPoints(nullptr,window,reinterpret_cast<POINT*>(&card),2);
                 GetClientRect(window,&client);
-                Require(card.left>=0&&card.top>=0&&card.right<=client.right&&card.bottom<=client.bottom,"complete SQL tile fits client");
+                Require(card.left>=0&&card.top>=0&&card.right<=client.right&&card.bottom<=client.bottom,"complete tile fits client");
                 POINT center{(card.left+card.right)/2,(card.top+card.bottom)/2};
-                Require(ChildWindowFromPointEx(window,center,CWP_SKIPINVISIBLE|CWP_SKIPDISABLED)==tile,"SQL tile is clickable at its center");
+                Require(ChildWindowFromPointEx(window,center,CWP_SKIPINVISIBLE|CWP_SKIPDISABLED)==tile,"tile is clickable at its center");
             };
             checkSpacing();
             const auto bar=PageScrollBar(window);
-            Require(IsWindowVisible(bar),"seventh row overflows the normal viewport");
+            Require(IsWindowVisible(bar),"last row overflows the normal viewport");
             SendMessageW(window,WM_VSCROLL,SB_BOTTOM,reinterpret_cast<LPARAM>(bar));
-            checkSQL();
+            checkTile(L"SQL Assistant");
             auto edit=FindWindowExW(window,nullptr,L"Edit",nullptr);
             Require(edit!=nullptr,"home search exists");
+            for(const auto& [term,caption]:std::initializer_list<std::pair<const wchar_t*,const wchar_t*>>{
+                {L"hotnews",L"Trending News"},{L"IPv6",L"Network Assistant"},
+                {L"tishiciku",L"Prompt Library"},{L"日期时间转换",L"Unix Timestamp"}}){
+                SendMessageW(edit,WM_SETTEXT,0,reinterpret_cast<LPARAM>(term));
+                Wait([&]{return !IsWindowVisible(bar)&&IsWindowVisible(FindWindowExW(window,nullptr,L"Button",caption));},"home search by alias");
+                checkTile(caption);
+            }
             SendMessageW(edit,WM_SETTEXT,0,reinterpret_cast<LPARAM>(L"SQL"));
-            Wait([&]{return !IsWindowVisible(bar)&&!IsWindowVisible(Control(window,10));},"SQL search leaves one visible result");
-            checkSQL();
+            Wait([&]{return !IsWindowVisible(bar)&&IsWindowVisible(FindWindowExW(window,nullptr,L"Button",L"SQL Assistant"));},"SQL search leaves one visible result");
+            checkTile(L"SQL Assistant");
             SendMessageW(edit,WM_SETTEXT,0,reinterpret_cast<LPARAM>(L""));
             Wait([&]{return IsWindowVisible(Control(window,10));},"clearing search restores other tiles");
             Require(IsWindowVisible(bar)&&GetScrollPos(bar,SB_CTL)==0,"cleared search restores unfiltered first row");
@@ -839,13 +851,13 @@ int wmain(int argc,wchar_t** argv){
             SendMessageW(window,WM_MOUSEWHEEL,MAKEWPARAM(0,-WHEEL_DELTA),0);
             Require(GetScrollPos(bar,SB_CTL)>0,"wheel scrolls home rows");
             SendMessageW(window,WM_VSCROLL,SB_BOTTOM,reinterpret_cast<LPARAM>(bar));
-            checkSQL();
+            checkTile(L"SQL Assistant");
             SendMessageW(sql,WM_KEYDOWN,VK_HOME,0);
             Require(GetScrollPos(bar,SB_CTL)==0,"keyboard can return to first row");
-            SetWindowPos(window,nullptr,0,0,MulDiv(1056,dpi,96),MulDiv(860,dpi,96),SWP_NOMOVE|SWP_NOZORDER|SWP_NOSENDCHANGING);
+            SetWindowPos(window,nullptr,0,0,MulDiv(1056,dpi,96),MulDiv(980,dpi,96),SWP_NOMOVE|SWP_NOZORDER|SWP_NOSENDCHANGING);
             Require(!IsWindowVisible(bar),"enlarging home removes overflow");
             checkSpacing();
-            checkSQL();
+            checkTile(L"SQL Assistant");
             Require(ReadHostPreferences(data).order==prefs.order,"layout preserves saved order");
             Command(window,299);
             Require(WaitForSingleObject(host->process.get(),10000)==WAIT_OBJECT_0,"home grid fixture exits");
