@@ -125,6 +125,39 @@ int wmain(int argc,wchar_t** argv) {
     test("update preserves enabled and business data",[]{Fixture f;f.Initial(true);auto p=f.Prepare("2.0.0");PluginInstaller::Install(p,f.data,host,InstallIntent::Update);f.Version("2.0.0",true);});
     test("update preserves disabled",[]{Fixture f;f.Initial();auto p=f.Prepare("2.0.0");PluginInstaller::Install(p,f.data,host,InstallIntent::Update);f.Version("2.0.0");});
     test("bundled automatic update",[]{Fixture f;f.Initial(true,PackageSource::Bundled);auto p=f.Prepare("2.0.0",PackageSource::Bundled);PluginInstaller::Install(p,f.data,host,InstallIntent::AutomaticUpdate);f.Version("2.0.0",true);});
+    for(std::string minimum:{"1.1.0","1.1.2"})test("host update ignores a newer build's hot news, minimum "+minimum,[=]{
+        Fixture f;
+        f.Initial(false,PackageSource::LocalImport);
+        const std::string id="official.hot-news";
+        const HostCompatibility newer{"1.1.2","windows-x86_64",1};
+        const HostCompatibility older{"1.1.0","windows-x86_64",1};
+        // The preview declared 1.1.0 even though that release did not know news.fetch.
+        const auto manifest=R"({"schemaVersion":1,"id":"official.hot-news","name":"热点新闻","version":"1.2.0",)"
+            R"("hostProtocol":1,"minimumHostVersion":")"+minimum+R"(","platforms":["windows-x86_64"],)"
+            R"("runtime":"web","entry":"index.html","capabilities":["settings.read","settings.open","news.fetch","links.open"]})";
+        Write(f.archive,Zip({{"manifest.json",manifest},{"index.html","fixture"}}));
+        auto package=PreparePluginPackage(f.archive,f.staging,newer,PackageSource::Bundled);
+        PluginInstaller::Install(package,f.data,newer,InstallIntent::Install);
+        PluginInstaller::SetEnabled(f.data,id,true);
+        if(minimum==newer.version){
+            try{PluginInstaller::Describe(f.data,id,older);throw std::runtime_error("older host accepted future app");}
+            catch(const ManifestError& error){Require(error.code=="host_too_old");}
+        }
+        auto thirdParty=manifest;
+        thirdParty.replace(thirdParty.find(id),id.size(),appID);
+        try{ReadPluginManifest(thirdParty,newer,PackageSource::LocalImport,package.Root());throw std::runtime_error("private capability accepted");}
+        catch(const ManifestError& error){Require(error.code=="unsupported_capability"&&error.field=="$.capabilities[2]");}
+        std::map<std::string,std::string> failures;
+        const auto oldApps=InstalledPluginsForHost(f.data,{},failures);
+        Require(failures.empty()&&oldApps.size()==1&&oldApps.front().id==appID&&!oldApps.front().enabled);
+        for(const auto& app:oldApps)PluginInstaller::Describe(f.data,app.id,older);
+        const auto newApps=InstalledPluginsForHost(f.data,{{id,f.archive}},failures);
+        Require(failures.empty()&&newApps.size()==2);
+        Require(PluginInstaller::Describe(f.data,id,newer).capabilities.at(2)=="news.fetch");
+        auto preserved=PluginInstaller::Read(f.data,id);
+        Require(preserved&&preserved->enabled&&preserved->sha256==package.Sha256());
+        f.Version("1.0.0",false);
+    });
     for(auto version:{"0.9.0","1.0.0"}) test(std::string("no downgrade or same-version replacement ")+version,[=]{Fixture f;f.Initial();auto p=f.Prepare(version);Reject([&]{PluginInstaller::Install(p,f.data,host,InstallIntent::Update);},"version_not_newer");f.Version("1.0.0");});
     test("numeric semver comparison",[]{Require(ComparePluginVersions("2.10.0","2.9.9")>0&&ComparePluginVersions("10.0.0","2.0.0")>0);});
     test("uninstall removes registered payload and preserves data usage and tombstone",[]{Fixture f;f.Initial(true);Write(f.data/L"usage-statistics.json","usage sentinel");auto state=PluginInstaller::Uninstall(f.data,appID);Require(!state.installed&&!state.enabled&&!fs::exists(f.current)&&fs::exists(f.record));Require(!PluginInstaller::Read(f.data,appID)->installed&&Read(f.data/L"usage-statistics.json")=="usage sentinel");f.Intact();});

@@ -213,13 +213,27 @@ std::map<std::string,std::string> RuntimeContext(const std::string& id=""){auto 
 }
 void RefreshInstalled(const std::vector<BundledUpdateResult>& checked={}){
     try{switchTargets=appswitch::ReadTargets(dataRoot);switchTargetsReady=!switchRecoveryRequired;}catch(...){switchTargetsReady=false;}
-    std::map<std::string,std::string> failures;auto states=PluginInstaller::InstalledRecords(dataRoot,&failures);installedIDs.clear();importedApps.clear();registeredApps.clear();
-    for(const auto& state:states){const auto& id=state.id;try{if(state.source==PackageSource::LocalImport||std::any_of(Catalog.begin(),Catalog.end(),[&](const auto& app){return id==app.id&&std::string_view(app.runtime)=="web";})||id==recording::ID||id==recorder::ID||id==colorpicker::ID||id=="official.switch"||id=="official.layout"||id==clipboard::ID||id==habit::ID||id==inputsource::ID||id==reply::ID){
-        auto cached=std::find_if(checked.begin(),checked.end(),[&](const auto& item){
-            return item.id==id&&item.currentManifest&&item.verifiedSha256==state.sha256&&item.bundledVersion==state.version&&state.source==PackageSource::Bundled;
-        });
-        importedApps.push_back(cached!=checked.end()?*cached->currentManifest:PluginInstaller::Describe(dataRoot,id,WindowsHost));
-    }if(!appData.contains(id)){auto data=ReadLightAppData(dataRoot,id);appData.emplace(id,data);closeReminders.emplace(id,data.closeReminder);}registeredApps.emplace(id,state);installedIDs.push_back(id);}catch(const std::exception& error){failures[id]=error.what();}}
+    std::map<std::string,std::string> failures;
+    auto states=InstalledPluginsForHost(dataRoot,WindowsBundles(),failures);
+    installedIDs.clear();importedApps.clear();registeredApps.clear();
+    for(const auto& state:states){
+        const auto& id=state.id;
+        try{
+            auto cached=std::find_if(checked.begin(),checked.end(),[&](const auto& item){
+                return item.id==id&&item.currentManifest&&item.verifiedSha256==state.sha256&&item.bundledVersion==state.version&&state.source==PackageSource::Bundled;
+            });
+            // Validate every registered app, including the three with dedicated capture controls.
+            auto manifest=cached!=checked.end()?*cached->currentManifest:PluginInstaller::Describe(dataRoot,id,WindowsHost);
+            if(!appData.contains(id)){
+                auto data=ReadLightAppData(dataRoot,id);
+                appData.emplace(id,data);closeReminders.emplace(id,data.closeReminder);
+            }
+            if(id!="official.screenshot"&&id!="official.pin"&&id!="official.capture-pin")
+                importedApps.push_back(std::move(manifest));
+            registeredApps.emplace(id,state);
+            installedIDs.push_back(id);
+        }catch(const std::exception& error){failures[id]=error.what();}
+    }
     auto enabled=[&](const char* id){auto item=registeredApps.find(id);return item!=registeredApps.end()&&item->second.enabled;};
     captureEnabled=enabled("official.screenshot");pinEnabled=enabled("official.pin");capturePinEnabled=enabled("official.capture-pin");
     unreadableAppRecords.clear();

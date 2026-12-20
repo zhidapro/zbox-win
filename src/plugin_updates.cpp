@@ -2,6 +2,18 @@
 #include <set>
 
 namespace zbox {
+std::vector<InstalledPlugin> InstalledPluginsForHost(const std::filesystem::path& root,
+    const std::vector<BundledUpdate>& bundles,std::map<std::string,std::string>& failures){
+    auto records=PluginInstaller::InstalledRecords(root,&failures);
+    std::set<std::string> bundledIDs;
+    for(const auto& bundle:bundles)bundledIDs.insert(bundle.id);
+    // Leave other builds' bundles on disk, outside this host's sessions and update checks.
+    std::erase_if(records,[&](const InstalledPlugin& app){
+        return app.source==PackageSource::Bundled&&!bundledIDs.contains(app.id);
+    });
+    return records;
+}
+
 std::vector<BundledUpdateResult> UpdateInstalledBundles(const std::filesystem::path& root,
     const std::filesystem::path& staging,const HostCompatibility& host,const std::vector<BundledUpdate>& updates,
     const std::function<void(const std::string&)>& beforeReplace){

@@ -3,6 +3,9 @@
 
 namespace zbox {
 struct BundledUpdate { std::string id;std::filesystem::path archive;bool installIfNew=false; };
+// A shared profile can also contain apps introduced by a different host build.
+std::vector<InstalledPlugin> InstalledPluginsForHost(const std::filesystem::path& root,
+    const std::vector<BundledUpdate>& bundles,std::map<std::string,std::string>& failures);
 enum class BundledUpdateStatus { Updated, Current, NewerInstalled, NotInstalled, ThirdParty, Failed, CleanupPending };
 struct BundledUpdateResult {
     std::string id,previousVersion,bundledVersion,error;

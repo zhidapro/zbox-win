@@ -104,6 +104,18 @@ void TestUpgrade(const fs::path& root,const fs::path& oldDir,const fs::path& new
     Require(replaced==upgraded,"only newer versions may replace installed bundles");
     verify({});
 
+    // Reopen this profile with the previous host's catalog before it updates itself.
+    std::map<std::string,std::string> failures;
+    const auto visible=InstalledPluginsForHost(data,previous,failures);
+    Require(failures.empty()&&visible.size()==previous.size(),"older host registered a newer bundle");
+    for(const auto& app:visible){
+        Require(versions.contains(app.id),app.id+" should be left for the newer host");
+        PluginInstaller::Describe(data,app.id,{"1.1.0","windows-x86_64",1});
+    }
+    Require(InstalledPluginsForHost(data,updates,failures).size()==updates.size()&&failures.empty(),
+            "newer host lost a bundle after the older host's update check");
+    verify({});
+
     // Exercise every installIfNew ID, including SQL when upgrading from either release.
     for(const auto& bundle:updates)if(bundle.installIfNew){
         PluginInstaller::SetEnabled(data,bundle.id,false);
