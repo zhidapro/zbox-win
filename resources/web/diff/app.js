@@ -97,6 +97,7 @@
       group.path = document.createElementNS('http://www.w3.org/2000/svg', 'path'); group.path.classList.add('connection'); $('connections').append(group.path);
       group.buttons = sides.map(target => {
         const button = document.createElement('button'); button.className = 'merge-button to-' + target;
+        button.hidden = true;
         button.textContent = target === 'right' ? '→' : '←';
         button.title = target === 'right' ? t(`将第 ${index + 1} 处差异从左侧合并到右侧`, `Merge difference ${index + 1} from original to modified`) : t(`将第 ${index + 1} 处差异从右侧合并到左侧`, `Merge difference ${index + 1} from modified to original`);
         button.setAttribute('aria-label', button.title);
@@ -138,7 +139,7 @@
         $('rightLines').children[item.right].replaceChildren(...line(item.b, 'insert', parts, 'right').childNodes);
       } while (next < pendingDetails.length && performance.now() - start < 4);
       if (next < pendingDetails.length) detailFrame = requestAnimationFrame(fillDetails);
-      scheduleLayout();
+      if ($('wrap').checked) scheduleLayout();
     }
     if (pendingDetails.length) detailFrame = requestAnimationFrame(fillDetails);
   }
@@ -208,6 +209,10 @@
     differences.forEach(group => {
       const a = lineOffsets.left[group.leftStart] - left, b = lineOffsets.left[group.leftEnd] - left;
       const c = lineOffsets.right[group.rightStart] - right, d = lineOffsets.right[group.rightEnd] - right;
+      // A merge button can still overlap the top even if its path is clipped.
+      const offscreen = Math.max(b, d) < -20 || Math.min(a, c) > height;
+      if (offscreen && !group.onScreen) return;
+      group.onScreen = !offscreen;
       const visible = Math.max(b, d) >= 0 && Math.min(a, c) <= height;
       group.path.style.display = visible ? '' : 'none';
       if (visible) group.path.setAttribute('d', `M0 ${a} C${width / 2} ${a} ${width / 2} ${c} ${width} ${c} L${width} ${d} C${width / 2} ${d} ${width / 2} ${b} 0 ${b} Z`);

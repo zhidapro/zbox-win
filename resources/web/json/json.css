@@ -21,7 +21,9 @@ header,.toolbar,.status,footer{flex-shrink:0}
 #input,#result{flex:1;min-height:0}
 #input{resize:none}
 #input:focus,#input:focus-visible{outline:none}
-#result{max-height:none}
+#result{max-height:none;line-height:22px}
+.json-block{content-visibility:auto;contain-intrinsic-block-size:auto calc(var(--lines) * 22px)}
+.folded .json-block{contain-intrinsic-block-size:auto calc(var(--folded) * 22px)}
 .status{margin:12px 0 0}
 footer{margin-top:12px}
 

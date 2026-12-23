@@ -92,16 +92,39 @@ const PromptLibrary = (() => {
     return validate(library);
   }
 
+  // Keep short searchable fields only while the corresponding record is live.
+  // Repeated keystrokes needn't rebuild a concatenated string for every prompt.
+  const searchFields = new WeakMap();
+  function matches(prompt, terms, tagMatches) {
+    let fields = searchFields.get(prompt);
+    if (!fields || fields.title !== prompt.title || fields.text !== prompt.text) {
+      fields = {title: prompt.title, text: prompt.text};
+      if (prompt.title.length + prompt.text.length <= 2048) searchFields.set(prompt, fields);
+    }
+    fields.lowerTitle ??= fields.title.toLowerCase();
+    return terms.every(term => {
+      if (fields.lowerTitle.includes(term)) return true;
+      for (const tag of prompt.tags) {
+        let lower = tagMatches.get(tag);
+        if (lower === undefined) {
+          lower = tag.toLowerCase();
+          if (tagMatches.size < 128) tagMatches.set(tag, lower);
+        }
+        if (lower.includes(term)) return true;
+      }
+      fields.lowerText ??= fields.text.toLowerCase();
+      return fields.lowerText.includes(term);
+    });
+  }
+
   function filter(prompts, {scope = 'all', tags = new Set(), query = '', sort = 'edited'} = {}) {
     const terms = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
-    const selectedTags = [...tags];
+    const selectedTags = [...tags], tagMatches = new Map();
     return prompts.filter(p => {
       if (scope === 'star' && !p.starred || scope === 'recent' && p.lastCopied == null) return false;
       if (!['all', 'recent', 'star'].includes(scope) && scope !== (p.groupID || 'ungrouped')) return false;
       if (!selectedTags.every(tag => p.tags.includes(tag))) return false;
-      if (!terms.length) return true;
-      const haystack = [p.title, p.text, ...p.tags].join('\n').toLowerCase();
-      return terms.every(term => haystack.includes(term));
+      return !terms.length || matches(p, terms, tagMatches);
     }).sort((a, b) => {
       if (sort === 'title') return byTitle(a.title, b.title) || b.edited - a.edited;
       if (sort === 'uses' && a.copyCount !== b.copyCount) return b.copyCount - a.copyCount;

@@ -57,7 +57,7 @@ $header=$header.Replace("`n}`n","`ninline constexpr std::array<const char*,$coun
 [IO.Directory]::CreateDirectory($OutputDirectory)|Out-Null
 $catalogIcons=Join-Path $OutputDirectory 'CatalogIcons'
 [IO.Directory]::CreateDirectory($catalogIcons)|Out-Null
-$skins=@('classic','clear-sky','rose-white','lavender','minimal','minimal-dark')
+$skins=@('classic')
 foreach($directory in @($catalogIcons)+@($skins|ForEach-Object {Join-Path $catalogIcons $_})){
     [IO.Directory]::CreateDirectory($directory)|Out-Null
 }
@@ -67,7 +67,7 @@ foreach($row in $rows){
     foreach($skin in $skins){foreach($suffix in @('','-hover')){$source=Join-Path $root $(if($skin -eq 'classic'){'assets/visual-identity/tools/png/'+$name+$suffix+'-120.png'}else{'assets/visual-identity/tools/'+$skin+'/'+$name+$suffix+'-1024.png'});Copy-Item -LiteralPath $source -Destination (Join-Path $OutputDirectory ('CatalogIcons/'+$skin+'/'+$row.id+$suffix+'.png')) -Force}}
 }
 [IO.Directory]::CreateDirectory((Join-Path $OutputDirectory 'Brand'))|Out-Null
-foreach($skin in @('classic','clear-sky','warm-workbench','rose-white','lavender','minimal','minimal-dark')){$name=switch($skin){'warm-workbench' {'warm-white-128.png'} 'rose-white' {'rose-white-128.png'} 'lavender' {'lavender-128.png'} 'minimal' {'minimal-128.png'} 'minimal-dark' {'minimal-dark-128.png'} default {'logo-128.png'}};Copy-Item -LiteralPath (Join-Path $root ('assets/visual-identity/brand/'+$name)) -Destination (Join-Path $OutputDirectory ('Brand/'+$skin+'.png')) -Force}
+foreach($skin in @('classic')){$name=switch($skin){'warm-workbench' {'warm-white-128.png'} 'rose-white' {'rose-white-128.png'} 'lavender' {'lavender-128.png'} 'minimal' {'minimal-128.png'} 'minimal-dark' {'minimal-dark-128.png'} default {'logo-128.png'}};Copy-Item -LiteralPath (Join-Path $root ('assets/visual-identity/brand/'+$name)) -Destination (Join-Path $OutputDirectory ('Brand/'+$skin+'.png')) -Force}
 Copy-Item -LiteralPath (Join-Path $root 'assets/visual-identity/brand/about-wechat.png') -Destination (Join-Path $OutputDirectory 'Brand/about-wechat.png') -Force
 foreach($output in @(@('product_catalog.hpp',$header),@('product-catalog.json',($rows|ConvertTo-Json -Depth 8)))){
     $path=Join-Path $OutputDirectory $output[0]

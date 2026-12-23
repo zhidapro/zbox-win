@@ -1,4 +1,7 @@
 #include "runtime.hpp"
+#include "market.hpp"
+#include "market_public.hpp"
+#include <deque>
 #include "host_update.hpp"
 #include "velopack_update.hpp"
 #include "web_request.hpp"
@@ -78,7 +81,7 @@ std::vector<std::unique_ptr<SettingsPatchRequest>> pendingSettingsPatches;
 constexpr UINT ValidationUsageFixture=WM_APP+30;
 bool validationUsageFixture=false;
 #endif
-constexpr int Home=0,Discover=1,My=2,General=3,CaptureSettings=4,PinSettings=5,About=6,Feedback=7,CapturePinSettings=8,ImportedSettings=9,Statistics=10,Details=11;
+constexpr int Home=0,Discover=1,My=2,General=3,CaptureSettings=4,PinSettings=5,About=6,Feedback=7,CapturePinSettings=8,ImportedSettings=9,Statistics=10,Details=11,Welcome=12;
 HWND mainWindow{},search{};
 HFONT font{};
 std::unique_ptr<InstalledNativeSupervisor> supervisor;
@@ -105,7 +108,7 @@ std::vector<appswitch::Item> switchTargets;bool switchTargetsReady=true,switchRe
 layout::Target layoutLastExternal;
 void CALLBACK RememberLayoutWindow(HWINEVENTHOOK,DWORD,HWND window,LONG,LONG,DWORD,DWORD){wchar_t name[128]{};GetClassNameW(window,name,128);if(std::wstring_view(name).starts_with(L"ZBox.Layout"))return;auto target=layout::Identify(window,GetCurrentProcessId());if(target.window)layoutLastExternal=target;}
 std::string LayoutShortcutKey(size_t index){auto id=std::string(layout::Actions[index].id);for(auto&c:id)if(c>='A'&&c<='Z')c+=32;return "official.layout:"+id;}
-bool LayoutHoverEnabled();void SyncBackgroundApps();void RunLayout(const std::string&);void ToggleLayoutHover();
+bool LayoutHoverEnabled();void SyncBackgroundApp(const std::string&);void SyncBackgroundApps(struct Result&);void RunLayout(const std::string&);void ToggleLayoutHover();
 clipboard::PasteTarget clipboardTarget,replyTarget;
 void OpenReplyPanel();
 std::optional<std::pair<std::string,uint64_t>> pendingClipboardPaste;
@@ -183,10 +186,11 @@ std::wstring inputRuleQuery;HWND inputRuleSearch{};
 std::vector<inputsource::Rule> inputRules;std::vector<inputsource::Source> inputSources;
 std::string inputSourceError;
 std::map<int,std::pair<RECT,std::wstring>> inputRuleHints;
-struct Result { std::string inputError;std::wstring status,pickerError;bool restorePickerHost=false; bool quit=false,updateApplyAttempted=false,retryAfterExit=false,installationChanged=false; std::string app; };
+struct Result { bool marketCommit=false,marketCancelled=false;std::wstring marketError,notice;std::string inputError;std::wstring status,pickerError;bool restorePickerHost=false; bool quit=false,updateApplyAttempted=false,retryAfterExit=false,installationChanged=false; std::string app; };
 void RenderPage();
 bool pageRefreshPending=false,liveResize=false,historyTimer=false;
 std::atomic_bool usageMessagePending=false;
+#include "host_market_state.inc"
 void UpdateHistoryTimer(){
     if(!mainWindow)return;
     const bool needed=usageHistory.HasActiveWindows()||!historyError.empty()||
@@ -211,19 +215,17 @@ std::map<std::string,std::string> RuntimeContext(const std::string& id=""){auto 
     }
     return values;
 }
-void RefreshInstalled(const std::vector<BundledUpdateResult>& checked={}){
+void RefreshInstalled(const std::string& changed={}){
     try{switchTargets=appswitch::ReadTargets(dataRoot);switchTargetsReady=!switchRecoveryRequired;}catch(...){switchTargetsReady=false;}
     std::map<std::string,std::string> failures;
-    auto states=InstalledPluginsForHost(dataRoot,WindowsBundles(),failures);
-    installedIDs.clear();importedApps.clear();registeredApps.clear();
-    for(const auto& state:states){
+    // During a batch only revalidate the affected generation. A full launch
+    // still verifies every installed tree and obtains its manifest under lock.
+    auto registerApp=[&](const InstalledPlugin& state,const std::string& bytes,const std::filesystem::path& current){
         const auto& id=state.id;
+        if(state.source==PackageSource::Bundled&&std::none_of(Catalog.begin(),Catalog.end(),
+            [&](const auto& item){return id==item.id;}))return;
         try{
-            auto cached=std::find_if(checked.begin(),checked.end(),[&](const auto& item){
-                return item.id==id&&item.currentManifest&&item.verifiedSha256==state.sha256&&item.bundledVersion==state.version&&state.source==PackageSource::Bundled;
-            });
-            // Validate every registered app, including the three with dedicated capture controls.
-            auto manifest=cached!=checked.end()?*cached->currentManifest:PluginInstaller::Describe(dataRoot,id,WindowsHost);
+            auto manifest=ReadPluginManifest(bytes,WindowsHost,state.source,current);
             if(!appData.contains(id)){
                 auto data=ReadLightAppData(dataRoot,id);
                 appData.emplace(id,data);closeReminders.emplace(id,data.closeReminder);
@@ -231,13 +233,23 @@ void RefreshInstalled(const std::vector<BundledUpdateResult>& checked={}){
             if(id!="official.screenshot"&&id!="official.pin"&&id!="official.capture-pin")
                 importedApps.push_back(std::move(manifest));
             registeredApps.emplace(id,state);
-            installedIDs.push_back(id);
         }catch(const std::exception& error){failures[id]=error.what();}
+    };
+    if(changed.empty()){
+        registeredApps.clear();importedApps.clear();unreadableAppRecords.clear();
+        PluginInstaller::InstalledRecords(dataRoot,&failures,registerApp);
+    }else{
+        registeredApps.erase(changed);unreadableAppRecords.erase(changed);
+        std::erase_if(importedApps,[&](const auto& item){return item.id==changed;});
+        try{PluginInstaller::Inspect(dataRoot,changed,registerApp);}
+        catch(const std::exception& error){failures[changed]=error.what();}
+        std::sort(importedApps.begin(),importedApps.end(),[](const auto& a,const auto& b){return a.id<b.id;});
     }
+    installedIDs.clear();
+    for(const auto& [id,state]:registeredApps)installedIDs.push_back(id);
     auto enabled=[&](const char* id){auto item=registeredApps.find(id);return item!=registeredApps.end()&&item->second.enabled;};
     captureEnabled=enabled("official.screenshot");pinEnabled=enabled("official.pin");capturePinEnabled=enabled("official.capture-pin");
-    unreadableAppRecords.clear();
-    if(!failures.empty()){status=context.english?L"Some light apps are unavailable. Retry bundled updates in Preferences: ":L"部分轻应用暂不可用，可在通用设置重试内置升级：";for(const auto& [id,error]:failures){(void)error;unreadableAppRecords.insert(id);status+=Wide(id)+L" ";}}
+    if(!failures.empty()){status=context.english?L"Some light apps are unavailable. Check the files for: ":L"部分轻应用暂不可用，请检查本地文件：";for(const auto& [id,error]:failures){(void)error;unreadableAppRecords.insert(id);status+=Wide(id)+L" ";}}
 }
 
 std::map<std::string,WORD> ShortcutKeys(const HostPreferences& prefs){
@@ -299,9 +311,7 @@ bool CloseSession(const std::string& id,bool disable=false){
 void RequireResult(const NativeCallResult& result){if(!result.result.ok)throw std::runtime_error(result.result.message.value_or(result.result.code.value_or("action_failed")));}
 using UpdateSessions=std::map<std::string,bool>; // Previously running ID and whether its ordinary window was visible.
 UpdateSessions hostUpdateSessions;
-bool StopBundledForUpdate(const std::string& id,UpdateSessions& stopped){
-    if(CollectSession(id))return true;
-    if(id=="official.prompt-library"&&!PrepareSessionClose(id))return false;
+void StopBundledForUpdate(const std::string& id,UpdateSessions& stopped){
     const auto app=std::find_if(Catalog.begin(),Catalog.end(),[&](const auto& item){return id==item.id;});
     struct Visibility {DWORD pid;bool visible=false;} state{supervisor->Pid(id)};
     if(app!=Catalog.end()&&std::string_view(app->homeEntry)=="window"){
@@ -312,9 +322,8 @@ bool StopBundledForUpdate(const std::string& id,UpdateSessions& stopped){
             watch.visible=true;return FALSE;
         },reinterpret_cast<LPARAM>(&state));
     }
-    supervisor->StopForBundledUpdate(id);
+    supervisor->Stop(id);
     stopped.emplace(id,state.visible);FinishUsage(id);
-    return true;
 }
 void ResumeUpdateSessions(const UpdateSessions& stopped,Result& result){
     for(const auto& [id,show]:stopped){
@@ -340,7 +349,7 @@ void StartAfterHostLaunch(Result& result){
         }
         SaveUpdateSessions({});ResumeUpdateSessions(sessions,result);
     }
-    SyncBackgroundApps();
+    SyncBackgroundApps(result);
 }
 void Tray(bool add) {
     if(previewMode) return;
@@ -376,7 +385,7 @@ void Begin(std::function<void(Result&)> action) {
 void ResumeAfterFailedHostUpdate(){
     if(hostUpdateSessions.empty())return;
     Begin([sessions=std::exchange(hostUpdateSessions,{})](Result& result){
-        SaveUpdateSessions({});ResumeUpdateSessions(sessions,result);SyncBackgroundApps();
+        SaveUpdateSessions({});ResumeUpdateSessions(sessions,result);SyncBackgroundApps(result);
     });
 }
 void Capture(CaptureMode mode,const std::string& id="official.screenshot") {
@@ -398,23 +407,27 @@ void Quit() {
     if(busy) { updateRestartRequested=false;Notice(L"请先结束当前截图或等待操作完成，再退出 ZBox。 "); return; }
     SaveHostWindow();
     Begin([updating=updateRestartRequested](Result& result){
+        if(updating)hostUpdateSessions.clear();
+        // No session is stopped until every running app has approved closing.
+        // A veto leaves all other documents and clipboard sessions usable.
+        std::vector<std::string> ready;
         for(const auto& id:installedIDs){
-            if(updating&&registeredApps.at(id).source==PackageSource::Bundled)continue;
+            if(CollectSession(id))continue;
             result.app=id;
-            if(!CloseSession(id)){result.status=L"已取消退出，保留轻应用内容。";return;}
-        }
-        if(updating){
-            hostUpdateSessions.clear();
-            // Confirm edits before stopping the other bundled sessions for restart.
-            const std::string prompts="official.prompt-library";
-            if(!StopBundledForUpdate(prompts,hostUpdateSessions)){
-                result.status=L"已取消退出，保留轻应用内容。";
+            if(!PrepareSessionClose(id)){
+                result.status=context.english?L"Quit cancelled. Your apps are still open.":L"已取消退出，保留轻应用内容。";
                 return;
             }
-            for(const auto& id:installedIDs)if(id!=prompts&&registeredApps.at(id).source==PackageSource::Bundled)
-                StopBundledForUpdate(id,hostUpdateSessions);
-            if(!hostUpdateSessions.empty())SaveUpdateSessions(hostUpdateSessions);
+            ready.push_back(id);
         }
+        for(const auto& id:ready){
+            if(CollectSession(id))continue;
+            result.app=id;
+            if(updating&&registeredApps.at(id).source==PackageSource::Bundled)
+                StopBundledForUpdate(id,hostUpdateSessions);
+            else {supervisor->Stop(id);FinishUsage(id);}
+        }
+        if(updating&&!hostUpdateSessions.empty())SaveUpdateSessions(hostUpdateSessions);
         result.quit=true;
     });
 }
@@ -497,6 +510,7 @@ void ApplyScheduledHostUpdate(){
     if(!updateRestartRequested){if(updateDialog)DestroyWindow(updateDialog);Relayout();}
 }
 void ToggleLightApp(const std::string& id){
+    if(!registeredApps.contains(id)||MarketPending(id))return;
     Begin([id](Result& result){
         result.app=id;
         result.installationChanged=true;
@@ -507,31 +521,19 @@ void ToggleLightApp(const std::string& id){
             result.status=L"轻应用已停用。";
             return;
         }
-        // Older profiles may not have a registration for every bundled app.
-        if(!state||!state->installed){
-            const auto entry=std::find_if(Catalog.begin(),Catalog.end(),[&](const auto& app){return id==app.id&&app.available;});
-            if(entry==Catalog.end())throw std::runtime_error("light_app_unavailable");
-            auto package=PreparePluginPackage(ExeDirectory()/L"Bundled"/(Wide(id)+L".zhplugin"),staging,WindowsHost,PackageSource::Bundled);
-            PluginInstaller::Install(package,dataRoot,WindowsHost,InstallIntent::Install);
-        }
-        if(id==clipboard::ID||id=="official.layout"){
+        if(!state||!state->installed)throw std::runtime_error("not_installed");
+        if(id=="official.layout"){
             auto values=ReadLightAppSettings(dataRoot,id);
-            values[id==clipboard::ID?"collectionEnabled":"hoverEnabled"]="true";
+            values["hoverEnabled"]="true";
             SaveLightAppSettings(dataRoot,id,values);
         }
         PluginInstaller::SetEnabled(dataRoot,id,true);
-        if(id=="official.layout"||id==clipboard::ID){
-            EnsureSession(id);
-            RequireResult(supervisor->Call(id,"listen",{},false,5000));
-        }
-        if(id==habit::ID&&habit::Preferences(ReadLightAppSettings(dataRoot,id)).background){
-            EnsureSession(id);
-            RequireResult(supervisor->Call(id,"reminders.start",{},false,5000));
-        }
-        if(id==inputsource::ID&&inputsource::Automatic(ReadLightAppSettings(dataRoot,id))){
-            EnsureSession(id);
-            RequireResult(supervisor->Call(id,"input-source.start",{},false,5000));
-        }
+        if(id==habit::ID){
+            if(habit::Preferences(ReadLightAppSettings(dataRoot,id)).background){
+                EnsureSession(id);
+                RequireResult(supervisor->Call(id,"reminders.start",{},false,5000));
+            }
+        }else SyncBackgroundApp(id);
         result.status=L"轻应用已启用。";
     });
 }
@@ -600,15 +602,16 @@ LRESULT CALLBACK IconButtonProc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp,UINT_PTR,
 }
 void ApplyHomeQuery();
 void ActivateHomeQuery();
+void ActivateMarketQuery();
 LRESULT CALLBACK SearchProc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp,UINT_PTR,DWORD_PTR) {
     if(msg==WM_NCDESTROY){searchComposing=false;RemoveWindowSubclass(hwnd,SearchProc,2);}
     if(msg==WM_IME_STARTCOMPOSITION)searchComposing=true;
     if(msg==WM_IME_ENDCOMPOSITION){searchComposing=false;SetTimer(mainWindow,74,180,nullptr);}
     if(msg==WM_GETDLGCODE&&wp==VK_RETURN) return DLGC_WANTALLKEYS;
-    if(msg==WM_KEYDOWN&&wp==VK_RETURN) {
+    if(msg==WM_KEYDOWN&&wp==VK_RETURN&&!searchComposing) {
         KillTimer(mainWindow,74);wchar_t value[128]{}; GetWindowTextW(hwnd,value,ARRAYSIZE(value)); query=value; scrollY=0;
         if(page==Home){ApplyHomeQuery();ActivateHomeQuery();}
-        else{Relayout();if(search)SetFocus(search);}
+        else{Relayout();if(search)SetFocus(search);if(page==Discover)ActivateMarketQuery();}
         return 0;
     }
     return DefSubclassProc(hwnd,msg,wp,lp);
@@ -619,16 +622,27 @@ std::wstring ControlText(HWND control){int length=GetWindowTextLengthW(control);
 void Navigate(int destination){
     if(!LeaveTranslatorEditor()){importedID="official.translator";return;}
     if(page==Discover)marketQuery=query;
+    if(destination!=page&&marketCatalog.IsCurrent()&&!MarketActive())marketNotice.clear();
+    if(destination==Details)detailScroll=scrollY;
     if(destination!=page){if(destination==CaptureSettings||destination==PinSettings||destination==CapturePinSettings||destination==ImportedSettings)settingsReturnPage=page==Home?Home:My;scrollY=0;section=0;}
     if(destination==ImportedSettings&&importedID=="official.switch"&&!switchTargetsReady){try{switchTargets=appswitch::ReadTargets(dataRoot);switchTargetsReady=true;if(!previewMode){auto recovered=shortcuts->RecoverFrom([&]()->std::optional<std::map<std::string,WORD>>{return ShortcutKeys(preferences);});if(recovered.commit==HostHotkeyCommit::Unknown)switchTargetsReady=false;else switchRecoveryRequired=false;}}catch(...){switchTargetsReady=false;}}
-    if(destination==Details)LoadDetailManifest();
-    page=destination;query=destination==Discover?marketQuery:L"";RenderPage();
+    if(destination==Details){
+        detailOrigin=page;detailQuery=query;
+        LoadDetailManifest();
+    }
+    if(destination==Discover||destination==My)RefreshMarket();
+    const bool returning=page==Details&&destination==detailOrigin;
+    page=destination;
+    query=returning?detailQuery:destination==Discover?marketQuery:L"";
+    if(returning)scrollY=detailScroll;
+    RenderPage();
 }
 #include "host_switch.inc"
 #include "host_layout.inc"
 #include "host_clipboard.inc"
 #include "host_habit.inc"
 #include "host_input_source.inc"
+#include "host_market.inc"
 void PromptFeedbackDraft(){
     auto description=ControlText(feedbackBody),contact=ControlText(feedbackContact);auto type=static_cast<int>(SendMessageW(feedbackType,CB_GETCURSEL,0,0));std::string text;
     try{text=FeedbackDraft(type,context.english,description,contact);}catch(const std::invalid_argument&){Notice(context.english?L"Describe the issue or suggestion before saving your draft.":L"写下遇到的问题或建议，再保存反馈草稿。");return;}
@@ -694,7 +708,7 @@ LRESULT CALLBACK HostProc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
             }
             auto hit=DefWindowProcW(hwnd,msg,wp,lp);
             if(hit!=HTCLIENT)return hit;
-            if(point.y>=0&&point.y<Scale(hwnd,44)&&
+            if(point.y>=0&&point.y<Scale(hwnd,page==Welcome?44:66)&&
                ChildWindowFromPointEx(hwnd,point,CWP_SKIPINVISIBLE)==hwnd)return HTCAPTION;
             return HTCLIENT;
         }
@@ -738,8 +752,8 @@ LRESULT CALLBACK HostProc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
                 case SB_BOTTOM:ScrollHome(info.nMax);break;
                 case SB_LINEUP:ScrollHome(firstHomeRow-1);break;
                 case SB_LINEDOWN:ScrollHome(firstHomeRow+1);break;
-                case SB_PAGEUP:ScrollHome(firstHomeRow-static_cast<int>(info.nPage));break;
-                case SB_PAGEDOWN:ScrollHome(firstHomeRow+static_cast<int>(info.nPage));break;
+                case SB_PAGEUP:ScrollHome(HomePageTarget(-1,info.nMax+1));break;
+                case SB_PAGEDOWN:ScrollHome(HomePageTarget(1,info.nMax+1));break;
                 case SB_THUMBTRACK:case SB_THUMBPOSITION:ScrollHome(info.nPos);break;
                 }
                 return 0;
@@ -750,7 +764,7 @@ LRESULT CALLBACK HostProc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
         if(msg==WM_KEYDOWN&&IsMyScrollKey(wp))return SendMessageW(settingsPane,msg,wp,lp);
         if(msg==WM_GETMINMAXINFO){
             auto info=reinterpret_cast<MINMAXINFO*>(lp);
-            RECT minimum{0,0,Scale(hwnd,1040),Scale(hwnd,700)};
+            RECT minimum{0,0,Scale(hwnd,890),Scale(hwnd,580)};
             AdjustWindowRectExForDpi(&minimum,static_cast<DWORD>(GetWindowLongPtrW(hwnd,GWL_STYLE)),FALSE,0,GetDpiForWindow(hwnd));
             info->ptMinTrackSize={minimum.right-minimum.left,minimum.bottom};
             MONITORINFO monitor{sizeof(monitor)};
@@ -794,12 +808,22 @@ LRESULT CALLBACK HostProc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
                 ResumeAfterFailedHostUpdate();return 0;
             }
             if(result->quit){for(const auto& id:installedIDs)FinishUsage(id);DrainUsage();DestroyWindow(hwnd);return 0;}
-            if(result->installationChanged){RefreshInstalled();if(page==Details)LoadDetailManifest();}
+            if(result->installationChanged){RefreshInstalled(result->app);if(page==Details)LoadDetailManifest();}
+            if(!result->notice.empty()){
+                marketNotice=result->notice;
+                pageRefreshPending=true;
+            }
+            if(result->marketCommit){
+                CompleteTransfer(result->marketError,result->marketCancelled);
+                pageRefreshPending=true;
+            }
             for(const auto& id:installedIDs)CollectSession(id);
             const bool shortcutsReady=!result->installationChanged||RegisterShortcuts();
             { status=result->retryAfterExit?(context.english?L"The light app has exited. Please retry the action.":L"轻应用已退出，请重试刚才的操作。"):result->status; if(!shortcutsReady)status+=L" "+shortcutIssue;
                 if(result->installationChanged||(inputStatusChanged&&page==ImportedSettings&&importedID==inputsource::ID))pageRefreshPending=true;
-                if(pageRefreshPending&&IsWindowVisible(hwnd)&&!IsIconic(hwnd))RenderPage();
+                if(pageRefreshPending&&IsWindowVisible(hwnd)&&!IsIconic(hwnd)&&!searchComposing){
+                    if(search||result->marketCommit)Relayout();else RenderPage();
+                }
                 else{RefreshControlAvailability();InvalidateRect(hwnd,nullptr,FALSE);}
 #ifdef ZBOX_HOST_VALIDATION
                 TraceControls();
@@ -869,6 +893,8 @@ LRESULT CALLBACK HostProc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
                 else if(action)SendMessageW(hwnd,WM_COMMAND,action,0);
             } return 0;
         }
+        if(msg==WM_TIMER&&wp==PreviewTimer){PollPreview();return 0;}
+        if(msg==WM_TIMER&&wp==MarketTimer){PollMarket();return 0;}
         if(msg==WM_TIMER&&wp==74){if(searchComposing)return 0;KillTimer(hwnd,74);if(search){wchar_t value[128]{};GetWindowTextW(search,value,ARRAYSIZE(value));query=value;scrollY=0;if(page==Home)ApplyHomeQuery();else Relayout();}return 0;}
         if(msg==WM_HSCROLL){
             auto control=reinterpret_cast<HWND>(lp);
@@ -911,7 +937,9 @@ LRESULT CALLBACK HostProc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
                 return 0;
             }
             if(reinterpret_cast<HWND>(lp)==search&&HIWORD(wp)==EN_CHANGE){if(!rendering&&!searchComposing)SetTimer(hwnd,74,180,nullptr);return 0;}
-            int id=LOWORD(wp);if(ReplySettingsCommand(id,HIWORD(wp)))return 0;if(TranslatorCommand(id,HIWORD(wp),reinterpret_cast<HWND>(lp)))return 0;
+            int id=LOWORD(wp);
+            if(HIWORD(wp)==BN_CLICKED&&MarketCommand(id,reinterpret_cast<HWND>(lp)))return 0;
+            if(ReplySettingsCommand(id,HIWORD(wp)))return 0;if(TranslatorCommand(id,HIWORD(wp),reinterpret_cast<HWND>(lp)))return 0;
             if(WebToolSettingsCommand(id,HIWORD(wp),reinterpret_cast<HWND>(lp)))return 0;
             #include "host_recording_commands.inc"
             #include "host_recorder_commands.inc"
@@ -1018,21 +1046,10 @@ LRESULT CALLBACK HostProc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
             }
             if(id>=700&&id<800){auto index=static_cast<size_t>(id-700);if(!busy&&index<importedApps.size())OpenImported(importedApps[index].id);return 0;}
             if(id>=800&&id<900){auto index=static_cast<size_t>(id-800);if(index<importedApps.size()){importedID=importedApps[index].id;page=ImportedSettings;query.clear();scrollY=0;section=0;RenderPage();}return 0;}
-            if(id==341){Begin([](Result& result){
-                result.installationChanged=true;UpdateSessions stopped;
-                auto updates=UpdateInstalledBundles(dataRoot,staging,WindowsHost,WindowsBundles(),
-                    [&](const auto& app){
-                        if(!StopBundledForUpdate(app,stopped))throw std::runtime_error("close_denied");
-                    });
-                for(const auto& update:updates)
-                    if(update.status==BundledUpdateStatus::Failed||update.status==BundledUpdateStatus::CleanupPending)
-                        result.status+=Wide(update.id)+L": "+Wide(update.error)+L" ";
-                ResumeUpdateSessions(stopped,result);SyncBackgroundApps();
-                if(result.status.empty())result.status=L"内置轻应用检查完成";
-            });return 0;}
+            if(id==341){RefreshMarket(true);RefreshMarketView();return 0;}
             if(id==350){ToggleLightApp(importedID);return 0;}
             if(id==351){if(importedID=="official.layout")RunLayout("open");else if(importedID==clipboard::ID)OpenClipboardPanel();else OpenImported(importedID);return 0;}
-            if(id>=500&&id<=502&&HIWORD(wp)==CBN_SELCHANGE){auto index=SendMessageW(reinterpret_cast<HWND>(lp),CB_GETCURSEL,0,0);auto next=preferences;const char* skins[]={"clear-sky","warm-workbench","rose-white","lavender","minimal","classic"};const char* themes[]={"system","light","dark"};const char* languages[]={"auto","zh-CN","en"};if(index<0||index>=(id==500?6:3))return 0;if(id==500)next.skin=skins[index];else if(id==501)next.theme=themes[index];else next.language=languages[index];SaveHostPreferences(dataRoot,next);preferences=std::move(next);context=ui::ContextFromValues(RuntimeContext());palette=ui::Colors(context);SetWindowTextW(hwnd,L"ZBox");ui::ThemeWindow(hwnd,context);StyleUpdateDialog();RenderPage();Begin([](Result& result){for(const auto& id:installedIDs)if(supervisor->Contains(id)&&!CollectSession(id))supervisor->UpdateContext(id,RuntimeContext(id));result.status=L"外观与语言已保存";});return 0;}
+            if(id>=501&&id<=502&&HIWORD(wp)==CBN_SELCHANGE){auto index=SendMessageW(reinterpret_cast<HWND>(lp),CB_GETCURSEL,0,0);auto next=preferences;const char* themes[]={"system","light","dark"};const char* languages[]={"auto","zh-CN","en"};if(index<0||index>=3)return 0;if(id==501)next.theme=themes[index];else next.language=languages[index];SaveHostPreferences(dataRoot,next);preferences=std::move(next);context=ui::ContextFromValues(RuntimeContext());palette=ui::Colors(context);SetWindowTextW(hwnd,L"ZBox");ui::ThemeWindow(hwnd,context);StyleUpdateDialog();RenderPage();Begin([](Result& result){for(const auto& id:installedIDs)if(supervisor->Contains(id)&&!CollectSession(id))supervisor->UpdateContext(id,RuntimeContext(id));result.status=L"外观与语言已保存";});return 0;}
             if((id>=510&&id<=516&&HIWORD(wp)==CBN_SELCHANGE)||id==344||id==345||id==346||id==349){auto values=ReadLightAppSettings(dataRoot,"official.screenshot");
                 if(id>=510&&id<=515){int index=static_cast<int>(SendMessageW(reinterpret_cast<HWND>(lp),CB_GETCURSEL,0,0));if(index<0)return 0;if(id==510)values["showToolbarHint"]=index==0?"true":"false";if(id==511){const char* options[]={"0","8","16","24","32","48","64","100","200"};if(index>=9)return 0;values["cornerRadius"]=options[index];values.erase("radiusOverride");}if(id>=512&&id<=515){const char* keys[]={"paddingTop","paddingRight","paddingBottom","paddingLeft"};const char* options[]={"0","16","32","64","96","128","200","500"};if(index>=8)return 0;values[keys[id-512]]=options[index];}}
                 if(id==516){
@@ -1099,7 +1116,7 @@ LRESULT CALLBACK HostProc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
             if(id==206){Navigate(Statistics);return 0;}
             if(id==207){Navigate(About);return 0;}
             if(id==208){Navigate(General);return 0;}
-            if(id==204){Navigate(page==Details?Discover:(page==CaptureSettings||page==PinSettings||page==CapturePinSettings||page==ImportedSettings)?settingsReturnPage:My);return 0;}
+            if(id==204){Navigate(page==Details?detailOrigin:(page==CaptureSettings||page==PinSettings||page==CapturePinSettings||page==ImportedSettings)?settingsReturnPage:My);return 0;}
             if(id>=200&&id<=205){Navigate(id<=203?id-200:Discover);return 0;}
             if(id==210||id==211){Navigate(id==210?CaptureSettings:PinSettings);return 0;}
             if(id==212||id==213){Navigate(id==212?About:Feedback);return 0;}
@@ -1180,7 +1197,7 @@ LRESULT CALLBACK HostProc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
             ShowWindow(hwnd,SW_HIDE);
             return 0;
         }
-        if(msg==WM_DESTROY) {cancelUpdate=true;if(updateJob.valid())updateJob.wait();if(worker.joinable())worker.join();supervisor.reset();
+        if(msg==WM_DESTROY) {ShutdownMarket();cancelUpdate=true;if(updateJob.valid())updateJob.wait();if(worker.joinable())worker.join();supervisor.reset();
 #ifdef ZBOX_CHANNEL_VALIDATION
             DumpChannelTrace();
 #endif
@@ -1235,7 +1252,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int) {
 #endif
         staging=local.parent_path()/L"zBox-Staging";std::filesystem::create_directory(IoPath(staging));
         auto initialized=BootstrapHost(*guard,local,staging);if(!initialized)return 0;dataRoot=initialized->root;
-        preferences=ReadHostPreferences(dataRoot);AddDefaultShortcuts();
+        preferences=ReadHostPreferences(dataRoot);preferences.skin="classic";AddDefaultShortcuts();
         bool allowStartupDefault=!previewMode;
 #ifdef ZBOX_HOST_VALIDATION
         allowStartupDefault=Argument(L"--validation-default-autostart")==L"1";
@@ -1249,8 +1266,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int) {
                 if(!loginStartup&&(repairStartup||defaultStartup))loginStartup=ReadLoginStartup(repairStartup,defaultStartup);
             }catch(const std::exception&){status=L"无法读取或恢复登录启动状态，请在设置中检查。";}
         }
-        context=ui::ContextFromValues(RuntimeContext());palette=ui::Colors(context);for(const auto& item:WindowsBundles()){auto data=ReadLightAppData(dataRoot,item.id);appData.emplace(item.id,data);closeReminders.emplace(item.id,data.closeReminder);}
-        auto updates=UpdateInstalledBundles(dataRoot,staging,WindowsHost,WindowsBundles());for(const auto& update:updates)if(update.status==BundledUpdateStatus::Failed||update.status==BundledUpdateStatus::CleanupPending)status=L"轻应用更新未完成："+Wide(update.id)+L" · "+Wide(update.error);
+        context=ui::ContextFromValues(RuntimeContext());palette=ui::Colors(context);
         std::wstring updateFailure;
         const auto updateErrorFile=dataRoot/L"update-error.txt";
         {std::ifstream error(updateErrorFile);if(error){std::array<char,4096> message{};error.read(message.data(),message.size());updateFailure=Wide(std::string(message.data(),static_cast<size_t>(error.gcount())));}}
@@ -1259,7 +1275,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int) {
         auto updateFixture=Argument(L"--validation-update-manifest");if(!updateFixture.empty()){std::ifstream input(updateFixture);std::string text((std::istreambuf_iterator<char>(input)),{});vupdates::Release fixture;static_cast<updates::Release&>(fixture)=updates::ParseManifest(text,"99.0.0");availableUpdate=fixture;}
         if(validation_updates::Requested()){availableUpdate.emplace();availableUpdate->version="99.0.0";updateInApp=true;}
 #endif
-        supervisor=std::make_unique<InstalledNativeSupervisor>(dataRoot,WindowsHost);RefreshInstalled(updates);DrainHistory();
+        supervisor=std::make_unique<InstalledNativeSupervisor>(dataRoot,WindowsHost);RefreshInstalled();DrainHistory();LoadMarket();
 
         INITCOMMONCONTROLSEX init{sizeof(init),ICC_WIN95_CLASSES}; InitCommonControlsEx(&init);
         WNDCLASSW cls{}; cls.hInstance=instance; cls.lpfnWndProc=HostProc; cls.lpszClassName=className; cls.hCursor=LoadCursorW(nullptr,IDC_ARROW); cls.hIcon=ui::AppIcon(); RegisterClassW(&cls);
@@ -1274,15 +1290,16 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int) {
         Check(hwnd!=nullptr,"Host window");trackHostWindow=true;
         hiddenToTray=Argument(L"--background")==L"1";
         font=Font(13,false,GetDpiForWindow(hwnd));ui::ThemeWindow(hwnd,context);
-        if(hiddenToTray)pageRefreshPending=true;else RenderPage();
-        UpdateHistoryTimer();
         shortcuts=std::make_unique<HostHotkeys>(hwnd);bool keys=RegisterShortcuts();
         if(!keys) status=shortcutIssue;
+        if(hiddenToTray)pageRefreshPending=true;else RenderPage();
+        UpdateHistoryTimer();
         if(preferences.menuBar||hiddenToTray)Tray(true);
         if(!hiddenToTray)ShowWindow(hwnd,SW_SHOW);
         if(!updateFailure.empty())ShowUpdateNotice(L"上次升级未完成，可重新检查更新后再试。",L"The previous update did not finish. Check for updates to try again.",updateFailure);
         auto layoutHook=SetWinEventHook(EVENT_SYSTEM_FOREGROUND,EVENT_SYSTEM_FOREGROUND,nullptr,RememberLayoutWindow,0,0,WINEVENT_OUTOFCONTEXT);RememberLayoutWindow(nullptr,0,GetForegroundWindow(),0,0,0,0);
-        if(!initialized->firstUse)PostMessageW(hwnd,WM_APP+16,0,0);
+        if(!installedIDs.empty())PostMessageW(hwnd,WM_APP+16,0,0);
+        if(!previewMode||marketStore->Local())RefreshMarket();
         if(!previewMode){CheckHostUpdate(false);SetTimer(hwnd,81,6*60*60*1000,nullptr);}auto result=HostMessageLoop();if(layoutHook)UnhookWinEvent(layoutHook); ui::ClearImages(); DeleteObject(font); return result;
     }catch(const FormalRootError& error){ui::ConfirmReminder(nullptr,{{L"启动未完成",L"当前数据目录无法打开，已有数据已保留。",Wide(error.what()),L"",L"退出"},{L"Startup incomplete",L"The current data folder could not be opened. Existing data is kept.",Wide(error.what()),L"",L"Exit"}},{});return 1;}
     catch(const std::exception& error) {ui::ConfirmReminder(nullptr,{{L"启动未完成",L"暂时无法打开 ZBox。",Wide(error.what()),L"",L"退出"},{L"Startup incomplete",L"ZBox could not be opened.",Wide(error.what()),L"",L"Exit"}},{});return 1;}

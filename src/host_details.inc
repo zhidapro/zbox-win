@@ -1,4 +1,4 @@
-constexpr int DetailValueFirst=28100,DetailValueCount=7;
+constexpr int DetailValueFirst=28100,DetailValueCount=10;
 constexpr int DetailStatus=294;
 std::optional<PluginManifest> detailManifest;
 
@@ -10,6 +10,7 @@ bool CatalogAppEnabled(const CatalogApp& app){
 std::wstring CatalogAppStatus(const CatalogApp& app){
     if(!app.available)return ui::Localize(L"Windows 尚未实现",context.english);
     if(unreadableAppRecords.contains(app.id))return SettingsText(L"暂不可用",L"Unavailable");
+    if(!AppInstalled(app.id))return SettingsText(L"未安装",L"Not installed");
     return CatalogAppEnabled(app)
         ?SettingsText(L"已启用",L"Enabled"):SettingsText(L"已停用",L"Disabled");
 }
@@ -146,8 +147,30 @@ std::wstring DetailActionTitle(std::string_view app,std::wstring_view name,std::
     return title;
 }
 
+// A verified preview may finish while the user is selecting a manifest field.
+// Extend the scrollable area in place so the existing edit controls keep their focus and selection.
+void AppendDetailPreview(){
+    if(page!=Details||!settingsPane||!detailPreview.empty())return;
+    const auto& app=Catalog[detailIndex];
+    const auto* release=MarketRelease(app.id);
+    if(!release||!release->screenshotWidth||!release->screenshotHeight)return;
+    detailPreview=MarketPreview(app.id);
+    if(detailPreview.empty())return;
+    constexpr int left=38;
+    const int right=paneWidth-left;
+    const auto title=SettingsText(L"界面预览",L"Preview");
+    const int labelHeight=SettingsTextHeight(title,right-left,18,true);
+    CopyAt(title,left,settingsHeight,right,labelHeight,18,palette.ink,true,DT_WORDBREAK);
+    const int w=std::min(right-left,static_cast<int>(release->screenshotWidth));
+    const int h=MulDiv(w,release->screenshotHeight,release->screenshotWidth);
+    const int y=settingsHeight+labelHeight+14;
+    previewBounds={left,y,left+w,y+h};
+    settingsHeight=y+h+24;
+    if(!rendering)ScrollSettings(scrollY);
+}
 void BuildDetails(int width,int height){
     const auto& app=Catalog[detailIndex];
+    const auto* release=MarketRelease(app.id);
     const auto installed=registeredApps.find(app.id);
     const bool present=installed!=registeredApps.end();
     const bool readable=present?detailManifest.has_value():app.available&&!unreadableAppRecords.contains(app.id);
@@ -156,8 +179,8 @@ void BuildDetails(int width,int height){
 
     paneHeight=height;
     settingsPane=CreateWindowExW(WS_EX_CONTROLPARENT,L"ZboxSettingsPane",SettingsText(L"轻应用详情",L"Light app details").c_str(),
-        WS_CHILD|WS_VISIBLE|WS_TABSTOP|WS_CLIPCHILDREN,Scale(mainWindow,208),Scale(mainWindow,44),
-        Scale(mainWindow,width-208),Scale(mainWindow,paneHeight),mainWindow,nullptr,GetModuleHandleW(nullptr),nullptr);
+        WS_CHILD|WS_VISIBLE|WS_TABSTOP|WS_CLIPCHILDREN,0,Scale(mainWindow,HeaderHeight()),
+        Scale(mainWindow,width),Scale(mainWindow,paneHeight),mainWindow,nullptr,GetModuleHandleW(nullptr),nullptr);
     Check(settingsPane!=nullptr,"Details scroll pane");
     settingsScrollBar=CreateHostScrollBar(settingsPane);
     paneWidth=HostScrollBodyWidth(settingsPane);
@@ -171,7 +194,8 @@ void BuildDetails(int width,int height){
         CopyAt(text,left,y,right,h,size,ink,bold,wrapped);
         y+=h;
     };
-    Add(204,L"返回发现",left,y,162,30,BS_OWNERDRAW,settingsPane);
+    auto back=detailOrigin==Home?SettingsText(L"返回首页",L"Back to Home"):detailOrigin==My?SettingsText(L"返回我的",L"Back to My"):SettingsText(L"返回发现",L"Back to Discover");
+    Add(204,back.c_str(),left,y,180,30,BS_OWNERDRAW,settingsPane);
     y+=30+gap;
     const auto name=localize(manifest?Wide(manifest->name):std::wstring(app.name));
     line(name,27,palette.ink,true);
@@ -202,7 +226,8 @@ void BuildDetails(int width,int height){
     }
 
     const bool enabled=CatalogAppEnabled(app);
-    const bool showSettings=!enabled&&std::string_view(app.homeEntry)=="settings";
+    const bool showSettings=present&&(!enabled||std::string_view(app.homeEntry)!="settings");
+    const bool transferring=MarketPending(app.id);
     const auto toggleLabel=enabled?SettingsText(L"停用轻应用",L"Disable light app"):SettingsText(L"启用轻应用",L"Enable light app");
     const int actionWidth=CatalogLabel(toggleLabel,13).cx+28;
     const int badgeWidth=CatalogLabel(state,11).cx+12;
@@ -211,15 +236,34 @@ void BuildDetails(int width,int height){
         reinterpret_cast<HMENU>(static_cast<INT_PTR>(DetailStatus)),GetModuleHandleW(nullptr),nullptr);
     Check(badge!=nullptr,"Detail status badge");
     controls.push_back(badge);paneControls.push_back({badge,y});
-    if(showSettings)
-        Add(293,SettingsText(L"设置",L"Settings").c_str(),right-actionWidth-88,y,78,36,BS_OWNERDRAW,settingsPane);
-    Add(292,toggleLabel.c_str(),right-actionWidth,y,actionWidth,36,BS_OWNERDRAW,settingsPane);
+    int actionX=right-136;
+    const int index=static_cast<int>(detailIndex);
+    if(present){
+        Add(30100+index,SettingsText(L"卸载",L"Uninstall").c_str(),actionX-102,y,92,36,BS_OWNERDRAW,settingsPane);
+        actionX-=102;
+        if(showSettings){
+            Add(30300+index,SettingsText(L"设置",L"Settings").c_str(),actionX-98,y,88,36,BS_OWNERDRAW,settingsPane);
+            actionX-=98;
+        }
+        Add(292,toggleLabel.c_str(),actionX-actionWidth-10,y,actionWidth,36,BS_OWNERDRAW,settingsPane);
+        if(transferring){settingUnavailable.insert(292);settingUnavailable.insert(30100+index);}
+    }
+    if(!present||enabled||HasMarketUpdate(app.id)||transferring){
+        Add(30000+index,MarketActionLabel(app.id).c_str(),right-126,y,126,36,BS_OWNERDRAW,settingsPane);
+        MarketButtonState(index);
+    }
     y+=36+gap;
+    if(MarketFailed(app.id)){notice(MarketError(app.id));y+=gap;}
+    if(release&&!release->compatibilityIssue.empty()){notice(MarketError(app.id));y+=gap;}
+    else if(!MarketAvailable(app.id)&&!present){
+        notice(!marketNotice.empty()?marketNotice:SettingsText(L"当前没有可安装的版本，请在「我的」中检查更新。",L"No release is available. Check for updates in My."));
+        y+=gap;
+    }
     line(SettingsText(L"基本信息",L"Basic information"),18,palette.ink,true);
     y+=gap;
 
-    const auto minimum=manifest?manifest->minimumHostVersion.value_or(""):std::string(app.minimumHostVersion);
-    const auto maximum=manifest?manifest->maximumHostVersion.value_or(""):std::string(app.maximumHostVersion);
+    const auto minimum=release?release->minimumHostVersion:manifest?manifest->minimumHostVersion.value_or(""):std::string(app.minimumHostVersion);
+    const auto maximum=release?release->maximumHostVersion:manifest?manifest->maximumHostVersion.value_or(""):std::string(app.maximumHostVersion);
     const auto protocol=manifest?manifest->hostProtocol:static_cast<int>(app.hostProtocol);
     std::wstring platforms=app.platforms;
     if(manifest){
@@ -229,13 +273,13 @@ void BuildDetails(int width,int height){
             platforms+=Wide(platform);
         }
     }
-    const bool compatible=protocol==WindowsHost.protocol&&
+    const bool compatible=(!release||release->compatibilityIssue.empty())&&protocol==WindowsHost.protocol&&
         (minimum.empty()||ComparePluginVersions(WindowsHost.version,minimum)>=0)&&
         (maximum.empty()||ComparePluginVersions(WindowsHost.version,maximum)<=0);
     const bool web=manifest?manifest->runtime=="web":std::string_view(app.runtime)=="web";
     const auto entry=std::string_view(app.homeEntry);
     std::vector<std::pair<std::wstring,std::wstring>> rows{
-        {SettingsText(L"轻应用版本",L"App version"),Wide(manifest?manifest->version:app.bundledVersion)},
+        {SettingsText(L"轻应用版本",L"App version"),Wide(manifest?manifest->version:release?release->version:app.bundledVersion)},
         {SettingsText(L"兼容 ZBox 版本",L"Compatible ZBox versions"),DetailVersionRange(minimum,maximum)},
         {SettingsText(L"当前 ZBox",L"Current ZBox"),Wide(WindowsHost.version)+L" · "+
             (compatible?SettingsText(L"兼容",L"Compatible"):SettingsText(L"不兼容",L"Incompatible"))},
@@ -246,17 +290,20 @@ void BuildDetails(int width,int height){
         {SettingsText(L"首页入口",L"Home entry"),localize(entry=="settings"?L"设置页型 · 点击进入设置":
             entry=="direct"?L"直接执行型 · 点击开始核心功能":L"窗口型 · 点击打开或唤起主窗口")}
     };
-    if(manifest&&manifest->version!=app.bundledVersion)
-        rows.insert(rows.begin()+1,{SettingsText(L"随包可用版本",L"Bundled version"),Wide(app.bundledVersion)});
+    if(release){
+        if(manifest&&manifest->version!=release->version)
+            rows.emplace_back(SettingsText(L"市场版本",L"Market version"),Wide(release->version));
+        rows.emplace_back(SettingsText(L"下载大小",L"Download size"),MarketSize(release->bytes));
+    }
 
     const int cardTop=y,labelX=left+inset,labelWidth=150,valueX=labelX+labelWidth+16,valueWidth=right-inset-valueX;
     y+=inset;
-    int index=0;
+    int rowIndex=0;
     for(const auto& [key,value]:rows){
         const int labelHeight=SettingsTextHeight(key,labelWidth,12);
         const int valueHeight=SettingsTextHeight(value,valueWidth,13);
         CopyAt(key,labelX,y,labelX+labelWidth,labelHeight,12,palette.secondary,false,wrapped);
-        AddDetailValue(index++,value,valueX,y,valueWidth,valueHeight);
+        AddDetailValue(rowIndex++,value,valueX,y,valueWidth,valueHeight);
         y+=std::max(labelHeight,valueHeight)+12;
     }
     y+=inset-12;
@@ -266,6 +313,19 @@ void BuildDetails(int width,int height){
     y+=gap;
     line(SettingsText(app.introduction,app.englishIntroduction),13,palette.ink);
     y+=gap;
+    if(release){
+        auto& permissions=context.english?release->englishPermissions:release->permissions;
+        if(!permissions.empty()){
+            line(SettingsText(L"权限与用途",L"Permissions"),18,palette.ink,true);y+=12;
+            for(auto& use:permissions){line(Wide(use),13,palette.secondary);y+=8;}
+            y+=12;
+        }
+        auto& notes=context.english&&!release->englishNotes.empty()?release->englishNotes:release->notes;
+        if(!notes.empty()){
+            line(SettingsText(L"更新说明",L"Release notes")+L" · "+Wide(release->version),18,palette.ink,true);y+=12;
+            line(Wide(notes),13,palette.secondary);y+=gap;
+        }
+    }
     line(SettingsText(L"支持的操作",L"Available actions"),18,palette.ink,true);
     y+=gap;
     const auto addAction=[&](std::string_view id,const std::wstring& title,bool requiresUI){
@@ -277,8 +337,9 @@ void BuildDetails(int width,int height){
     if(manifest){for(const auto& action:manifest->actions)addAction(action.id,Wide(action.title),action.requiresUI);}
     else{for(const auto& action:app.actions)addAction(action.id,action.title,action.requiresUI);}
     notice(SettingsText(
-        L"内置轻应用随 ZBox 自动升级，保留启停状态和业务数据。系统权限按实际功能请求。",
-        L"Built-in light apps update automatically with ZBox and keep their enabled states and data. System permissions are requested as needed."));
+        L"轻应用可独立更新，更新会保留启停状态与个人数据。仅在使用相关功能时请求系统权限。",
+        L"Light apps update independently and keep their enabled states and data. System permissions are requested as needed."));
     settingsHeight=y+24;
+    AppendDetailPreview();
     ScrollSettings(scrollY);
 }

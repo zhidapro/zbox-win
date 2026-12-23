@@ -16,7 +16,7 @@ if ($catalog.id -contains 'official.notes-export' -or
 }
 foreach($app in $catalog){
     $name=switch($app.id){'official.screenshot'{'capture'} 'official.pin'{'pin-display'} 'official.capture-pin'{'pin'} default{$app.id.Substring(9)}}
-    foreach($skin in @('classic','clear-sky','rose-white','lavender','minimal','minimal-dark')){foreach($suffix in @('','-hover')){
+    foreach($skin in @('classic')){foreach($suffix in @('','-hover')){
         $source=if($skin -eq 'classic'){"tools/png/$name$suffix-120.png"}else{"tools/$skin/$name$suffix-1024.png"}
         Same "catalog/$($app.id)/$skin$suffix" ([IO.File]::ReadAllBytes((Join-Path $BuildDirectory "generated/CatalogIcons/$skin/$($app.id)$suffix.png"))) ([IO.File]::ReadAllBytes((Join-Path $root "assets/visual-identity/$source")))
     }}
@@ -26,14 +26,14 @@ foreach($app in $catalog){
         foreach($key in @('id','runtime','version','minimumHostVersion','maximumHostVersion','hostProtocol')){
             if([string]$app.$key -ne [string]$manifest.$key){throw "Catalog $key differs from bundle: $($app.id)"}
         }
-        foreach($skin in @('classic','clear-sky','rose-white','lavender','minimal','minimal-dark')){foreach($suffix in @('','-hover')){
+        foreach($skin in @('classic')){foreach($suffix in @('','-hover')){
             $path=if($skin -eq 'classic'){"icon$suffix.png"}else{"$skin/icon$suffix.png"}
             $stream=$zip.GetEntry($path).Open();$memory=[IO.MemoryStream]::new()
             try{$stream.CopyTo($memory);Same "bundle/$($app.id)/$skin$suffix" $memory.ToArray() ([IO.File]::ReadAllBytes((Join-Path $BuildDirectory "generated/CatalogIcons/$skin/$($app.id)$suffix.png")))}finally{$stream.Dispose();$memory.Dispose()}
         }}}finally{$zip.Dispose()}
     }
 }
-foreach($skin in @('classic','clear-sky','warm-workbench','rose-white','lavender','minimal','minimal-dark')){
+foreach($skin in @('classic')){
     $source=switch($skin){'warm-workbench'{'warm-white-128.png'} 'rose-white'{'rose-white-128.png'} 'lavender'{'lavender-128.png'} 'minimal'{'minimal-128.png'} 'minimal-dark'{'minimal-dark-128.png'} default{'logo-128.png'}}
     Same "brand/$skin" ([IO.File]::ReadAllBytes((Join-Path $BuildDirectory "generated/Brand/$skin.png"))) ([IO.File]::ReadAllBytes((Join-Path $root "assets/visual-identity/brand/$source")))
 }

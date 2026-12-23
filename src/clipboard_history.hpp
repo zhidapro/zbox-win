@@ -13,6 +13,15 @@ struct Record {
     uint64_t date=0;
     bool operator==(const Record&)const=default;
 };
+std::wstring Content(const Record&,bool full=false);
+class SearchIndex {
+    struct Entry {std::string digest;std::wstring text;};
+    std::map<std::string,Entry> entries_;
+    size_t cachedUnits_=0;
+public:
+    void Clear(){entries_.clear();cachedUnits_=0;}
+    std::vector<size_t> Filter(const std::vector<Record>&,const std::string& category,std::wstring query);
+};
 struct Captured {Record record;Image image;};
 std::optional<Captured> ReadClipboard(HWND,const std::string&,const std::vector<std::string>&,DWORD&);
 uint64_t Now();

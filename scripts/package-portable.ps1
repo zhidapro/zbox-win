@@ -30,13 +30,6 @@ try {
     & $cmake --install $build --prefix $stage
     if ($LASTEXITCODE) { throw 'CMake install failed.' }
 
-    $source = Get-Content -Raw -LiteralPath (Join-Path $build 'recording-media/source.json') | ConvertFrom-Json
-    if ($source.revision -cnotmatch '^[0-9a-f]{7,40}$') { throw 'Invalid FFmpeg source revision.' }
-    $ffmpeg = Join-Path $projectRoot '.tools/recording-build/ffmpeg.tar.gz'
-    if ((Get-FileHash -LiteralPath $ffmpeg -Algorithm SHA256).Hash -ine $source.sha256) { throw 'FFmpeg source checksum mismatch.' }
-    $sourceDir = [IO.Directory]::CreateDirectory((Join-Path $stage 'licenses/ffmpeg-source')).FullName
-    Copy-Item -LiteralPath $ffmpeg -Destination (Join-Path $sourceDir "ffmpeg-$($source.revision).tar.gz")
-
     @"
 zbox $version - Windows x64 portable
 
@@ -48,9 +41,9 @@ Preferences and light-app data are stored in Data/Local/zBox. Keep the
 initialized directory in place to reuse its data. Login startup is disabled.
 This is an unsigned local build.
 
-License texts are in licenses/. FFmpeg corresponding source is in
-licenses/ffmpeg-source/. Its build recipe and notices are in
-Bundled/official.recording.zhplugin.
+License texts are in licenses/. No light apps are preinstalled.
+Recording media and corresponding source are distributed separately
+with the recording light app in the signed Windows market.
 "@ | Set-Content -LiteralPath (Join-Path $stage 'README-PORTABLE.txt') -Encoding utf8
 
     $temporaryZip = Join-Path $work "$baseName.zip"
@@ -71,7 +64,7 @@ Bundled/official.recording.zhplugin.
 
     $hash = (Get-FileHash -LiteralPath $temporaryZip -Algorithm SHA256).Hash.ToLowerInvariant()
     "$hash  $baseName.zip" | Set-Content -LiteralPath "$temporaryZip.sha256" -Encoding ascii
-    & (Join-Path $PSScriptRoot 'verify-portable.ps1') -PackagePath $temporaryZip
+    & (Join-Path $PSScriptRoot 'verify-portable.ps1') -PackagePath $temporaryZip -MarketDirectory (Join-Path $build "Market")
     [IO.File]::Move($temporaryZip, $destination)
     try {
         [IO.File]::Move("$temporaryZip.sha256", "$destination.sha256")

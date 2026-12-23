@@ -1,4 +1,5 @@
 #include "clipboard_history.hpp"
+#include "clipboard_pointer.hpp"
 #include "native_endpoint.hpp"
 #include "recovery_ui.hpp"
 #include "light_app_titlebar.hpp"
@@ -31,7 +32,7 @@ PluginManifest manifest;ui::ReminderContext context;std::filesystem::path dataRo
 std::vector<HWND> buttons;std::vector<size_t> results;std::string selected,category="all",activeSource;
 struct CachedThumb {Image image;uint64_t lastUsed;};
 std::map<std::string,CachedThumb> thumbnails;
-std::map<std::string,std::pair<std::string,std::wstring>> searchCache;
+clipboard::SearchIndex searchIndex;
 std::future<Image> thumbJob;
 std::string thumbName;
 uint64_t thumbClock=0;
@@ -60,7 +61,6 @@ void Dismiss(bool restore=false){ClosePreview();if(panel&&IsWindowVisible(panel)
 std::optional<clipboard::Record> Selected(){if(!panelRecords)return {};auto it=std::find_if((*panelRecords).begin(),(*panelRecords).end(),[](const auto& r){return r.id==selected;});return it==(*panelRecords).end()?std::optional<clipboard::Record>{}:*it;}
 void Info(const std::wstring& zh,const std::wstring& en){modal=true;ui::ConfirmReminder(IsWindowVisible(panel)?panel:nullptr,{{L"暂时无法完成",zh,L"",L"",L"返回"},{L"Unable to complete",en,L"",L"",L"Back"}},context);modal=false;}
 void Failed(const std::exception& e){auto code=std::string(e.what());std::wstring zh=L"剪贴板历史操作失败，请检查磁盘空间或稍后重试。",en=L"Clipboard history could not be updated. Check disk space or retry.";if(code.find("clipboard_busy")!=code.npos||code.find("clipboard_write")!=code.npos){zh=L"剪贴板暂不可用，未完成复制，请重试。";en=L"The clipboard is unavailable. Copy did not complete; retry.";}if(code.find("limit")!=code.npos){zh=L"内容超过可安全处理的大小，未保存本次历史。";en=L"This content exceeds the supported size. This item was not saved.";}status=context.english?en:zh;Info(zh,en);}
-std::wstring Content(const clipboard::Record& r,bool full=false){if(r.kind!="files")return Wide(r.text);std::wstring out;for(const auto& path:r.files){if(!out.empty())out+=L"\r\n";out+=full?Wide(path):std::filesystem::path(Wide(path)).filename().wstring();}return out;}
 void FitImage(HDC dc,const Image& image,RECT box){if(!image.width)return;double scale=std::min(double(box.right-box.left)/image.width,double(box.bottom-box.top)/image.height);int w=static_cast<int>(image.width*scale),h=static_cast<int>(image.height*scale);RECT target{(box.left+box.right-w)/2,(box.top+box.bottom-h)/2,(box.left+box.right+w)/2,(box.top+box.bottom+h)/2};// The shared DIB renderer is opaque; composite only the bounded display thumbnail.
     auto display=image;auto background=GetPixel(dc,target.left,target.top);BYTE channels[]={GetBValue(background),GetGValue(background),GetRValue(background)};
     for(size_t i=0;i<display.pixels.size();i+=4){auto alpha=display.pixels[i+3];for(size_t c=0;c<3;++c)display.pixels[i+c]=static_cast<BYTE>((display.pixels[i+c]*alpha+channels[c]*(255-alpha)+127)/255);display.pixels[i+3]=255;}DrawImage(dc,display,target);}
@@ -113,25 +113,9 @@ void Scroll(bool reveal=false){
     RedrawWindow(panel,nullptr,nullptr,RDW_INVALIDATE|RDW_ALLCHILDREN);
 }
 void Reveal(){for(size_t i=0;i<results.size();++i)if((*panelRecords)[results[i]].id==selected){if(i>=size_t(limit))limit=(static_cast<int>(i)/100+1)*100;int x=static_cast<int>(i)*264;if(x<offset)offset=x;else if(x+252>offset+Width(panel)-32)offset=x+252-(Width(panel)-32);break;}Scroll(true);}
-void Fold(std::wstring& value){for(auto& c:value)c=static_cast<wchar_t>(towlower(c));}
-bool Matches(const clipboard::Record& record,const std::wstring& term){
-    if(auto found=searchCache.find(record.id);found!=searchCache.end()&&found->second.first==record.digest)
-        return found->second.second.find(term)!=std::wstring::npos;
-    auto value=Content(record);Fold(value);
-    const bool matched=value.find(term)!=std::wstring::npos;
-    if(value.size()<=1024){
-        if(searchCache.size()>=5000)searchCache.clear();
-        searchCache.insert_or_assign(record.id,std::pair{record.digest,std::move(value)});
-    }
-    return matched;
-}
 void Refresh(bool reset){
     if(!history||!panel)return;
-    results.clear();auto term=query;Fold(term);
-    for(size_t i=0;i<(*panelRecords).size();++i){
-        const auto& row=(*panelRecords)[i];
-        if((category=="all"||category==row.kind)&&(term.empty()||Matches(row,term)))results.push_back(i);
-    }
+    results=searchIndex.Filter(*panelRecords,category,query);
     if(reset){offset=0;limit=100;selected.clear();ClosePreview();}
     if(!std::any_of(results.begin(),results.end(),[](size_t i){return (*panelRecords)[i].id==selected;}))
         selected=results.empty()?"":(*panelRecords)[results.front()].id;
@@ -140,7 +124,7 @@ void Refresh(bool reset){
 void Select(int index){if(results.empty())return;index=std::clamp(index,0,static_cast<int>(results.size())-1);selected=(*panelRecords)[results[index]].id;ClosePreview();Reveal();}
 int Index(){for(size_t i=0;i<results.size();++i)if((*panelRecords)[results[i]].id==selected)return static_cast<int>(i);return 0;}
 void SwitchCategory(int index){query.clear();SetWindowTextW(search,L"");category=kinds[(index+4)%4];SetFocus(panel);status.clear();Refresh(true);}
-void Delete(bool all){const auto chosen=selected;if(!all&&!Selected())return;modal=true;bool remove=ui::ConfirmReminder(panel,{{all?L"清空所有历史？":L"删除这条历史？",all?L"历史记录和图片缓存将被清除，原文件不受影响。":L"只删除历史记录和缓存，不会删除原文件。",L"",all?L"清空":L"删除",L"保留"},{all?L"Clear all history?":L"Delete this item?",L"Only history and cached images are removed. Original files are kept.",L"",all?L"Clear":L"Delete",L"Keep"}},context);modal=false;if(remove){try{FlushCaptures();if(all)history->Clear();else history->Remove(chosen);panelRecords=history->Snapshot();thumbnails.clear();searchCache.clear();ClosePreview();Refresh();}catch(const std::exception& e){Failed(e);}}}
+void Delete(bool all){const auto chosen=selected;if(!all&&!Selected())return;modal=true;bool remove=ui::ConfirmReminder(panel,{{all?L"清空所有历史？":L"删除这条历史？",all?L"历史记录和图片缓存将被清除，原文件不受影响。":L"只删除历史记录和缓存，不会删除原文件。",L"",all?L"清空":L"删除",L"保留"},{all?L"Clear all history?":L"Delete this item?",L"Only history and cached images are removed. Original files are kept.",L"",all?L"Clear":L"Delete",L"Keep"}},context);modal=false;if(remove){try{FlushCaptures();if(all)history->Clear();else history->Remove(chosen);panelRecords=history->Snapshot();thumbnails.clear();searchIndex.Clear();ClosePreview();Refresh();}catch(const std::exception& e){Failed(e);}}}
 bool Repair(const clipboard::Record& r){std::vector<size_t> missing;std::wstring paths;for(size_t i=0;i<r.files.size();++i)if(GetFileAttributesW(Wide(r.files[i]).c_str())==INVALID_FILE_ATTRIBUTES){missing.push_back(i);paths+=L"\n"+clipboard::WrappedPath(r.files[i],panel,13,320);}if(missing.empty())return false;modal=true;bool repair=ui::ConfirmReminder(panel,{{L"文件引用已失效",L"请选择原文件的新位置后重试。"+paths,L"",L"重新关联",L"取消"},{L"File references unavailable",L"Choose the files' new locations and try again."+paths,L"",L"Relink",L"Cancel"}},context);if(repair){auto replacements=r.files;bool complete=true;for(auto i:missing){auto type=ui::PopupMenu(panel,{{1,Tr(L"重新关联文件",L"Relink file")},{2,Tr(L"重新关联文件夹",L"Relink folder")}},context);if(!type){complete=false;break;}Microsoft::WRL::ComPtr<IFileOpenDialog> picker;Check(SUCCEEDED(CoCreateInstance(CLSID_FileOpenDialog,nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(&picker))),"clipboard_picker");picker->SetTitle((Tr(L"重新关联：",L"Relink: ")+Wide(r.files[i])).c_str());picker->SetOptions(FOS_FORCEFILESYSTEM|FOS_FILEMUSTEXIST|FOS_PATHMUSTEXIST|FOS_NODEREFERENCELINKS|(type==2?FOS_PICKFOLDERS:0));COMDLG_FILTERSPEC filters[]={{L"All files",L"*.*"}};picker->SetFileTypes(1,filters);if(picker->Show(panel)!=S_OK){complete=false;break;}Microsoft::WRL::ComPtr<IShellItem> item;PWSTR path{};Check(SUCCEEDED(picker->GetResult(&item))&&SUCCEEDED(item->GetDisplayName(SIGDN_FILESYSPATH,&path)),"clipboard_selection");replacements[i]=Utf8(path);CoTaskMemFree(path);}if(complete){FlushCaptures();history->Relink(r.id,replacements);panelRecords=history->Snapshot();Refresh();status=Tr(L"已更新引用，请再次点击复制或填入。",L"References updated. Click Copy or Paste again.");}}modal=false;InvalidateRect(panel,nullptr,FALSE);return true;}
 void Copy(bool paste){if(pastePending)return;auto r=Selected();if(!r)return;try{if(r->kind=="files"&&Repair(*r))return;history->Copy(panel,*r);IgnoreClipboard();if(paste){FlushCaptures();history->Used(r->id);panelRecords=history->Snapshot();Refresh();pastePending=true;endpoint->RequestPaste();ClosePreview();ShowWindow(panel,SW_HIDE);endpoint->Usage("main",false);}else{status=Tr(L"已复制到剪贴板。",L"Copied to clipboard.");InvalidateRect(panel,nullptr,FALSE);}}catch(const std::exception& e){modal=false;Failed(e);}}
 LRESULT CALLBACK PreviewProc(HWND w,UINT m,WPARAM wp,LPARAM lp){if(m==WM_CLOSE){ClosePreview();SetForegroundWindow(panel);return 0;}if(m==WM_ERASEBKGND)return 1;if(m==WM_PAINT){PAINTSTRUCT ps{};auto dc=BeginPaint(w,&ps);ui::PaintDialogBackground(w,dc,context);if(auto record=Selected();record&&record->kind=="image")try{if(auto image=Thumb(record->image))FitImage(dc,*image,R(16,16,Width(w)-16,Height(w)-16,w));}catch(...){}EndPaint(w,&ps);return 0;}if(m==WM_CTLCOLOREDIT||m==WM_CTLCOLORSTATIC){auto dc=reinterpret_cast<HDC>(wp);auto colors=ui::Colors(context);SetTextColor(dc,colors.ink);SetBkColor(dc,colors.surface);return reinterpret_cast<LRESULT>(editBrush);}return DefWindowProcW(w,m,wp,lp);}
@@ -179,15 +163,13 @@ LRESULT CALLBACK SearchProc(HWND w,UINT m,WPARAM wp,LPARAM lp,UINT_PTR id,DWORD_
 bool OutsideClick(HRAWINPUT input){
     RAWINPUT event{};
     UINT size=sizeof(event);
-    if(GetRawInputData(input,RID_INPUT,&event,&size,sizeof(RAWINPUTHEADER))==UINT(-1)||
-        event.header.dwType!=RIM_TYPEMOUSE)return false;
-    constexpr USHORT down=RI_MOUSE_LEFT_BUTTON_DOWN|RI_MOUSE_RIGHT_BUTTON_DOWN|RI_MOUSE_MIDDLE_BUTTON_DOWN|
-        RI_MOUSE_BUTTON_4_DOWN|RI_MOUSE_BUTTON_5_DOWN;
-    if(!(event.data.mouse.usButtonFlags&down))return false;
-    const auto pos=GetMessagePos();
-    DWORD pid{};
-    GetWindowThreadProcessId(WindowFromPoint({GET_X_LPARAM(pos),GET_Y_LPARAM(pos)}),&pid);
-    return pid!=GetCurrentProcessId();
+    if(GetRawInputData(input,RID_INPUT,&event,&size,sizeof(RAWINPUTHEADER))==UINT(-1))return false;
+    return clipboard::OutsidePress(event,GetCurrentProcessId(),[]{
+        const auto pos=GetMessagePos();
+        DWORD pid{};
+        GetWindowThreadProcessId(WindowFromPoint({GET_X_LPARAM(pos),GET_Y_LPARAM(pos)}),&pid);
+        return pid;
+    });
 }
 LRESULT CALLBACK PanelProc(HWND w,UINT m,WPARAM wp,LPARAM lp){try{
     if(auto result=titleBar.Message(m,wp,lp))return *result;

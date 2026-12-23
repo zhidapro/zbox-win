@@ -125,6 +125,25 @@ public:
     }
 };
 }
+int CurrentStreak(Habit schedule,const std::set<std::string>& metDays,const std::string& today){
+    if(metDays.empty())return 0;
+    schedule.paused=schedule.archived=false;
+    auto day=metDays.contains(today)?today:AddDays(today,-1);
+    // Bounded schedules can end long before today. Count their last scheduled
+    // days without walking years of inactive dates or truncating long streaks.
+    if(schedule.duration)day=std::min(day,AddDays(schedule.startDay,schedule.duration-1));
+    const auto& first=std::max(schedule.startDay,*metDays.begin());
+    int count=0;
+    while(day>=first){
+        if(schedule.Scheduled(day)){
+            if(!metDays.contains(day))break;
+            ++count;
+        }
+        if(day==first)break;
+        day=AddDays(day,-1);
+    }
+    return count;
+}
 bool Suppressed(const Occurrence& o,const std::vector<Occurrence>& all){return CompletedProgress(all).Suppresses(o);}
 void Store::Backup(const std::filesystem::path& to,const std::map<std::string,std::string>& settings){auto target=std::filesystem::absolute(to).lexically_normal();auto relative=target.lexically_relative(std::filesystem::absolute(folder_).lexically_normal());Require(relative.empty()||*relative.begin()==L".."||*relative.begin()==L"backups","请选择业务目录外的位置。 / Choose a location outside app data.");if(std::filesystem::exists(target))Require(!std::filesystem::equivalent(target,folder_/L"rituals.sqlite"));Database out(target,SQLITE_OPEN_READWRITE|SQLITE_OPEN_CREATE);CopyDB(out.db,db_);RunDB(out.db,"INSERT OR REPLACE INTO metadata VALUES('backup-settings',?)",{SettingsJSON(settings)});}
 std::map<std::string,std::string> Store::Restore(const std::filesystem::path& from,const std::map<std::string,std::string>& settings){Require(!std::filesystem::equivalent(from,folder_/L"rituals.sqlite"),"不能恢复当前数据库。 / Choose a backup file.");Database input(from,SQLITE_OPEN_READONLY);Require(Read(input.db,"PRAGMA user_version")==std::vector<std::string>{"1"}&&Read(input.db,"PRAGMA integrity_check")==std::vector<std::string>{"ok"},"备份格式或版本无效。 / Invalid or incompatible backup.");for(auto&s:Read(input.db,"SELECT data FROM habits"))DecodeHabit(s);std::set<std::string> ids,names;for(auto&s:Read(input.db,"SELECT data FROM groups_table")){Json j(s);auto id=S(j.Root(),"id"),name=S(j.Root(),"name");Require(Nonblank(id,64)&&Nonblank(name,20)&&ids.insert(id).second&&names.insert(Fold(name)).second);}Require(ids.contains("life"));for(auto&s:Read(input.db,"SELECT data FROM occurrences"))DecodeOccurrence(s);Read(input.db,"SELECT id FROM events");auto saved=Read(input.db,"SELECT value FROM metadata WHERE key='backup-settings'");auto result=saved.empty()?settings:Settings(saved[0]);ValidateSettings(result);auto dir=folder_/L"backups";std::filesystem::create_directories(dir);Backup(dir/(L"before-restore-"+Wide(NewID())+L".zboxhabits"),settings);CopyDB(db_,input.db);return result;}

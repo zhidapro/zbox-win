@@ -34,6 +34,7 @@ struct Preferences {
     explicit Preferences(const std::map<std::string,std::string>& values={});bool IsQuiet(double now)const;
 };
 struct Statistics {int reminded=0,completed=0,ignored=0,snoozed=0;explicit Statistics(const std::vector<Occurrence>&);};
+int CurrentStreak(Habit schedule,const std::set<std::string>& metDays,const std::string& today);
 bool Suppressed(const Occurrence&,const std::vector<Occurrence>&);
 std::string Encode(const Habit&),Encode(const Occurrence&);Habit DecodeHabit(const std::string&);Occurrence DecodeOccurrence(const std::string&);
 class Store {

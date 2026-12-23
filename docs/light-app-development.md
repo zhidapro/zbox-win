@@ -1,23 +1,24 @@
 # Windows 轻应用开发
 
-本指南面向随 zbox 构建的内置轻应用。0.1.40 的宿主 UI 提供内置轻应用的管理入口。项目的测试夹具可单独验证归档准备、清单兼容、安装事务和通信。
+本指南面向 Windows 轻应用。官方应用通过签名市场按需安装和更新。第三方应用可以在「我的」通过「本地导入」安装。项目的测试夹具可单独验证归档准备、清单兼容、安装事务和通信。
 
 ## 选定入口与运行方式
 
 1. 先确定首页行为。`settings` 打开设置页，`window` 打开或唤起窗口，`direct` 直接启动核心动作。首页、搜索和键盘激活共用同一语义。业务快捷键可以绑定独立动作。
 2. 独立静态页面使用 `web` 和共享 WebView2 容器。需要 Win32 窗口或直接使用系统 API 时考虑 `native`。复用宿主的安装、启停、快捷键及主题行为。
-3. 更新 [Windows 目录](../resources/catalog.json)的 `apps` 和 `order`、[内置包生成](../scripts/build-bundled.ps1)及相关 [CMake 目标](../CMakeLists.txt)。需要新开入口时同步核对[宿主路由](../src/host.cpp)。宿主、生成目录和 ZIP 内的 ID 应一致。
+3. 接入官方市场时，更新 [Windows 目录](../resources/catalog.json)的 `apps` 和 `order`、[轻应用包生成](../scripts/build-bundled.ps1)及相关 [CMake 目标](../CMakeLists.txt)。需要新增入口时同步核对[宿主路由](../src/host.cpp)。宿主、市场目录和归档清单中的 ID 应一致。
+4. 在[市场生成脚本](../scripts/build-market.ps1)中补齐中英文权限用途，按需关联 Windows 预览图。每个版本单独发布，已发布版本的归档和截图保持不变。签名及校验步骤见[市场分发](market-distribution.md)。
 
 ## 归档与清单
 
-`.zhplugin` 使用 ZIP，根目录放置 `manifest.json`，其余路径相对于包根。以下示例展示 JSON 助手的核心字段，可对照实际构建输出查看完整清单与各皮肤图标。
+分发包 `.zbox` 使用 ZIP，根目录放置 `manifest.json`，其余路径相对于包根。`Bundled/*.zhplugin` 是内部构建产物。旧版第三方 `.zhplugin` 仍可本地导入。以下示例取自官方 JSON 助手。
 
 ```json
 {
   "schemaVersion": 2,
   "id": "official.json",
   "name": "JSON助手",
-  "version": "1.9.14",
+  "version": "1.9.19",
   "hostProtocol": 1,
   "minimumHostVersion": "0.1.0",
   "platforms": ["windows-x86_64"],
@@ -25,7 +26,7 @@
   "entry": "index.html",
   "icon": "icon.png",
   "hoverIcon": "icon-hover.png",
-  "capabilities": ["clipboard.writeText"],
+  "capabilities": ["clipboard.writeText", "file.export"],
   "preparesClose": false,
   "actions": [
     {
@@ -40,10 +41,10 @@
 }
 ```
 
-- ID 在版本变更时保持稳定。`official.*` 和 `dev.*` 是保留命名空间。入口、图标和其他资源均位于包内。
+- ID 在版本变更时保持稳定。本地导入请使用自己的命名空间，例如 `example.my-app`。`official.*` 和 `dev.*` 为保留命名空间，无法从本地导入。入口、图标和其他资源均位于包内。
 - `version` 对应轻应用自身的语义版本。宿主版本范围与 `hostProtocol` 一同决定兼容性。版本范围按包含边界处理，具体字段以[解析器](../src/plugin_manifest.cpp)为准。
 - 动作声明输入、输出和 UI 要求。`agentCallable` 是动作元数据。自动化集成应按宿主实际提供的入口判断。
-- 包内默认与悬浮图标应和宿主目录使用的资源同源。修改皮肤资源后可通过 `artwork` 检查构建产物。
+- 官方包内默认与悬浮图标应和宿主离线目录使用的资源同源。修改图标后可通过 `artwork` 检查构建产物。
 
 ## 运行和通信
 
@@ -53,4 +54,4 @@ Web 轻应用可参考 [JSON 助手](../resources/web/json/app.js) 中通过 `to
 
 ## 验证
 
-用小型测试样本验证清单、归档边界、入口和动作返回；实际运行时检查安装、停用、重复唤起、关闭取消和数据保留。共享改动应验证受影响的轻应用。自动化测试定义见 [CMake](../CMakeLists.txt)，贡献约定和版本规则见[贡献指南](../CONTRIBUTING.md)。
+用小型测试样本验证清单、归档边界、入口和动作返回。按[开发指南](development.md)运行市场和会话测试，在隔离环境中检查安装、停用、重复唤起、关闭取消、更新和卸载后数据保留。共享改动应验证受影响的轻应用。自动化测试定义见 [CMake](../CMakeLists.txt)，贡献约定和版本规则见[贡献指南](../CONTRIBUTING.md)。

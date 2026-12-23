@@ -45,7 +45,7 @@ HostPreferences ParseHostPreferences(const std::string& bytes){
 std::string EncodeHostPreferences(const HostPreferences& p){Validate(p);std::string text=std::string("{\"windowsSchemaVersion\":2,\"background\":")+(p.background?"true":"false")+",\"menuBar\":"+(p.menuBar?"true":"false")+",\"theme\":\""+p.theme+"\",\"skin\":\""+p.skin+"\",\"language\":\""+p.language+"\",\"windowsShortcuts\":{";bool first=true;for(auto& [id,key]:p.windowsShortcuts){if(!first)text+=',';first=false;text+='"'+id+"\":"+std::to_string(key);}text+=std::string("},\"showHomeShortcuts\":")+(p.showHomeShortcuts?"true":"false")+",\"order\":[";first=true;for(const auto& id:p.order){if(!first)text+=char(44);first=false;text+=char(34)+id+char(34);}return text+"]}\n";}
 HostPreferences ReadHostPreferences(const fs::path& root){auto pins=Pin(root);auto file=Open(root/L"preferences.json",false);return ParseHostPreferences(Read(file.get()));}
 static fs::path StatePath(const fs::path& root,HostStateFile file){
-    return root/(file==HostStateFile::Window?L"host-window.dat":L"update-sessions.dat");
+    return root/(file==HostStateFile::Welcome?L"welcome.dat":file==HostStateFile::Window?L"host-window.dat":L"update-sessions.dat");
 }
 std::string ReadHostState(const fs::path& root,HostStateFile file){
     auto pins=Pin(root);auto path=StatePath(root,file);

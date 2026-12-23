@@ -258,9 +258,10 @@ Stitcher::Match Stitcher::FindOverlap(const Image& previous,const Image& frame,H
     // Compare an edge neighbourhood. A white pixel beside a glyph is not evidence
     // of correspondence with an arbitrary white patch elsewhere on the page.
     auto sameEdge=[stride](const BYTE* a,const BYTE* b){
-        for(int delta:{0,4,stride})for(int c=0;c<3;++c)
-            if(std::abs(a[delta+c]-b[delta+c])>6)return false;
-        return true;
+        auto similar=[](const BYTE* x,const BYTE* y){
+            return std::abs(x[0]-y[0])<=6&&std::abs(x[1]-y[1])<=6&&std::abs(x[2]-y[2])<=6;
+        };
+        return similar(a,b)&&similar(a+4,b+4)&&similar(a+stride,b+stride);
     };
     std::vector<int> moving;
     int stationary=0;
@@ -280,27 +281,62 @@ Stitcher::Match Stitcher::FindOverlap(const Image& previous,const Image& frame,H
         for(size_t i=0;i<maxFeatures;++i)moving[i]=moving[i*moving.size()/maxFeatures];
         moving.resize(maxFeatures);
     }
-    double best=0,second=0;
-    int offset=0,seam=0;
-    for(int shift=-h*3/4;shift<=h*3/4;++shift){
-        if(!shift)continue;
-        if(cancel&&shift%64==0&&WaitForSingleObject(cancel,0)==WAIT_OBJECT_0)return {Unchanged};
+    // Locate a promising offset cheaply. This only determines evaluation order;
+    // all plausible offsets still compete on the full set of moving features.
+    const int maxShift=std::max(h*3/4,h-std::max(24,h/16));
+    auto candidates=[&](int shift){
         const auto begin=std::lower_bound(moving.begin(),moving.end(),(std::max(0,shift)+3)*stride);
         const auto end=std::lower_bound(begin,moving.end(),(std::min(h,h+shift)-3)*stride);
+        return std::span<const int>(begin,end);
+    };
+    auto matches=[&](int position,int shift){
+        return sameEdge(previous.pixels.data()+position,frame.pixels.data()+(position-shift*stride));
+    };
+    auto cancelled=[&]{return cancel&&WaitForSingleObject(cancel,0)==WAIT_OBJECT_0;};
+    if(cancelled())return {Unchanged};
+    constexpr int samples=16;
+    int likely=0,bestSample=0;
+    for(int shift=-maxShift;shift<=maxShift;++shift){
+        if(!shift)continue;
+        if(shift%64==0&&cancelled())return {Unchanged};
+        const auto points=candidates(shift);
+        if(points.size()<20)continue;
         int hits=0;
+        for(int i=0;i<samples;++i)hits+=matches(points[(2*i+1)*points.size()/(2*samples)],shift);
+        if(hits>bestSample){likely=shift;bestSample=hits;}
+        if(bestSample==samples)break;
+    }
+
+    double best=0,second=0;
+    int offset=0,seam=0;
+    auto evaluate=[&](int shift){
+        const auto points=candidates(shift);
+        const int count=static_cast<int>(points.size());
+        if(count<20)return;
+        // Even if every remaining feature matches, a score below 90% of the
+        // best accepted score can neither win nor make the result ambiguous.
+        // A very short overlap needs stronger evidence to avoid spurious seams.
+        int required=std::max(20,int(std::max(.20,best)*.90*(count+32)));
+        if(std::abs(shift)>h*3/4)required=std::max(required,(count*3+3)/4);
         const int center=(h-shift)/2;
-        int nearest=h;
-        for(auto it=begin;it!=end;++it){
-            if(!sameEdge(previous.pixels.data()+*it,frame.pixels.data()+(*it-shift*stride)))continue;
-            ++hits;
-            const int y=*it/stride-shift;
+        int nearest=h,hits=count;
+        for(int position:points){
+            if(!matches(position,shift)){
+                if(--hits<required)return;
+                continue;
+            }
+            const int y=position/stride-shift;
             if(std::abs(y-center)<std::abs(nearest-center))nearest=y;
         }
-        if(hits<20)continue;
-        // A handful of matching pixels in a very short overlap carries less evidence.
-        const double score=double(hits)/(end-begin+32);
+        const double score=double(hits)/(count+32);
         if(score>best){second=best;best=score;offset=shift;seam=nearest;}
         else second=std::max(second,score);
+    };
+    if(likely)evaluate(likely);
+    for(int shift=-maxShift;shift<=maxShift;++shift){
+        if(!shift||shift==likely)continue;
+        if(shift%64==0&&cancelled())return {Unchanged};
+        evaluate(shift);
     }
     if(best<.20||second>=best*.90)return {Unmatched};
     if(offset<0)return {Reverse};

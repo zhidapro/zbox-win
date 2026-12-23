@@ -16,7 +16,6 @@ void Mark(const wchar_t* argument,DWORD value) {
 int wmain() {
     try {
         auto mode=Argument(L"--test-mode"),name=Argument(L"--zbox-control-pipe"),eventGate=Argument(L"--test-event-gate");
-        if(mode==L"inherit"&&SetEvent(reinterpret_cast<HANDLE>(std::stoull(Argument(L"--test-inherited-handle")))))return 3;
         Mark(L"--test-pid-file",GetCurrentProcessId());
         if(mode==L"no-connect")Sleep(INFINITE);
         if(mode==L"rogue") {

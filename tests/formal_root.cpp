@@ -4,7 +4,7 @@
 #include "host_preferences.hpp"
 #include "plugin_install.hpp"
 #include <aclapi.h>
-#include <winioctl.h>
+#include "link_fixtures.hpp"
 #include <fstream>
 #include <iostream>
 
@@ -35,7 +35,13 @@ struct LongFixture{
     ~LongFixture(){std::error_code error;fs::remove_all(FixtureExtended(root),error);if(error)std::cerr<<"long fixture retained: "<<error.value()<<'\n';}
 };
 template<class F>fs::path Reject(const char* code,F action){try{action();}catch(const FormalRootError& e){Require(e.code==code,(std::string("expected ")+code+", got "+e.code).c_str());return e.residualRoot;}throw std::runtime_error(std::string("expected ")+code);}
-struct Junction{fs::path path;Junction(fs::path link,const fs::path& target):path(std::move(link)){fs::create_directory(path);Handle file(CreateFileW(path.c_str(),GENERIC_WRITE,0,nullptr,OPEN_EXISTING,FILE_FLAG_OPEN_REPARSE_POINT|FILE_FLAG_BACKUP_SEMANTICS,nullptr));Require(bool(file));struct Buffer{DWORD tag;WORD length,reserved,subOffset,subLength,printOffset,printLength;wchar_t text[2048];} data{};auto sub=L"\\??\\"+target.wstring(),print=target.wstring();Require(sub.size()+print.size()+2<2048);data.tag=IO_REPARSE_TAG_MOUNT_POINT;data.subLength=static_cast<WORD>(sub.size()*2);data.printOffset=data.subLength+2;data.printLength=static_cast<WORD>(print.size()*2);std::copy(sub.begin(),sub.end(),data.text);std::copy(print.begin(),print.end(),data.text+sub.size()+1);data.length=static_cast<WORD>(8+data.subLength+2+data.printLength+2);DWORD returned=0;Require(DeviceIoControl(file.get(),FSCTL_SET_REPARSE_POINT,&data,data.length+8,nullptr,0,&returned,nullptr)!=0);}~Junction(){RemoveDirectoryW(path.c_str());}};
+struct Junction {
+    fs::path path;
+    Junction(fs::path link,const fs::path& target):path(std::move(link)){
+        zbox::test::CreateDirectoryJunction(path,target);
+    }
+    ~Junction(){RemoveDirectoryW(path.c_str());}
+};
 const HostCompatibility host{"0.1.0","windows-x86_64",1};
 fs::path InitializeFixture(const HostInstanceGuard& guard,const fs::path& local,const fs::path& staging,const fs::path& fixtures){
     std::vector<PreparedPlugin> packages;
@@ -61,7 +67,20 @@ int wmain(int argc,wchar_t** argv){
     test("formal initialization never overwrites an existing root",[](Fixture& f){HostInstanceGuard guard;fs::create_directory(f.local/L"zBox");Write(f.local/L"zBox/keep","existing");Reject("formal_root_exists",[&]{InitializeFormalRoot(guard,f.local,f.staging,host,{});});Require(Read(f.local/L"zBox/keep")=="existing"&&!HasInitializedFormalRoot(f.local));});
     test("formal marker cannot be transplanted to another root identity",[&](Fixture& f){HostInstanceGuard guard;auto root=InitializeFixture(guard,f.local,f.staging,fixtures);auto marker=Read(root/L"initialization.json"),prefs=Read(root/L"preferences.json");fs::rename(root,f.root/L"saved-formal");fs::create_directory(root);Write(root/L"initialization.json",marker);Write(root/L"preferences.json",prefs);Reject("invalid_formal_marker",[&]{HasInitializedFormalRoot(f.local);});Require(Read(f.root/L"saved-formal/preferences.json")==prefs);});
     test("fresh initialization installs all validated bundles enabled",[&](Fixture& f){auto local=f.root/L"fresh";fs::create_directory(local);std::vector<std::unique_ptr<PreparedPlugin>> owners;std::vector<std::reference_wrapper<const PreparedPlugin>> payloads;for(auto id:{"official.screenshot","official.pin","official.capture-pin"}){owners.push_back(std::make_unique<PreparedPlugin>(PreparePluginPackage(fixtures/(std::string(id)+".zip"),f.staging,host,PackageSource::Bundled)));payloads.push_back(std::cref(*owners.back()));}HostInstanceGuard guard;auto root=InitializeFormalRoot(guard,local,f.staging,host,payloads);Require(HasInitializedFormalRoot(local)&&!fs::exists(root/L"legacy"));for(auto id:{"official.screenshot","official.pin","official.capture-pin"}){auto state=PluginInstaller::Read(root,id);Require(state&&state->installed&&state->enabled);}Require(fs::is_empty(root/L"business"));});
-    test("fresh missing payload leaves only isolated candidate",[](Fixture& f){auto local=f.root/L"fresh";fs::create_directory(local);HostInstanceGuard guard;auto residual=Reject("initialization_payload_unavailable",[&]{InitializeFormalRoot(guard,local,f.staging,host,{});});Require(!residual.empty()&&fs::exists(residual)&&!HasInitializedFormalRoot(local));});
+    test("market host initializes with no apps and remembers skipped welcome",[](Fixture& f){
+        HostInstanceGuard guard;
+        auto root=InitializeFormalRoot(guard,f.local,f.staging,host,{});
+        Require(HasInitializedFormalRoot(f.local)&&PluginInstaller::InstalledIDs(root).empty());
+        Require(ReadHostState(root,HostStateFile::Welcome)=="pending");
+        SaveHostState(root,HostStateFile::Welcome,"done");
+        Require(ReadHostState(root,HostStateFile::Welcome)=="done"&&PluginInstaller::InstalledIDs(root).empty());
+    });
+    test("incomplete bundled payload leaves only isolated candidate",[&](Fixture& f){
+        auto local=f.root/L"fresh";fs::create_directory(local);HostInstanceGuard guard;
+        auto app=PreparePluginPackage(fixtures/L"official.pin.zip",f.staging,host,PackageSource::Bundled);
+        auto residual=Reject("initialization_payload_unavailable",[&]{InitializeFormalRoot(guard,local,f.staging,host,{std::cref(app)});});
+        Require(!residual.empty()&&fs::exists(residual)&&!HasInitializedFormalRoot(local));
+    });
     test("initialization ignores prototype settings and keeps its files intact",[&](Fixture& f){Write(f.legacy/L"settings.ini","[settings]\nbackground=0\npinInstalled=1\npinEnabled=1\n");HostInstanceGuard guard;auto root=InitializeFixture(guard,f.local,f.staging,fixtures);Require(root==f.local/L"zBox"&&HasInitializedFormalRoot(f.local));Require(!fs::exists(root/L"legacy")&&!fs::exists(root/L"settings.ini")&&!fs::exists(root/L"preparation.json"));Require(ReadHostPreferences(root).background&&ReadHostPreferences(root).menuBar);auto pin=PluginInstaller::Read(root,"official.pin");Require(pin&&pin->installed&&pin->enabled);Require(Read(f.legacy/L"settings.ini")=="[settings]\nbackground=0\npinInstalled=1\npinEnabled=1\n");});
     test("single instance guard releases the mutex",[](Fixture&){
         {

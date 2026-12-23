@@ -41,29 +41,23 @@ void ShortcutControl(int number,const char* id,const std::wstring& title,int x,i
     Check(editor!=nullptr,"Shortcut editor");SetWindowLongPtrW(editor,GWL_STYLE,GetWindowLongPtrW(editor,GWL_STYLE)&~WS_BORDER);SetWindowLongPtrW(editor,GWL_EXSTYLE,GetWindowLongPtrW(editor,GWL_EXSTYLE)&~WS_EX_CLIENTEDGE);SetWindowPos(editor,nullptr,0,0,0,0,SWP_NOMOVE|SWP_NOSIZE|SWP_NOZORDER|SWP_NOACTIVATE|SWP_FRAMECHANGED);auto found=preferences.windowsShortcuts.find(id);SendMessageW(editor,HKM_SETHOTKEY,switchKey?*switchKey:found==preferences.windowsShortcuts.end()?0:found->second,0);SendMessageW(editor,WM_SETFONT,reinterpret_cast<WPARAM>(font),TRUE);controls.push_back(editor);paneControls.push_back({editor,y});SetWindowSubclass(editor,HoverProc,1,0);
     Add(ShortcutClearID(editorID),SettingsText(L"清除快捷键",L"Clear shortcut").c_str(),x+192,y,32,32,BS_OWNERDRAW,settingsPane);shortcutEditors.emplace(ShortcutSaveID(editorID),std::pair{editor,switchKey?"official.switch:"+std::string(id):std::string(id)});
 }
-const wchar_t* SettingsGroupGlyph(const std::wstring& title){
-    if(page!=General||context.skin!=ui::Skin::ClearSky)return nullptr;
-    return title==SettingsText(L"启动与后台",L"Startup & background")?L"settings":title==SettingsText(L"通用快捷键",L"General shortcuts")?L"keyboard":L"sun";
-}
 std::pair<const wchar_t*,COLORREF> SettingsCategoryIcon(const std::wstring& title){
     // Sidebar icons keep their tint when selected.
-    struct Icon{const wchar_t* zh;const wchar_t* en;const wchar_t* name;DWORD sky,lavender;};
+    struct Icon{const wchar_t* zh;const wchar_t* en;const wchar_t* name;DWORD tint;};
     static constexpr Icon icons[]={
-        {L"启动与后台",L"Startup & background",L"startup",0x3B7BF8,0x6828FF},
-        {L"通用快捷键",L"General shortcuts",L"keyboard",0x8065C7,0x8A3EFF},
-        {L"桌面浮窗",L"Desktop launcher",L"launcher",0x279D98,0x00868D},
-        {L"外观与语言",L"Appearance & language",L"palette",0xB0792C,0xB15A20},
-        {L"基础设置",L"Basic settings",L"basic",0x3B7BF8,0x6828FF},
-        {L"应用提醒",L"App reminders",L"reminders",0xB0792C,0xB15A20},
-        {L"系统权限",L"System permissions",L"permissions",0x279D98,0x00868D},
-        {L"外观界面",L"Appearance",L"appearance",0x8065C7,0x8A3EFF},
-        {L"应用数据",L"App data",L"data",0x279D98,0x00868D},
-        {L"应用快捷键",L"App shortcuts",L"keyboard",0x8065C7,0x8A3EFF}
+        {L"启动与后台",L"Startup & background",L"startup",0x3B7BF8},
+        {L"通用快捷键",L"General shortcuts",L"keyboard",0x8065C7},
+        {L"桌面浮窗",L"Desktop launcher",L"launcher",0x279D98},
+        {L"外观与语言",L"Appearance & language",L"palette",0xB0792C},
+        {L"基础设置",L"Basic settings",L"basic",0x3B7BF8},
+        {L"应用提醒",L"App reminders",L"reminders",0xB0792C},
+        {L"系统权限",L"System permissions",L"permissions",0x279D98},
+        {L"外观界面",L"Appearance",L"appearance",0x8065C7},
+        {L"应用数据",L"App data",L"data",0x279D98},
+        {L"应用快捷键",L"App shortcuts",L"keyboard",0x8065C7}
     };
     for(const auto& icon:icons)if(title==SettingsText(icon.zh,icon.en)){
-        bool dark=ui::IsDark(context);DWORD color=dark?0xA9B5C6:0x3B7BF8;
-        if(context.skin==ui::Skin::Minimal)color=dark?0xB4B4B4:0x343434;
-        else if(!dark)switch(context.skin){case ui::Skin::ClearSky:color=icon.sky;break;case ui::Skin::Warm:color=0x927658;break;case ui::Skin::Rose:color=0xA8103D;break;case ui::Skin::Lavender:color=icon.lavender;break;default:break;}
+        const auto color=ui::IsDark(context)?0xA9B5C6u:icon.tint;
         return {icon.name,RGB(color>>16,(color>>8)&255,color&255)};
     }
     return {nullptr,0};
@@ -77,7 +71,7 @@ void SettingsContent(){
     auto sub=[&](const wchar_t* zh,const wchar_t* en){closePanel();subTitle=SettingsText(zh,en);subSearch=std::wstring(zh)+L" "+en;};
     auto row=[&](const wchar_t* zh,const wchar_t* en,const wchar_t* detailZh,const wchar_t* detailEn,int controlWidth=0,const std::function<void(int,int)>& control={},int minimumHeight=63){
         if(!ContainsText(groupSearch+L" "+subSearch+L" "+zh+L" "+en+L" "+detailZh+L" "+detailEn,query))return;
-        if(pendingGroup){if(!sectionOffsets.empty()){surfaces.push_back({{0,y,right,y+1},palette.line,true});y+=28;}sectionOffsets.push_back(y);sectionNames.push_back(groupTitle);auto glyph=SettingsGroupGlyph(groupTitle);if(glyph)settingsGlyphs.push_back({glyph,0,y+5,21});CopyAt(groupTitle,glyph?31:0,y,right,30,18,palette.ink,true);y+=38;if(!groupSubtitle.empty()){int h=SettingsTextHeight(groupSubtitle,right,12);CopyAt(groupSubtitle,0,y,right,h,12,palette.secondary,false,DT_WORDBREAK);y+=h;}y+=24;pendingGroup=false;}
+        if(pendingGroup){if(!sectionOffsets.empty()){surfaces.push_back({{0,y,right,y+1},palette.line,true});y+=28;}sectionOffsets.push_back(y);sectionNames.push_back(groupTitle);CopyAt(groupTitle,0,y,right,30,18,palette.ink,true);y+=38;if(!groupSubtitle.empty()){int h=SettingsTextHeight(groupSubtitle,right,12);CopyAt(groupSubtitle,0,y,right,h,12,palette.secondary,false,DT_WORDBREAK);y+=h;}y+=24;pendingGroup=false;}
         if(!subTitle.empty()){CopyAt(subTitle,0,y,right,22,13,palette.ink,true);y+=32;subTitle.clear();}
         if(panel<0){panel=static_cast<int>(surfaces.size());Card(0,y,right,y);}else{surfaces.push_back({{19,y,right-19,y+1},palette.line,true});++y;}
         auto title=SettingsText(zh,en),detail=SettingsText(detailZh,detailEn);int end=right-19-(controlWidth?controlWidth+20:0),titleH=SettingsTextHeight(title,end-19,14,true),detailH=SettingsTextHeight(detail,end-19,12),textH=titleH+(detailH?detailH+4:0),height=std::max(minimumHeight,textH+26),top=y+(height-textH)/2;
@@ -128,15 +122,16 @@ void SettingsContent(){
         group(L"启动与后台",L"Startup & background",L"关闭主窗口后，ZBox 会继续运行。可从托盘菜单退出。",L"ZBox keeps running after you close the main window. Use the tray menu to quit.");
         if(!PortableHost)row(L"随系统启动",L"Launch at sign-in",L"启动后进入后台，不自动打开主窗口。",L"Start in the background without opening the main window.",40,toggle(302,loginStartup,L"随系统启动",L"Launch at sign-in",loginStartupAvailable));
         row(L"始终显示托盘图标",L"Always show tray icon",L"关闭此选项后，托盘图标仅在主窗口隐藏时显示。",L"When off, the tray icon appears only while the main window is hidden.",40,toggle(301,preferences.menuBar,L"始终显示托盘图标",L"Always show tray icon"));
-        sub(L"轻应用更新",L"Light app updates");row(L"内置轻应用",L"Built-in light apps",L"随 ZBox 自动升级，保留启停状态和数据。升级未完成时可重试。",L"Update with ZBox while keeping app data and enabled states. Retry unfinished updates.",160,action(341,L"重试内置升级",L"Retry app updates"));
         group(L"通用快捷键",L"General shortcuts",L"仅管理 ZBox 的通用操作，轻应用快捷键在各自设置中管理。",L"Manage ZBox actions here. Configure light app shortcuts in their own settings.");
         row(L"唤醒主窗口",L"Open main window",L"点击录入；× 或 Esc 取消，未录入时 × 清除。",L"Click to record; × or Esc cancels. Otherwise × clears.",224,[&](int x,int top){ShortcutControl(0,"host",SettingsText(L"唤醒主窗口",L"Open main window"),x,top);});
         if(shortcutBefore)row(L"重新加载设置",L"Reload settings",L"先核实已保存的设置，再继续修改。",L"Confirm saved preferences before making further changes.",160,action(690,L"重新加载设置",L"Reload settings"));
+        group(L"系统权限",L"System permissions",L"授权仅在使用相关功能时请求，可在 Windows 设置中管理。",L"Access is requested only when needed. Manage permissions in Windows Settings.");
+        row(L"麦克风",L"Microphone",L"用于录音机和任意录屏采集麦克风声音。",L"Record audio in Voice Recorder and Screen Recording.",160,action(30620,L"打开权限设置",L"Open settings"));
+        row(L"摄像头",L"Camera",L"用于任意录屏的摄像头画面。",L"Add camera video to a screen recording.",160,action(30621,L"打开权限设置",L"Open settings"));
         group(L"外观与语言",L"Appearance & language",L"主题与语言应用到所有轻应用。",L"Theme and language apply to all light apps.");
         row(L"主题",L"Theme",L"所有轻应用继承全局主题。",L"All light apps use the global theme.",160,[&](int x,int top){Choice(501,x,top,{{"system",L"跟随系统"},{"light",L"浅色"},{"dark",L"深色"}},preferences.theme);});
-        row(L"皮肤",L"Skin",L"极简风支持浅色与深色；其他皮肤应用于浅色。",L"Minimal supports light and dark modes; other skins apply to light mode.",160,[&](int x,int top){Choice(500,x,top,{{"clear-sky",SettingsText(L"晴空蓝",L"Sky Blue")},{"warm-workbench",SettingsText(L"暖白色",L"Warm White")},{"rose-white",SettingsText(L"玫瑰白",L"Rose White")},{"lavender",SettingsText(L"薰衣草",L"Lavender")},{"minimal",SettingsText(L"极简风",L"Minimal")},{"classic",SettingsText(L"经典蓝",L"Classic Blue")}},preferences.skin);});
         row(L"语言",L"Language",L"中文系统使用简体中文，其他系统使用英文。",L"Chinese systems use Simplified Chinese; others use English.",160,[&](int x,int top){Choice(502,x,top,{{"auto",L"跟随系统"},{"zh-CN",L"简体中文"},{"en",L"English"}},preferences.language);});
-        row(L"首页轻应用图标展示快捷键",L"Show Home light app shortcuts",L"在轻应用名称下方显示快捷键或设置方式。",L"Show shortcuts or how they are configured below light app names.",40,toggle(343,preferences.showHomeShortcuts,L"首页轻应用图标展示快捷键",L"Show Home light app shortcuts"));
+        row(L"在首页显示轻应用快捷键",L"Show Home light app shortcuts",L"在轻应用名称下方显示快捷键或状态。",L"Show shortcuts or status below each light app’s name.",40,toggle(343,preferences.showHomeShortcuts,L"在首页显示轻应用快捷键",L"Show Home light app shortcuts"));
     }else{
         bool imported=page==ImportedSettings,pinPage=page==PinSettings,capturePinPage=page==CapturePinSettings;std::string id=imported?importedID:pinPage?"official.pin":capturePinPage?"official.capture-pin":"official.screenshot";auto state=registeredApps.find(id);bool installed=state!=registeredApps.end(),enabled=installed&&state->second.enabled;auto name=UsageName(id);
         group(L"基础设置",L"Basic settings",(L"管理"+name+L"的启用状态与使用偏好。").c_str(),(L"Manage "+name+L" and its preferences.").c_str());

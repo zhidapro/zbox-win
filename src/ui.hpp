@@ -20,6 +20,8 @@ void ThemeWindow(HWND,const ReminderContext&);
 constexpr COLORREF White=RGB(255,255,255), Line=RGB(231,235,241), Soft=RGB(237,243,255), Link=RGB(34,91,195);
 // Coordinates are physical pixels; resources are decoded lazily on first paint.
 void Image(HDC dc,const std::wstring& name,RECT rect,COLORREF tint=CLR_INVALID);
+// For verified market previews only. Keep at most one high resolution bitmap.
+void PreviewFile(HDC dc,const std::filesystem::path&,RECT rect);
 void ImageFile(HDC dc,const std::filesystem::path&,RECT rect,COLORREF ink=CLR_INVALID,COLORREF background=CLR_INVALID);
 void Icon(HDC dc,const wchar_t* name,RECT rect,bool blue=false,bool white=false,COLORREF tint=CLR_INVALID);
 void ClearImages();

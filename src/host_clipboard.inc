@@ -2,7 +2,16 @@ void OpenClipboardPanel(){
     auto state=PluginInstaller::Read(dataRoot,clipboard::ID);
     if(!state||!state->enabled){Notice(context.english?L"Enable Clipboard in settings first.":L"请先在设置中启用多剪切板。");return;}
     if(busy)return;
-    clipboardTarget=clipboard::CaptureTarget();
+    auto target=clipboard::CaptureTarget();
+    auto settings=ReadLightAppSettings(dataRoot,clipboard::ID);
+    if(settings["collectionEnabled"]!="true"){
+        if(!ui::ConfirmReminder(mainWindow,{
+            {L"开始采集剪贴板？",L"多剪切板会将复制的文本、图片和文件引用保存在本机。",L"关闭面板后仍会继续采集，停用轻应用可停止采集。",L"开始采集",L"取消"},
+            {L"Start clipboard collection?",L"Clipboard history saves copied text, images and file references on this PC.",L"Collection continues after the panel closes. Disable the app to stop it.",L"Start collection",L"Cancel"}},context))return;
+        settings["collectionEnabled"]="true";
+        SaveLightAppSettings(dataRoot,clipboard::ID,settings);
+    }
+    clipboardTarget=target;
     Begin([](Result& result){
         result.app=clipboard::ID;
         EnsureSession(result.app);

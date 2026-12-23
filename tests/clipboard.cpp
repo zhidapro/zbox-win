@@ -1,14 +1,37 @@
 #include "clipboard_history.hpp"
+#include "clipboard_pointer.hpp"
 #include "plugin_session.hpp"
 #include "initialization_plan.hpp"
 #include <fstream>
 #include <iostream>
+#include <string_view>
 #include <winsqlite/winsqlite3.h>
 using namespace zbox;
 namespace fs=std::filesystem;
 using namespace zbox::clipboard;
 void Require(bool value,const char* message){if(!value)throw std::runtime_error(message);}
 template<class F> void Reject(F action,const char* message){bool failed=false;try{action();}catch(...){failed=true;}Require(failed,message);}
+void CheckPointerEvents(){
+    RAWINPUT event{};
+    event.header.dwType=RIM_TYPEMOUSE;
+    constexpr DWORD panel=100,other=200;
+    for(auto button:{RI_MOUSE_LEFT_BUTTON_DOWN,RI_MOUSE_RIGHT_BUTTON_DOWN,RI_MOUSE_MIDDLE_BUTTON_DOWN,
+                     RI_MOUSE_BUTTON_4_DOWN,RI_MOUSE_BUTTON_5_DOWN}){
+        event.data.mouse.usButtonFlags=static_cast<USHORT>(button);
+        Require(!OutsidePress(event,panel,[&]{return panel;}),"click in the clipboard process keeps history open");
+        Require(OutsidePress(event,panel,[&]{return other;}),"outside press dismisses history without activation");
+    }
+    bool hitTest=false;
+    auto resolve=[&]{hitTest=true;return other;};
+    for(auto flags:{0,RI_MOUSE_LEFT_BUTTON_UP,RI_MOUSE_RIGHT_BUTTON_UP,RI_MOUSE_MIDDLE_BUTTON_UP,
+                    RI_MOUSE_BUTTON_4_UP,RI_MOUSE_BUTTON_5_UP,RI_MOUSE_WHEEL,RI_MOUSE_HWHEEL}){
+        event.data.mouse.usButtonFlags=static_cast<USHORT>(flags);
+        Require(!OutsidePress(event,panel,resolve),"motion, scrolling or release must not close history");
+    }
+    event.header.dwType=RIM_TYPEKEYBOARD;
+    event.data.mouse.usButtonFlags=RI_MOUSE_LEFT_BUTTON_DOWN;
+    Require(!OutsidePress(event,panel,resolve)&&!hitTest,"no hit testing on unrelated input");
+}
 HWND CheckHistoryScrolling(DWORD pid){
     struct Search {DWORD pid;HWND panel{};} search{pid};
     EnumWindows([](HWND window,LPARAM param)->BOOL{
@@ -48,6 +71,19 @@ HWND CheckHistoryScrolling(DWORD pid){
     Require(GetScrollPos(bar,SB_CTL)>0,"clicking the history track pages horizontally");
     return search.panel;
 }
+void CheckPanelSearch(HWND panel){
+    auto edit=GetDlgItem(panel,1),bar=FindWindowExW(panel,nullptr,L"ScrollBar",nullptr);
+    Require(edit&&bar&&IsWindowVisible(bar),"visible history search and scrollbar");
+    auto setQuery=[&](const wchar_t* query){
+        DWORD_PTR result{};
+        Require(SendMessageTimeoutW(edit,WM_SETTEXT,0,reinterpret_cast<LPARAM>(query),SMTO_ABORTIFHUNG,2000,&result)
+                &&result&&IsWindowVisible(panel),"typing in history does not dismiss the panel");
+    };
+    setQuery(L"Scroll test 21");
+    Require(!IsWindowVisible(bar),"one matching record fits without scrolling");
+    setQuery(L"");
+    Require(IsWindowVisible(bar)&&GetScrollPos(bar,SB_CTL)==0,"clearing search restores full history at the start");
+}
 void CheckOutsideClick(HWND panel){
     WNDCLASSW cls{};
     cls.hInstance=GetModuleHandleW(nullptr);
@@ -70,7 +106,8 @@ void CheckOutsideClick(HWND panel){
         RECT rect{};
         Require(GetWindowRect(target,&rect),"click target bounds");
         POINT point{(rect.left+rect.right)/2,(rect.top+rect.bottom)/2};
-        Require(SetCursorPos(point.x,point.y)&&WindowFromPoint(point)==target,"click lands on fixture");
+        Check(SetCursorPos(point.x,point.y),"position cursor on clipboard fixture");
+        Require(WindowFromPoint(point)==target,"click lands on fixture");
         INPUT input[2]{};
         input[0].type=input[1].type=INPUT_MOUSE;
         input[0].mi.dwFlags=MOUSEEVENTF_LEFTDOWN;
@@ -95,7 +132,34 @@ void CheckOutsideClick(HWND panel){
     Require(GetWindowLongPtrW(outside,GWLP_USERDATA)&&GetForegroundWindow()!=outside,"outside click delivered without activation");
     Require(!IsWindowVisible(panel),"click without a foreground change dismisses history");
 }
-int main(){try{
+void TestSearch(){
+    std::vector<Record> records;
+    for(int i=0;i<1000;++i){
+        Record item{std::to_string(i),"text",std::string(1600,'x'),"",std::string(64,'a')};
+        if(i%5==0)item.text+="匹配 Search";
+        records.push_back(std::move(item));
+    }
+    records.push_back({"file","files","","",std::string(64,'b'),"",{"C:\\Private\\Search.txt"}});
+    SearchIndex index;
+    auto hits=index.Filter(records,"all",L"sEarCH");
+    Require(hits.size()==201&&hits.back()==1000,"large mixed search");
+    for(size_t i=0;i<200;++i)Require(hits[i]==i*5,"search preserves history order");
+    Require(index.Filter(records,"text",L"匹配").size()==200,"Unicode cached text search");
+    Require(index.Filter(records,"files",L"Private").empty(),"folder name not searched");
+    Require(index.Filter(records,"files",L"txt")==std::vector<size_t>{1000},"filename search");
+    records.back().files={"C:\\Private\\Changed.png"};
+    records.back().digest=std::string(64,'c');
+    Require(index.Filter(records,"files",L"txt").empty(),"relinked files invalidate cache");
+    Require(index.Filter(records,"files",L"png").size()==1,"relinked files found");
+    index.Clear();
+    Require(index.Filter(records,"all",L"").size()==1001,"clear and empty query");
+    Require(index.Filter(records,"image",L"").empty(),"category with no rows");
+}
+int main(int argc,char** argv){try{
+    const bool logicOnly=argc==2&&std::string_view(argv[1])=="--logic";
+    if(argc!=1&&!logicOnly)return 2;
+    TestSearch();
+    CheckPointerEvents();
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     ComApartment com;auto root=fs::temp_directory_path()/(L"zbox-clipboard-test-"+std::to_wstring(GetCurrentProcessId())+L"-"+std::to_wstring(GetTickCount64()));fs::create_directories(root/L"data");fs::create_directory(root/L"staging");
     auto now=Now();Record text{NewID(),"text","Chinese 中文\nquotes \" \\ tab\t","",std::string(64,'a'),"C:\\Test.exe",{},now};
@@ -171,8 +235,22 @@ int main(){try{
     PluginInstaller::SetEnabled(root/L"data",ID,true);InstalledNativeSupervisor supervisor(root/L"data",host);auto pid=supervisor.Start(ID,{{"language","zh-CN"},{"skin","clear-sky"},{"theme","light"},{"dataRoot",Utf8((root/L"data").wstring())}});Require(pid!=0,"native process startup");Require(!supervisor.Call(ID,"open").result.ok,"open before listener rejected");Require(supervisor.Call(ID,"listen").result.ok&&supervisor.Call(ID,"listen").result.ok,"repeat listener registration");Require(supervisor.Call(ID,"settings").result.ok,"settings reload");
     Require(supervisor.Call(ID,"open").result.ok,"open clipboard fixture");
     auto panel=CheckHistoryScrolling(pid);
-    CheckOutsideClick(panel);
-    Require(supervisor.Call(ID,"open").result.ok&&IsWindowVisible(panel),"reopen after outside click");
+    CheckPanelSearch(panel);
+    Require(supervisor.Call(ID,"open").result.ok&&!IsWindowVisible(panel),"toggle closes history");
+    Require(supervisor.Call(ID,"open").result.ok&&IsWindowVisible(panel),"toggle reopens history");
+    std::cout<<"PASS synthetic pointer decisions, native panel search, clear, close and reopen\n";
+    std::exception_ptr outsideClickError;
+    if(!logicOnly){
+        try{
+            CheckOutsideClick(panel);
+            Require(supervisor.Call(ID,"open").result.ok&&IsWindowVisible(panel),"reopen after outside click");
+            std::cout<<"PASS desktop click inside and outside the clipboard panel\n";
+        }catch(...){outsideClickError=std::current_exception();}
+    }
     supervisor.UpdateContext(ID,{{"language","en"},{"skin","minimal"},{"theme","dark"},{"dataRoot",Utf8((root/L"data").wstring())}});Require(!supervisor.Disable(ID).state.enabled,"disable stops native collector");PluginInstaller::Uninstall(root/L"data",ID);Require(fs::exists(sentinel)&&fs::exists(historyFile),"uninstall retains history and originals");
+    if(outsideClickError){
+        std::cout<<"PASS history, native listener, panel scrolling, disable and uninstall retention before reporting click failure\n";
+        std::rethrow_exception(outsideClickError);
+    }
     std::cout<<"PASS clipboard serialization, validation, retention, cache quota, blacklist, durable writes, failure preservation, package, disabled launch, native listener, settings, context, disable and uninstall retention\n";return 0;
 }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}}

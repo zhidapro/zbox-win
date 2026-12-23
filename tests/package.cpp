@@ -4,7 +4,7 @@
 #include <fstream>
 #include <functional>
 #include <iostream>
-#include <winioctl.h>
+#include "link_fixtures.hpp"
 using namespace zbox;
 namespace fs=std::filesystem;
 namespace {
@@ -33,15 +33,6 @@ std::string Zip(const std::vector<Item>& entries) {
     }
     std::string end(22,'\0'); Put(end,0,0x06054b50,4); Put(end,8,static_cast<uint32_t>(entries.size()),2); Put(end,10,static_cast<uint32_t>(entries.size()),2); Put(end,12,static_cast<uint32_t>(central.size()),4); Put(end,16,static_cast<uint32_t>(bytes.size()),4);
     return bytes+central+end;
-}
-void Junction(const fs::path& path,const fs::path& target) {
-    fs::create_directory(path);
-    Handle file(CreateFileW(path.c_str(),GENERIC_WRITE,0,nullptr,OPEN_EXISTING,FILE_FLAG_OPEN_REPARSE_POINT|FILE_FLAG_BACKUP_SEMANTICS,nullptr)); Require(bool(file));
-    struct Buffer { DWORD tag; WORD length,reserved,subOffset,subLength,printOffset,printLength; wchar_t text[2048]; } data{};
-    auto sub=L"\\??\\"+target.wstring(),print=target.wstring(); Require(sub.size()+print.size()+2<2048);
-    data.tag=IO_REPARSE_TAG_MOUNT_POINT; data.subLength=static_cast<WORD>(sub.size()*2); data.printOffset=data.subLength+2; data.printLength=static_cast<WORD>(print.size()*2);
-    std::copy(sub.begin(),sub.end(),data.text); std::copy(print.begin(),print.end(),data.text+sub.size()+1); data.length=static_cast<WORD>(8+data.subLength+2+data.printLength+2);
-    DWORD returned{}; Require(DeviceIoControl(file.get(),FSCTL_SET_REPARSE_POINT,&data,data.length+8,nullptr,0,&returned,nullptr)!=0);
 }
 }
 int wmain(int argc,wchar_t** argv) {
@@ -127,9 +118,9 @@ int wmain(int argc,wchar_t** argv) {
         test("4096 total nodes accepted",[&]{auto entries=valid; for(int i=0;i<4093;++i) entries.push_back({"f"+std::to_string(i),""}); Write(archive,Zip(entries)); auto package=prepare(); package.Discard(); clean();});
         test("implicit nodes are budgeted",[&]{auto entries=valid; for(int i=0;i<2047;++i) entries.push_back({"dir"+std::to_string(i)+"/f",""}); reject(Zip(entries),"path_count");});
         test("oversize archive rejected before allocation",[&]{Write(archive,"x"); fs::resize_file(archive,PluginArchiveLimit+1); bool rejected=false; try{auto p=prepare();}catch(const PackageError& e){rejected=e.code=="archive_size";} Require(rejected); clean();});
-        test("source hardlink rejected",[&]{Write(archive,Zip(valid)); auto link=sandbox/L"hardlink"; Require(CreateHardLinkW(link.c_str(),archive.c_str(),nullptr)); bool rejected=false; try{auto p=prepare();}catch(const PackageError& e){rejected=e.code=="archive_not_regular";} fs::remove(link); Require(rejected); clean();});
+        test("source hardlink rejected",[&]{Write(archive,Zip(valid)); auto link=sandbox/L"hardlink"; zbox::test::CreateFileHardLink(link,archive); bool rejected=false; try{auto p=prepare();}catch(const PackageError& e){rejected=e.code=="archive_not_regular";} fs::remove(link); Require(rejected); clean();});
         test("already writable source rejected",[&]{Write(archive,Zip(valid)); Handle writer(CreateFileW(archive.c_str(),GENERIC_WRITE,FILE_SHARE_READ|FILE_SHARE_WRITE|FILE_SHARE_DELETE,nullptr,OPEN_EXISTING,0,nullptr)); Require(bool(writer)); bool rejected=false; try{auto p=prepare();}catch(const PackageError& e){rejected=e.code=="archive_open";} Require(rejected); clean();});
-        test("staging junction rejected without touching target",[&]{Write(archive,Zip(valid)); auto target=sandbox/L"outside",junction=sandbox/L"junction"; fs::create_directory(target); Write(target/L"keep","safe"); Junction(junction,target); bool rejected=false; try{auto p=PreparePluginPackage(archive,junction,host,PackageSource::LocalImport);}catch(const PackageError&){rejected=true;} Require(RemoveDirectoryW(junction.c_str())); Require(rejected&&Read(target/L"keep")=="safe"&&std::distance(fs::directory_iterator(target),fs::directory_iterator{})==1); clean();});
+        test("staging junction rejected without touching target",[&]{Write(archive,Zip(valid)); auto target=sandbox/L"outside",junction=sandbox/L"junction"; fs::create_directory(target); Write(target/L"keep","safe"); zbox::test::CreateDirectoryJunction(junction,target); bool rejected=false; try{auto p=PreparePluginPackage(archive,junction,host,PackageSource::LocalImport);}catch(const PackageError&){rejected=true;} Require(RemoveDirectoryW(junction.c_str())); Require(rejected&&Read(target/L"keep")=="safe"&&std::distance(fs::directory_iterator(target),fs::directory_iterator{})==1); clean();});
         test("prepared files and directories cannot be replaced",[&]{Write(archive,Zip(valid)); auto p=prepare(); auto root=p.Root(); Require(!MoveFileExW(root.c_str(),(staging/L"renamed").c_str(),0)); Require(!MoveFileExW((root/L"bin").c_str(),(root/L"other").c_str(),0)); Require(!DeleteFileW((root/L"bin/tool.exe").c_str())); Handle writer(CreateFileW((root/L"bin/tool.exe").c_str(),GENERIC_WRITE,FILE_SHARE_READ|FILE_SHARE_WRITE|FILE_SHARE_DELETE,nullptr,OPEN_EXISTING,0,nullptr)); Require(!writer); p.Discard(); clean();});
         test("private staging ACL is protected and limited",[&]{Write(archive,Zip(valid));auto p=prepare();DWORD size=0;GetFileSecurityW(p.Root().c_str(),DACL_SECURITY_INFORMATION,nullptr,0,&size);std::vector<unsigned char> descriptor(size);Require(GetFileSecurityW(p.Root().c_str(),DACL_SECURITY_INFORMATION,descriptor.data(),size,&size));SECURITY_DESCRIPTOR_CONTROL control{};DWORD revision{};Require(GetSecurityDescriptorControl(descriptor.data(),&control,&revision)&&(control&SE_DACL_PROTECTED));BOOL present=FALSE,defaulted=FALSE;PACL acl=nullptr;Require(GetSecurityDescriptorDacl(descriptor.data(),&present,&acl,&defaulted)&&present&&acl&&acl->AceCount==2);p.Discard();clean();});
 #ifdef ZBOX_PACKAGE_TESTING

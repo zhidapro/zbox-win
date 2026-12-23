@@ -1,5 +1,5 @@
 #Requires -Version 7.2
-param([Parameter(Mandatory)][string]$PackagePath)
+param([Parameter(Mandatory)][string]$PackagePath, [string]$MarketDirectory)
 $ErrorActionPreference = 'Stop'
 
 function Get-ZipEntries([IO.Compression.ZipArchive]$Zip, [string]$Prefix = '') {
@@ -75,7 +75,7 @@ try {
         if (!$entries.ContainsKey($name) -or $entries[$name].Length -eq 0) { throw "Missing or empty ZIP entry: $name" }
     }
     foreach ($name in $entries.Keys) {
-        if ($name -notin $rootFiles -and $name -cnotmatch '^(Bundled/official\.[a-z0-9-]+\.zhplugin|generated/(Brand|CatalogIcons)/[a-zA-Z0-9_./-]+\.png|licenses/ffmpeg-source/ffmpeg-[a-f0-9]{7,40}\.tar\.gz)$') {
+        if ($name -notin $rootFiles -and $name -cnotmatch '^generated/(Brand/about-wechat|CatalogIcons/classic/official\.[a-z0-9-]+)\.png$') {
             throw "Unexpected ZIP payload: $name"
         }
         if ($name -match '\.(exe|dll)$') { Assert-X64 $entries[$name] }
@@ -90,13 +90,30 @@ try {
         [IO.File]::Delete($versionProbe)
     }
 
-    $bundles = @($entries.Keys | Where-Object { $_ -clike 'Bundled/*.zhplugin' })
-    if (Compare-Object -ReferenceObject @($catalog.apps.id | ForEach-Object { "Bundled/$_.zhplugin" }) -DifferenceObject $bundles -CaseSensitive) {
-        throw 'Bundle inventory differs from the Windows catalog.'
+    foreach ($id in $catalog.apps.id) {
+        foreach ($suffix in '', '-hover') {
+            if (!$entries.ContainsKey("generated/CatalogIcons/classic/$id$suffix.png")) { throw "Missing catalog artwork for $id" }
+        }
+    }
+} finally {
+    $archive.Dispose()
+}
+Write-Output "Verified zbox $version x64, zero preinstalled light apps, offline icons, and host licenses."
+Write-Output "SHA-256 $hash"
+
+# When building both deliverables verify that relocated packages still include their licenses.
+if ($MarketDirectory) {
+    $payload = (Get-Content -Raw -LiteralPath (Join-Path $MarketDirectory 'catalog.json') | ConvertFrom-Json).payload
+    $releases = ([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($payload)) | ConvertFrom-Json).releases
+    if (Compare-Object -ReferenceObject @($catalog.apps.id) -DifferenceObject @($releases.manifest.id) -CaseSensitive) {
+        throw 'Windows market inventory differs from the Windows catalog.'
     }
     $recordingSource = $null
     foreach ($app in $catalog.apps) {
-        $bundleStream = $entries["Bundled/$($app.id).zhplugin"].Open()
+        $release = $releases | Where-Object { $_.manifest.id -ceq $app.id }
+        $bundlePath = Join-Path $MarketDirectory "packages/$($app.id)/$($release.manifest.version).zbox"
+        if ((Get-FileHash -LiteralPath $bundlePath).Hash -ine $release.sha256) { throw "Incorrect market package digest: $($app.id)" }
+        $bundleStream = [IO.File]::OpenRead($bundlePath)
         try {
             $bundle = [IO.Compression.ZipArchive]::new($bundleStream, [IO.Compression.ZipArchiveMode]::Read)
             try {
@@ -145,18 +162,9 @@ try {
         throw 'Invalid FFmpeg source manifest.'
     }
     $sourceName = "licenses/ffmpeg-source/ffmpeg-$($recordingSource.revision).tar.gz"
-    $sources = @($entries.Keys | Where-Object { $_ -clike 'licenses/ffmpeg-source/*' })
-    if ($sources.Count -ne 1 -or $sources[0] -cne $sourceName) { throw 'Missing or unexpected FFmpeg corresponding source.' }
-    $sourceStream = $entries[$sourceName].Open()
-    try {
-        if ((Get-FileHash -InputStream $sourceStream -Algorithm SHA256).Hash -ine $recordingSource.sha256) {
-            throw 'FFmpeg corresponding source checksum mismatch.'
-        }
-    } finally {
-        $sourceStream.Dispose()
+    $sourcePath = Join-Path $MarketDirectory $sourceName
+    if ((Get-FileHash -LiteralPath $sourcePath).Hash -ine $recordingSource.sha256) {
+        throw 'FFmpeg corresponding source checksum mismatch.'
     }
-} finally {
-    $archive.Dispose()
+    Write-Output "Verified $($releases.Count) separate market packages, licenses, and FFmpeg corresponding source."
 }
-Write-Output "Verified zbox $version x64, $($bundles.Count) light apps, license files, and FFmpeg corresponding source."
-Write-Output "SHA-256 $hash"

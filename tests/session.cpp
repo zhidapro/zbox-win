@@ -2,6 +2,7 @@
 #include "plugin_updates.hpp"
 #include "recovery_controller.hpp"
 #include "miniz.h"
+#include "link_fixtures.hpp"
 #include <barrier>
 #include <chrono>
 #include <fstream>
@@ -286,7 +287,7 @@ int wmain(int argc,wchar_t** argv){
     test("changed payload and manifest identity are rejected",[](Fixture& f){f.Install();Write(f.Current()/L"bin/tool.exe","modified");Reject("tree_changed",[&]{f.Start();});Require(Read(f.Current()/L"bin/tool.exe")=="modified");});
     test("corrupt record is retained",[](Fixture& f){f.Install();Write(f.Record(),"broken");Reject("invalid_metadata",[&]{f.Start();});Require(Read(f.Record())=="broken");});
     test("nonempty run-lock file is rejected without truncation",[](Fixture& f){f.Install();auto lock=f.data/L"plugins/.runs"/(id+".lock");Write(lock,"foreign");Reject("invalid_run_lock",[&]{f.Start();});Require(Read(lock)=="foreign");});
-    test("hardlinked run-lock file is rejected",[](Fixture& f){f.Install();auto lock=f.data/L"plugins/.runs"/(id+".lock");Require(CreateHardLinkW((f.root/L"alias.lock").c_str(),lock.c_str(),nullptr)!=0);Reject("unsafe_object",[&]{f.Start();});});
+    test("hardlinked run-lock file is rejected",[](Fixture& f){f.Install();auto lock=f.data/L"plugins/.runs"/(id+".lock");zbox::test::CreateFileHardLink(f.root/L"alias.lock",lock);Reject("unsafe_object",[&]{f.Start();});});
     test("uninstalled tombstone does not launch or restore payload",[](Fixture& f){f.Install(false);fs::remove_all(f.Current());auto value=Read(f.Record());value.replace(value.find("\"installed\":true"),16,"\"installed\":false");value.resize(value.find("\"files\":"));value+="\"files\":[]}";Write(f.Record(),value);Reject("not_installed",[&]{f.Start();});Require(!fs::exists(f.Current()));});
     test("unfinished preparation blocks launch and preserves evidence",[](Fixture& f){f.Install();auto tx=f.data/L"plugins/.transactions"/id;fs::create_directories(tx/L"next");Write(tx/L"next/evidence","keep");Reject("preparation_incomplete",[&]{f.Start();});Require(Read(tx/L"next/evidence")=="keep");});
     test("running lease rejects recovery before mutation",[](Fixture& f){f.Install();auto s=f.Start();auto tx=f.data/L"plugins/.transactions"/id;fs::create_directories(tx);Write(tx/L"journal.json","broken");Reject("running_update_requires_close",[&]{PluginInstaller::Recover(f.data,id);});Reject("running_update_requires_close",[&]{PluginInstaller::Read(f.data,id);});Require(Read(tx/L"journal.json")=="broken");s->Stop();});

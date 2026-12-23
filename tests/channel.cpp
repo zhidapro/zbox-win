@@ -102,15 +102,28 @@ int wmain(int argc,wchar_t** argv) {
         Require(!fs::exists(marker),"peer must not start");
     });
     Test("explicit recovery rejects a healthy session without stopping it",[&]{auto s=start();auto process=Retain(s->Process());Reject("not_faulted",[&]{s->EndFaulted();});Require(WaitForSingleObject(process.get(),0)==WAIT_TIMEOUT,"healthy process kept");Require(s->Call("open").result.ok,"healthy action works");s->Stop();});
-    Test("current-user-only protected pipe DACL",[&]{
+    Test("protected pipe DACL only trusts current user and exact container when restricted",[&]{
         auto pipe=CreateServerPipe(RandomPipeName());PSECURITY_DESCRIPTOR descriptor=nullptr;PACL dacl=nullptr;
         Require(GetSecurityInfo(pipe.get(),SE_KERNEL_OBJECT,DACL_SECURITY_INFORMATION,nullptr,nullptr,&dacl,nullptr,&descriptor)==ERROR_SUCCESS,"get DACL");
         struct Free {PSECURITY_DESCRIPTOR p;~Free(){LocalFree(p);}} free{descriptor};
-        Require(dacl&&dacl->AceCount==1,"one ACE");void* raw=nullptr;Check(GetAce(dacl,0,&raw),"ACE");
+        HANDLE rawToken=nullptr;Check(OpenProcessToken(GetCurrentProcess(),TOKEN_QUERY,&rawToken),"token");Handle token(rawToken);
+        DWORD restricted=0,returned=0;
+        Check(GetTokenInformation(token.get(),TokenIsAppContainer,&restricted,sizeof(restricted),&returned),"container flag");
+        Require(dacl&&dacl->AceCount==(restricted?2:1),"exact ACE count");
+        void* raw=nullptr;Check(GetAce(dacl,0,&raw),"ACE");
         auto ace=static_cast<ACCESS_ALLOWED_ACE*>(raw);Require(ace->Header.AceType==ACCESS_ALLOWED_ACE_TYPE,"allow ACE");
         SECURITY_DESCRIPTOR_CONTROL control{};DWORD revision=0;Check(GetSecurityDescriptorControl(descriptor,&control,&revision),"DACL control");Require((control&SE_DACL_PROTECTED)!=0,"protected DACL");
-        HANDLE rawToken=nullptr;Check(OpenProcessToken(GetCurrentProcess(),TOKEN_QUERY,&rawToken),"token");Handle token(rawToken);DWORD bytes=0;GetTokenInformation(token.get(),TokenUser,nullptr,0,&bytes);std::vector<BYTE> info(bytes);Check(GetTokenInformation(token.get(),TokenUser,info.data(),bytes,&bytes),"user SID");
+        DWORD bytes=0;GetTokenInformation(token.get(),TokenUser,nullptr,0,&bytes);std::vector<BYTE> info(bytes);Check(GetTokenInformation(token.get(),TokenUser,info.data(),bytes,&bytes),"user SID");
         Require(EqualSid(&ace->SidStart,reinterpret_cast<TOKEN_USER*>(info.data())->User.Sid)!=0,"current user SID");
+        if(restricted){
+            GetTokenInformation(token.get(),TokenAppContainerSid,nullptr,0,&bytes);
+            info.resize(bytes);
+            Check(GetTokenInformation(token.get(),TokenAppContainerSid,info.data(),bytes,&bytes),"container SID");
+            Check(GetAce(dacl,1,&raw),"container ACE");
+            auto second=static_cast<ACCESS_ALLOWED_ACE*>(raw);
+            Require(second->Header.AceType==ACCESS_ALLOWED_ACE_TYPE&&!(second->Mask&(WRITE_DAC|WRITE_OWNER|GENERIC_ALL)),"restricted allow ACE");
+            Require(EqualSid(&second->SidStart,reinterpret_cast<TOKEN_APPCONTAINER_INFORMATION*>(info.data())->TokenAppContainer)!=0,"current container SID");
+        }
     });
     Test("ready context open echo stop",[&]{auto s=start();auto p=Retain(s->Process());Require(s->Call("open").result.ok,"open");auto r=s->Call("echo",{{"text","中文\n\"value\""}},true);Require(r.result.values.at("text")=="中文\n\"value\"","echo");auto exit=s->Stop();Require(!exit.forced&&exit.exitCode==0,"cooperative stop exit");Exited(p.get());});
     Test("usage lifecycle is bounded and unknown closes are rejected",[&]{for(const auto& [mode,code]:std::vector<std::pair<std::wstring,std::string>>{{L"usage-flood","usage_window_budget"},{L"usage-unknown-close","unknown_usage_window"}}){auto s=start(mode);Reject(code,[&]{s->Call("open");});}});
@@ -240,7 +253,21 @@ int wmain(int argc,wchar_t** argv) {
     Test("stop acknowledgement without exit forces owned job",[&]{auto s=start(L"no-exit");auto p=Retain(s->Process());auto exit=s->Stop(200);Require(exit.forced,"forced stop");Exited(p.get());});
     Test("missing stop acknowledgement reaps owned child",[&]{auto s=start(L"ignore-stop");auto p=Retain(s->Process());Reject("timeout",[&]{s->Stop(200);});Exited(p.get());});
     Test("destructor reaps owned child",[&]{auto s=start();auto p=Retain(s->Process());s.reset();Exited(p.get());});
-    Test("unrelated inheritable handle is not inherited",[&]{SECURITY_ATTRIBUTES attributes{sizeof(attributes),nullptr,TRUE};Handle event(CreateEventW(&attributes,TRUE,FALSE,nullptr));Require(static_cast<bool>(event),"probe event");auto s=start(L"inherit",3000,{L"--test-inherited-handle",std::to_wstring(reinterpret_cast<uintptr_t>(event.get()))});Require(s->Call("open").result.ok,"no inherited event");Require(WaitForSingleObject(event.get(),0)==WAIT_TIMEOUT,"parent probe unchanged");s->CloseControl();});
+    Test("unrelated inheritable handle is not inherited",[&]{
+        SECURITY_ATTRIBUTES attributes{sizeof(attributes),nullptr,TRUE};
+        Handle event(CreateEventW(&attributes,TRUE,FALSE,nullptr));
+        Require(static_cast<bool>(event),"probe event");
+        auto s=start();
+        Require(s->Call("open").result.ok,"peer ready");
+        // An inherited handle has the same value in both processes. A peer can
+        // independently reuse that value, so compare identities without signaling it.
+        HANDLE raw=nullptr;
+        if(DuplicateHandle(s->Process(),event.get(),GetCurrentProcess(),&raw,0,FALSE,DUPLICATE_SAME_ACCESS)){
+            Handle other(raw);
+            Require(!CompareObjectHandles(other.get(),event.get()),"probe must not be inherited");
+        }else Require(GetLastError()==ERROR_INVALID_HANDLE,"inspect child handle slot");
+        s->CloseControl();
+    });
     Test("parallel call returns busy with no queue",[&]{auto marker=root/L"busy.marker";auto s=start(L"slow",3000,{L"--test-marker",marker.wstring()});auto first=std::async(std::launch::async,[&]{return s->Call("open");});WaitFile(marker);Reject("busy",[&]{s->Call("open");});Require(first.get().result.ok,"first call completes");s->CloseControl();});
     Test("rejected declaration does not execute or poison session",[&]{auto s=start();bool rejected=false;try{s->Call("undeclared");}catch(const ManifestError&){rejected=true;}Require(rejected,"undeclared action");Require(s->Call("open").result.ok,"usable after local rejection");s->CloseControl();});
     Test("argument quoting survives spaces quotes trailing slash",[&]{auto pidfile=root/L"with space.pid";auto s=start(L"normal",3000,{L"--unused",L"space \"quoted\" trailing\\",L"--test-pid-file",pidfile.wstring()});DWORD pid=0;std::ifstream(pidfile)>>pid;Require(pid==s->Pid(),"argument boundary");s->CloseControl();});

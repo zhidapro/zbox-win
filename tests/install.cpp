@@ -5,7 +5,7 @@
 #include <fstream>
 #include <functional>
 #include <iostream>
-#include <winioctl.h>
+#include "link_fixtures.hpp"
 using namespace zbox;
 namespace fs=std::filesystem;
 namespace {
@@ -76,15 +76,6 @@ struct Fixture {
 template<class F> void Reject(F action,const std::string& code) {
     try{action();}catch(const InstallError& e){if(e.code!=code)throw std::runtime_error("expected "+code+", got "+e.code);return;}
     throw std::runtime_error("expected rejection "+code);
-}
-void Junction(const fs::path& path,const fs::path& target) {
-    fs::create_directory(path);
-    Handle file(CreateFileW(path.c_str(),GENERIC_WRITE,0,nullptr,OPEN_EXISTING,FILE_FLAG_OPEN_REPARSE_POINT|FILE_FLAG_BACKUP_SEMANTICS,nullptr));Require(bool(file));
-    struct Buffer{DWORD tag;WORD length,reserved,subOffset,subLength,printOffset,printLength;wchar_t text[2048];} data{};
-    auto sub=L"\\??\\"+target.wstring(),print=target.wstring();Require(sub.size()+print.size()+2<2048);
-    data.tag=IO_REPARSE_TAG_MOUNT_POINT;data.subLength=static_cast<WORD>(sub.size()*2);data.printOffset=data.subLength+2;data.printLength=static_cast<WORD>(print.size()*2);
-    std::copy(sub.begin(),sub.end(),data.text);std::copy(print.begin(),print.end(),data.text+sub.size()+1);data.length=static_cast<WORD>(8+data.subLength+2+data.printLength+2);
-    DWORD returned=0;Require(DeviceIoControl(file.get(),FSCTL_SET_REPARSE_POINT,&data,data.length+8,nullptr,0,&returned,nullptr)!=0);
 }
 #ifdef ZBOX_INSTALL_TESTING
 void CrashChild(const fs::path& root,const std::string& point,bool recovery=false,bool enabled=false,bool uninstall=false) {
@@ -191,9 +182,9 @@ int wmain(int argc,wchar_t** argv) {
     test("unknown payload file stops update and is retained",[]{Fixture f;f.Initial();Write(f.current/L"foreign.txt","keep");auto p=f.Prepare("2.0.0");Reject([&]{PluginInstaller::Install(p,f.data,host,InstallIntent::Update);},"tree_changed");Require(Read(f.current/L"foreign.txt")=="keep");});
     test("same bytes replaced with another file identity rejected",[]{Fixture f;f.Initial();auto path=f.current/L"bin/tool.exe";auto text=Read(path);fs::rename(path,f.root/L"old-object");Write(path,text);Reject([&]{PluginInstaller::Read(f.data,appID);},"tree_changed");});
     test("modified payload content rejected",[]{Fixture f;f.Initial();Write(f.current/L"bin/tool.exe","modified");Reject([&]{PluginInstaller::Read(f.data,appID);},"tree_changed");});
-    test("hardlinked installed payload rejected",[]{Fixture f;f.Initial();Require(CreateHardLinkW((f.root/L"linked.exe").c_str(),(f.current/L"bin/tool.exe").c_str(),nullptr)!=0);Reject([&]{PluginInstaller::Read(f.data,appID);},"unsafe_object");});
-    test("junction plugins root rejected without touching target",[]{Fixture f;auto other=f.root/L"other";fs::create_directory(other);Junction(f.data/L"plugins",other);Reject([&]{PluginInstaller::Read(f.data,appID);},"unsafe_object");Require(fs::is_empty(other));});
-    test("junction generation rejected",[]{Fixture f;f.Initial();auto generation=f.current.parent_path();fs::rename(generation,f.root/L"outside");Junction(generation,f.root/L"outside");Reject([&]{PluginInstaller::Read(f.data,appID);},"unsafe_object");Require(fs::exists(f.root/L"outside"/L"current"));});
+    test("hardlinked installed payload rejected",[]{Fixture f;f.Initial();zbox::test::CreateFileHardLink(f.root/L"linked.exe",f.current/L"bin/tool.exe");Reject([&]{PluginInstaller::Read(f.data,appID);},"unsafe_object");});
+    test("junction plugins root rejected without touching target",[]{Fixture f;auto other=f.root/L"other";fs::create_directory(other);zbox::test::CreateDirectoryJunction(f.data/L"plugins",other);Reject([&]{PluginInstaller::Read(f.data,appID);},"unsafe_object");Require(fs::is_empty(other));});
+    test("junction generation rejected",[]{Fixture f;f.Initial();auto generation=f.current.parent_path();fs::rename(generation,f.root/L"outside");zbox::test::CreateDirectoryJunction(generation,f.root/L"outside");Reject([&]{PluginInstaller::Read(f.data,appID);},"unsafe_object");Require(fs::exists(f.root/L"outside"/L"current"));});
     test("installer lock refuses concurrent writer",[]{Fixture f;Handle lock(CreateFileW((f.data/L".install.lock").c_str(),GENERIC_READ|GENERIC_WRITE,0,nullptr,CREATE_NEW,0,nullptr));Require(bool(lock));Reject([&]{PluginInstaller::Read(f.data,appID);},"installer_busy");});
     test("invalid recovery id cannot escape root",[]{Fixture f;Reject([&]{PluginInstaller::Recover(f.data,"../business");},"invalid_id");f.Intact();});
     test("corrupt registration retained",[]{Fixture f;f.Initial();Write(f.record,"{broken");Reject([&]{PluginInstaller::Read(f.data,appID);},"invalid_metadata");Require(Read(f.record)=="{broken");});
@@ -210,7 +201,7 @@ int wmain(int argc,wchar_t** argv) {
     test("registration version must match payload manifest",[]{Fixture f;f.Initial();auto text=Read(f.record);auto p=text.find("1.0.0");Require(p!=std::string::npos);text.replace(p,5,"0.1.0");Write(f.record,text);Reject([&]{PluginInstaller::Read(f.data,appID);},"record_manifest_mismatch");});
     test("tombstone not automatically restored and explicit reinstall disabled",[]{Fixture f;f.Initial();RemoveTestTree(f.current);auto json=Read(f.record);auto p=json.find("\"installed\":true");json.replace(p,16,"\"installed\":false");p=json.find("\"files\":");json.resize(p);json+="\"files\":[]}";Write(f.record,json);auto prepared=f.Prepare("2.0.0");Reject([&]{PluginInstaller::Install(prepared,f.data,host,InstallIntent::AutomaticUpdate);},"not_installed");PluginInstaller::Install(prepared,f.data,host,InstallIntent::Install);f.Version("2.0.0");});
     test("other light app registration unchanged",[]{Fixture f;f.Initial();auto other=f.Prepare("1.0.0",PackageSource::LocalImport,"example.other");PluginInstaller::Install(other,f.data,host,InstallIntent::Install);auto before=Read(f.data/L"plugins/example.other/record.json");auto p=f.Prepare("2.0.0");PluginInstaller::Install(p,f.data,host,InstallIntent::Update);Require(before==Read(f.data/L"plugins/example.other/record.json"));f.Version("2.0.0");});
-    test("registration hardlink rejected",[]{Fixture f;f.Initial();Require(CreateHardLinkW((f.root/L"record-link").c_str(),f.record.c_str(),nullptr)!=0);Reject([&]{PluginInstaller::Read(f.data,appID);},"unsafe_object");});
+    test("registration hardlink rejected",[]{Fixture f;f.Initial();zbox::test::CreateFileHardLink(f.root/L"record-link",f.record);Reject([&]{PluginInstaller::Read(f.data,appID);},"unsafe_object");});
     test("unexpected generation sibling is retained",[]{Fixture f;f.Initial();Write(f.record.parent_path()/L"foreign.txt","keep");Reject([&]{PluginInstaller::Read(f.data,appID);},"unknown_content");Require(Read(f.record.parent_path()/L"foreign.txt")=="keep");});
     test("nonexistent trusted root is not implicitly created",[]{Fixture f;Reject([&]{PluginInstaller::Read(f.root/L"missing",appID);},"object_locked_or_missing");Require(!fs::exists(f.root/L"missing"));});
     DWORD temporaryVolume=0,buildVolume=0;

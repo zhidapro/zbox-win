@@ -2,7 +2,7 @@
 #include "plugin_package.hpp"
 #include <functional>
 namespace zbox {
-enum class InstallIntent { Install, Update, AutomaticUpdate };
+enum class InstallIntent { Install, Update, AutomaticUpdate, InstallEnabled };
 struct InstalledPlugin {
     std::string id,version,sha256;
     PackageSource source=PackageSource::LocalImport;
@@ -43,7 +43,8 @@ public:
     static std::optional<InstalledPlugin> Inspect(const std::filesystem::path& root,const std::string& id,const ManifestVisitor&);
     static PluginManifest Describe(const std::filesystem::path& root,const std::string& id,const HostCompatibility&);
     static std::vector<std::string> InstalledIDs(const std::filesystem::path& root,std::map<std::string,std::string>* failures=nullptr);
-    static std::vector<InstalledPlugin> InstalledRecords(const std::filesystem::path& root,std::map<std::string,std::string>* failures=nullptr);
+    static std::vector<InstalledPlugin> InstalledRecords(const std::filesystem::path& root,std::map<std::string,std::string>* failures=nullptr,
+        const ManifestVisitor& visit={});
     // Explicit state change only: no launch/stop, installation or data removal.
     // Active run leases are refused, including no-op requests.
     static InstalledPlugin SetEnabled(const std::filesystem::path& root,const std::string& id,bool enabled);

@@ -96,7 +96,7 @@ fs::path InitializeFormalRoot(const HostInstanceGuard& guard,const fs::path& loc
     if(!CreateDirectoryW(IoPath(candidate).c_str(),&security.attributes))Fail("preparation_create",GetLastError());
     bool committed=false;
     try{
-        auto plan=PlanInitialization(packages,host);
+        auto plan=packages.empty()?InitializationPlan{}:PlanInitialization(packages,host);
         for(const auto& app:plan.apps){
             if(app.payload!=PayloadReadiness::Compatible)Fail("initialization_payload_unavailable");
             for(const auto& p:packages)if(p.get().Manifest().id==app.id){
@@ -104,15 +104,16 @@ fs::path InitializeFormalRoot(const HostInstanceGuard& guard,const fs::path& loc
                 PluginInstaller::SetEnabled(candidate,app.id,true);
             }
         }
+        if(packages.empty())WriteNew(candidate/L"welcome.dat","pending");
         auto prefs=EncodeHostPreferences({});
         WriteNew(candidate/L"preferences.json",prefs);if(!CreateDirectoryW(IoPath(candidate/L"business").c_str(),nullptr))Fail("directory_create",GetLastError());
         std::string identity;{auto root=Open(candidate);identity=ObjectIdentity(root.get());}
         // Preserve the formal marker layout used by existing zBox installations.
         auto marker="{\"schema\":1,\"kind\":\"windows-formal-root\",\"root\":"+Quote(Text(local/L"zBox"))+",\"identity\":"+Quote(identity)+",\"legacyIdentity\":\"\"}\n";WriteNew(candidate/L"initialization.json",marker);
         Point("formal_prepared",candidate);
-        if(ReadSmall(candidate/L"preferences.json")!=prefs||ReadSmall(candidate/L"initialization.json")!=marker)Fail("formal_metadata_changed");
+        if((packages.empty()&&ReadSmall(candidate/L"welcome.dat")!="pending")||ReadSmall(candidate/L"preferences.json")!=prefs||ReadSmall(candidate/L"initialization.json")!=marker)Fail("formal_metadata_changed");
         Tree final(candidate);
-        for(const auto& item:fs::directory_iterator(IoPath(candidate))){auto name=item.path().filename();if(name!=L"preferences.json"&&name!=L"initialization.json"&&name!=L"business"&&name!=L"plugins"&&name!=L".install.lock")Fail("unexpected_formal_content");}
+        for(const auto& item:fs::directory_iterator(IoPath(candidate))){auto name=item.path().filename();if((!packages.empty()||name!=L"welcome.dat")&&name!=L"preferences.json"&&name!=L"initialization.json"&&name!=L"business"&&name!=L"plugins"&&name!=L".install.lock")Fail("unexpected_formal_content");}
         Point("formal_before_commit",candidate);Tree(candidate).Same(final.nodes);TargetAbsent(local);final.handles.clear();
         if(!MoveFileExW(IoPath(candidate).c_str(),IoPath(local/L"zBox").c_str(),MOVEFILE_WRITE_THROUGH))Fail("formal_commit_failed",GetLastError());committed=true;Point("formal_committed",local/L"zBox");
         if(!HasInitializedFormalRoot(local))Fail("invalid_formal_marker");return local/L"zBox";

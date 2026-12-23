@@ -48,6 +48,7 @@ public:
     Result RetryCleanup();
     // Borrowed only until the next mutation; valid on the owner thread.
     const CleanupIssue* PendingAt(std::size_t index)const noexcept;
+    bool IsActive(const std::string& action,WORD key)const noexcept;
     std::string Action(WPARAM token)const;
 };
 }

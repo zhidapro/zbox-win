@@ -19,24 +19,36 @@ $validationOut = Join-Path ([IO.Path]::GetTempPath()) ('zbox-package-' + [Guid]:
 pwsh -NoProfile -File .\scripts\package-portable.ps1 -OutputDirectory $validationOut
 ```
 
-首次构建会从上游恢复经过校验的 SDK 和 FFmpeg 源码。ZIP 包含应用、随包轻应用、许可告知和录屏组件对应的 FFmpeg 源码归档。录屏构建配方及 LGPL、libwinpthread 和 GCC 运行库许可位于 `Bundled/official.recording.zhplugin` 的 `recording-media/` 中。宿主与原生依赖的许可位于 `licenses/`。更多信息见[第三方许可](../THIRD_PARTY_NOTICES.md)。
+## 宿主与市场分开交付
+
+| 产物 | 内容 |
+| --- | --- |
+| 便携 ZIP | `ZBox.exe`、WebView2 容器、运行库、离线资料和图标、便携说明及 `licenses/`。宿主内嵌签名目录和公钥，零预装。 |
+| `build-portable/Market/` | 签名目录 `catalog.json`、独立的 `packages/<id>/<version>.zbox`、详情截图和录屏配套源码。此目录单独生成，不进入 ZIP。 |
+
+默认开发构建使用临时市场密钥。**本地安装验收时，把同一次构建的完整 `Market` 文件夹放在解压后的 `ZBox.exe` 旁**。只有宿主 ZIP 也可浏览离线资料。正式市场需使用稳定的私钥和 `-RequireSigning` 构建及验证，按[市场分发](market-distribution.md)发布到指定的 Windows COS 路径。正式宿主忽略本地镜像。市场签名与宿主代码签名分别处理，便携打包脚本不会上传文件或签署 Windows 程序。
+
+首次构建会从上游恢复经过校验的 SDK 和 FFmpeg 源码。录屏运行组件、构建配方及 LGPL、libwinpthread 和 GCC 运行库许可位于 `Market/packages/official.recording/<version>.zbox` 的 `recording-media/` 中。配套源码位于 `Market/licenses/ffmpeg-source/ffmpeg-d7643a0fe3.tar.gz`。更多信息见[第三方许可](../THIRD_PARTY_NOTICES.md)。
 
 ## 校验最终文件
 
 选择与待验包目录清单一致的源码版本，把 `.zip.sha256` 放在 ZIP 旁边。
 
 ```powershell
-pwsh -NoProfile -File .\scripts\verify-portable.ps1 -PackagePath .\dist\zbox-0.1.40-windows-x64-portable.zip
+$version = (Get-Content -Raw .\VERSION).Trim()
+$zip = ".\dist\zbox-$version-windows-x64-portable.zip"
+.\scripts\verify-portable.ps1 -PackagePath $zip -MarketDirectory .\build-portable\Market
+.\scripts\verify-market.ps1 -BuildDirectory .\build-portable
 ```
 
-[校验脚本](../scripts/verify-portable.ps1)核对 ZIP 的 SHA-256、宿主版本、PE 架构、轻应用清单和入口、运行库与许可，并核对 FFmpeg 对应源码的 SHA-256。它会拒绝重复路径和意外载荷。SHA-256 用于校验文件完整性。此流程生成的文件没有分发签名。
+[便携包校验](../scripts/verify-portable.ps1)核对 ZIP 摘要、宿主版本、PE 架构、离线图标、运行库和许可，拒绝重复路径和意外载荷。加上 `-MarketDirectory` 还会检查应用包摘要、清单、入口、运行库许可和 FFmpeg 源码摘要。单独执行[市场校验](../scripts/verify-market.ps1)核对目录签名、有效期、包和预览图。仅验证 ZIP 时可省略市场目录和市场校验命令。
 
 ## 实际运行验收
 
-1. 从最终 ZIP 解压到可写的本地 NTFS 路径，启动其中的 `ZBox.exe`。
-2. 完成首次初始化，确认 `Data/Local/zBox` 写入包目录，并核对首页与上一版本说明中的轻应用清单。
-3. 打开一个原生轻应用和一个 Web 轻应用。可用 JSON 助手格式化虚构样本。关闭并重新启动，确认数据可复用。
-4. 若同机运行常规版，按可执行文件路径确认目标实例，再抽查常规版的偏好和登录启动项。验收记录应区分静态校验、实际运行和自动化回归。
+1. 从最终 ZIP 解压到可写的本地固定 NTFS 卷上的新目录。开发版先放入配套的 `Market/`，再启动 `ZBox.exe`。
+2. 首次启动选择「暂时跳过」，确认首页为空，`Data/Local/zBox` 位于包目录内。退出再启动，确认没有自动安装。
+3. 从「发现」按需安装原生轻应用和 Web 轻应用，分别使用。例如用 JSON 助手格式化测试样本。在「我的」检查停用、启用、取消卸载、确认卸载和重装后数据保留。
+4. 在独立的旧版测试环境中原地升级，确认原有应用和启停状态保留，手动更新后再次核对数据。验收记录应区分静态校验、实际运行和自动化回归。
 
 初始化后的便携数据目录与当前路径绑定。使用同一路径继续运行，或者另行选择一个空目录做全新验证。打包脚本只构建和校验产品文件。CTest 的运行方式见[开发指南](development.md)。
 

@@ -34,7 +34,7 @@ HostPreferences ReadHostPreferences(const std::filesystem::path& root);
 // Atomic replacement under the host's single-instance ownership. Refuses missing,
 // redirected, hardlinked or open-for-write settings; never falls back to defaults.
 void SaveHostPreferences(const std::filesystem::path& root,const HostPreferences&);
-enum class HostStateFile { Window, UpdateSessions };
+enum class HostStateFile { Window, UpdateSessions, Welcome };
 std::string ReadHostState(const std::filesystem::path& root,HostStateFile file);
 void SaveHostState(const std::filesystem::path& root,HostStateFile file,const std::string& bytes);
 struct LightAppData {bool closeReminder=false;uint64_t opens=0,visibleMilliseconds=0;};

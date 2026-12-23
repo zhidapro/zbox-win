@@ -12,6 +12,48 @@
 #include <set>
 
 namespace zbox::clipboard {
+std::wstring Content(const Record& record,bool full){
+    if(record.kind!="files")return Wide(record.text);
+    std::wstring out;
+    for(const auto& path:record.files){
+        if(!out.empty())out+=L"\r\n";
+        out+=full?Wide(path):std::filesystem::path(Wide(path)).filename().wstring();
+    }
+    return out;
+}
+
+std::vector<size_t> SearchIndex::Filter(const std::vector<Record>& records,const std::string& category,std::wstring query){
+    // Keep the old total budget, but allow longer snippets to share it. A new
+    // keystroke needn't decode and fold each article in a large history again.
+    constexpr size_t maxEntries=5000,maxUnits=maxEntries*1024;
+    auto fold=[](std::wstring& value){for(auto& c:value)c=static_cast<wchar_t>(towlower(c));};
+    fold(query);
+    std::vector<size_t> result;
+    result.reserve(records.size());
+    for(size_t i=0;i<records.size();++i){
+        const auto& record=records[i];
+        if(category!="all"&&category!=record.kind)continue;
+        if(query.empty()){result.push_back(i);continue;}
+        auto found=entries_.find(record.id);
+        if(found!=entries_.end()){
+            if(found->second.digest==record.digest){
+                if(found->second.text.find(query)!=std::wstring::npos)result.push_back(i);
+                continue;
+            }
+            cachedUnits_-=found->second.text.capacity();
+            entries_.erase(found);
+        }
+        auto value=Content(record);
+        fold(value);
+        if(value.find(query)!=std::wstring::npos)result.push_back(i);
+        if(value.capacity()<=16*1024&&entries_.size()<maxEntries&&cachedUnits_+value.capacity()<=maxUnits){
+            cachedUnits_+=value.capacity();
+            entries_.emplace(record.id,Entry{record.digest,std::move(value)});
+        }
+    }
+    return result;
+}
+
 std::wstring WrappedPath(const std::string& path,HWND window,int size,int width){
     auto value=Wide(path);std::wstring wrapped,line;auto dc=GetDC(window);auto font=Font(size,false,GetDpiForWindow(window));auto old=SelectObject(dc,font);
     for(size_t i=0;i<value.size();){size_t count=value[i]>=0xd800&&value[i]<=0xdbff&&i+1<value.size()?2:1;auto part=value.substr(i,count);auto next=line+part;SIZE extent{};GetTextExtentPoint32W(dc,next.c_str(),static_cast<int>(next.size()),&extent);if(!line.empty()&&extent.cx>Scale(window,width)){wrapped+=line+L"\n";line.clear();}line+=part;i+=count;}

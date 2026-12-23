@@ -186,6 +186,21 @@
     return date.toLocaleDateString(locale);
   }
 
+  function fillResult(btn, p) {
+    btn.replaceChildren(
+      row(el('strong', 'ellipsis', p.title), spacer(), p.starred ? glyph('star', 'starred') : null),
+      label(p.text.slice(0, 150).replaceAll('\n', ' ')),
+      row(el('span', 'dot ' + (groups.get(p.groupID)?.color || '')), label(groupName(p.groupID)), spacer(),
+        el('time', '', timestamp(p.edited))));
+  }
+  const previewRows = new IntersectionObserver(entries => {
+    for (const {target, isIntersecting} of entries) {
+      if (!isIntersecting || !target.isConnected) continue;
+      previewRows.unobserve(target);
+      fillResult(target, visible[target.dataset.index]);
+    }
+  }, {root: $('results'), rootMargin: '800px 0px'});
+
   function renderResults(keep) {
     visible = lib.filter(store.data.prompts, view);
     const sort = el('select', 'sort');
@@ -201,15 +216,18 @@
     list.replaceChildren();
     if (!visible.length) list.append(el('p', 'noResults', t('暂无提示词', 'No prompts')));
     const fragment = document.createDocumentFragment();
-    for (const p of visible) {
-      const btn = button('result', p.title, () => select(p.id),
-        row(el('strong', 'ellipsis', p.title), spacer(), p.starred ? glyph('star', 'starred') : null),
-        label(p.text.slice(0, 150).replaceAll('\n', ' ')),
-        row(el('span', 'dot ' + (groups.get(p.groupID)?.color || '')), label(groupName(p.groupID)), spacer(),
-          el('time', '', timestamp(p.edited))));
+    // Keep keyboard targets in order; only build previews near the viewport.
+    previewRows.disconnect();
+    visible.forEach((p, index) => {
+      const btn = button('result', p.title, () => select(p.id));
       btn.dataset.id = p.id;
+      if (index < 24 || p.id === keep) fillResult(btn, p);
+      else {
+        btn.dataset.index = index;
+        previewRows.observe(btn);
+      }
       fragment.append(btn);
-    }
+    });
     list.append(fragment);
     select(visible.some(p => p.id === keep) ? keep : visible[0]?.id);
   }

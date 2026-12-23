@@ -3,7 +3,7 @@
 #include <iostream>
 #include <source_location>
 #include <stdexcept>
-#include <system_error>
+#include "link_fixtures.hpp"
 
 using namespace zbox::appswitch;
 void Require(bool value,std::source_location where=std::source_location::current()){
@@ -68,12 +68,19 @@ int main(){try{
     WindowsPlatform native;Require(native.Resolve(L"relative.exe").status==ResolveStatus::Invalid);Require(native.Resolve(L"C:\\folder\\test.txt").status==ResolveStatus::Invalid);Require(native.Resolve(std::wstring(L"C:\\x\0.exe",9)).status==ResolveStatus::Invalid);
     wchar_t directory[MAX_PATH]{};Require(GetTempPathW(MAX_PATH,directory)>0);const auto file=std::wstring(directory)+L"zbox-switch-"+std::to_wstring(GetCurrentProcessId())+L"-"+std::to_wstring(GetTickCount64())+L".exe";
     Require(native.Resolve(file).status==ResolveStatus::Missing);HANDLE handle=CreateFileW(file.c_str(),GENERIC_WRITE,0,nullptr,CREATE_NEW,FILE_ATTRIBUTE_NORMAL,nullptr);Require(handle!=INVALID_HANDLE_VALUE);CloseHandle(handle);
-    const auto target=native.Resolve(file);auto aliasPath=file+L"-alias.exe";
-    if(!CreateHardLinkW(aliasPath.c_str(),file.c_str(),nullptr)){
-        const auto error=GetLastError();
+    const auto target=native.Resolve(file);
+    const auto aliasPath=file+L"-alias.exe";
+    try {
+        Require(target.status==ResolveStatus::Ready&&!target.identity.empty());
+        std::cout<<"PASS decision branches and isolated real executable path resolution\n";
+        zbox::test::CreateFileHardLink(aliasPath,file);
+    } catch (...) {
         DeleteFileW(file.c_str());
-        throw std::system_error(static_cast<int>(error),std::system_category(),"CreateHardLinkW");
+        throw;
     }
-    const auto aliasTarget=native.Resolve(aliasPath);const bool removedAlias=DeleteFileW(aliasPath.c_str())!=FALSE;const bool removed=DeleteFileW(file.c_str())!=FALSE;Require(removed&&removedAlias&&target.status==ResolveStatus::Ready&&!target.identity.empty()&&aliasTarget.identity==target.identity);
-    std::cout<<"PASS decision branches and isolated real executable path resolution; no launch or window activation\n";return 0;
+    const auto aliasTarget=native.Resolve(aliasPath);
+    const bool removedAlias=DeleteFileW(aliasPath.c_str())!=FALSE;
+    const bool removed=DeleteFileW(file.c_str())!=FALSE;
+    Require(removed&&removedAlias&&aliasTarget.identity==target.identity);
+    std::cout<<"PASS hard-link identity; no launch or window activation\n";return 0;
 }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}}

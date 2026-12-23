@@ -48,6 +48,25 @@ int main(int argc,char** argv){try{
     Annotation high{Highlight,{20,20},{120,100}};high.style=Defaults(Highlight);auto high2=high;high2.a.x=80;high2.b.x=180;std::vector<Annotation> lights{high,high2};auto lit=Render(base,lights);Require(lit.pixels[(40*240+90)*4]==255,"highlight union overlap");Require(lit.pixels[0]==127,"highlight darkness");
     Image document(160,500);uint32_t random=12345;for(size_t i=0;i<document.pixels.size();i+=4){random=random*1664525u+1013904223u;document.pixels[i]=static_cast<BYTE>(random>>24);document.pixels[i+1]=static_cast<BYTE>(random>>16);document.pixels[i+2]=static_cast<BYTE>(random>>8);document.pixels[i+3]=255;}
     auto first=Crop(document,{0,0,160,180});Stitcher stitcher(first);Require(stitcher.Append(first)==Stitcher::Unchanged,"stationary frame");auto second=Crop(document,{0,60,160,240});Require(stitcher.Append(second)==Stitcher::Added,"forward stitch");Require(stitcher.ImageResult().pixels==Crop(document,{0,0,160,240}).pixels,"pixel exact seam");Require(stitcher.Append(first)==Stitcher::Reverse,"reverse frame");Require(stitcher.ImageResult().height==240,"reverse retains output");Require(stitcher.Append(White(160,180))==Stitcher::Unmatched,"blank rejected");
+    // Fast scrolling leaves only a narrow overlap. Verify both directions and
+    // the complete output, including the pixels above and below the seam.
+    Require(Stitcher::FindOverlap(Crop(document,{0,0,160,80}),Crop(document,{0,60,160,140})).offset==60,
+        "minimum viewport still accepts a three-quarter scroll");
+    auto fast=Crop(document,{0,0,160,240});
+    auto advanced=Crop(document,{0,212,160,452});
+    Stitcher fastStitch(fast);
+    Require(fastStitch.Append(advanced)==Stitcher::Added&&
+        fastStitch.ImageResult().pixels==Crop(document,{0,0,160,452}).pixels,"short overlap, exact pixels");
+    Require(fastStitch.Append(fast)==Stitcher::Reverse,"short overlap reverse");
+    Require(Stitcher::FindOverlap(fast,Crop(document,{0,225,160,465})).result==Stitcher::Unmatched,"too little overlap");
+    Handle cancelled(CreateEventW(nullptr,TRUE,TRUE,nullptr));
+    Require(cancelled&&Stitcher::FindOverlap(fast,advanced,cancelled.get()).result==Stitcher::Unchanged,"cancel before scoring");
+    Image repeated=document;
+    const size_t pitch=static_cast<size_t>(repeated.width)*4;
+    for(uint32_t y=31;y<repeated.height;++y)
+        memcpy(repeated.pixels.data()+pitch*y,repeated.pixels.data()+pitch*(y%31),pitch);
+    Require(Stitcher::FindOverlap(Crop(repeated,{0,0,160,240}),Crop(repeated,{0,10,160,250})).result==Stitcher::Unmatched,
+        "several equally likely offsets must not create a seam");
     auto rows=document;
     for(uint32_t y=0;y<rows.height;++y){
         auto row=rows.pixels.data()+size_t(y)*rows.width*4;

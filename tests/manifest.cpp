@@ -1,7 +1,7 @@
 #include "plugin_manifest.hpp"
 #include "yyjson.h"
 #include <windows.h>
-#include <winioctl.h>
+#include "link_fixtures.hpp"
 #include <fstream>
 #include <functional>
 #include <iostream>
@@ -26,21 +26,6 @@ void Reject(const std::string& field, const std::function<void()>& action, const
         throw std::runtime_error("wrong rejection: "+std::string(error.what())+" expected "+field+" "+code);
     }
     throw std::runtime_error("unsafe input accepted");
-}
-void Junction(const fs::path& path, const fs::path& target) {
-    fs::create_directory(path);
-    HANDLE handle=CreateFileW(path.c_str(),GENERIC_WRITE,0,nullptr,OPEN_EXISTING,FILE_FLAG_OPEN_REPARSE_POINT|FILE_FLAG_BACKUP_SEMANTICS,nullptr);
-    if(handle==INVALID_HANDLE_VALUE) throw std::runtime_error("junction handle failed");
-    struct Buffer { DWORD tag; WORD length,reserved,subOffset,subLength,printOffset,printLength; wchar_t text[2048]; } data{};
-    auto substitute=L"\\??\\"+target.wstring(); auto print=target.wstring();
-    Require(substitute.size()+print.size()+2<2048);
-    data.tag=IO_REPARSE_TAG_MOUNT_POINT; data.subLength=static_cast<WORD>(substitute.size()*2);
-    data.printOffset=data.subLength+2; data.printLength=static_cast<WORD>(print.size()*2);
-    std::copy(substitute.begin(),substitute.end(),data.text);
-    std::copy(print.begin(),print.end(),data.text+substitute.size()+1);
-    data.length=static_cast<WORD>(8+data.subLength+2+data.printLength+2);
-    DWORD returned{}; bool ok=DeviceIoControl(handle,FSCTL_SET_REPARSE_POINT,&data,data.length+8,nullptr,0,&returned,nullptr)!=0;
-    CloseHandle(handle); if(!ok) throw std::runtime_error("junction creation failed");
 }
 }
 int wmain(int argc,wchar_t** argv) {
@@ -117,7 +102,7 @@ int wmain(int argc,wchar_t** argv) {
         test("relative root rejected",[&]{ Reject("root",[&]{ ReadPluginManifest(native,host,PackageSource::LocalImport,L"relative"); }); });
         test("reparse entry and icons rejected",[&]{
             fs::create_directory(sandbox/L"outside"); fs::copy_file(root/L"bin/tool.exe",sandbox/L"outside/tool.exe"); fs::copy_file(root/L"icon.png",sandbox/L"outside/icon.png");
-            Junction(root/L"linked",sandbox/L"outside");
+            zbox::test::CreateDirectoryJunction(root/L"linked",sandbox/L"outside");
             Reject("$.entry",[&]{ parse(Replace(native,"bin/tool.exe","linked/tool.exe")); },"reparse_point");
             Reject("$.icon",[&]{ parse(Replace(native,"\"icon\": \"icon.png\"","\"icon\": \"linked/icon.png\"")); },"reparse_point");
             Reject("root",[&]{ ReadPluginManifest(native,host,PackageSource::LocalImport,root/L"linked"); },"reparse_point");

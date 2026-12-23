@@ -32,7 +32,20 @@ std::unique_ptr<Child> StartValidationHost(const fs::path& local,const std::wstr
     result->process=Handle(process.hProcess);Handle thread(process.hThread);result->pid=process.dwProcessId;
     return result;
 }
-std::unique_ptr<Child> Start(const fs::path& local,bool trace=false,bool usageFixture=false,bool updateFixture=false,bool background=false,bool defaultAutostart=false){if(trace)busyTracePath=local/L"busy-trace.csv";return StartValidationHost(local,std::wstring(L"--preview 1")+(trace?L" --validation-busy-trace 1":L"")+(usageFixture?L" --validation-usage-fixture 1":L"")+(updateFixture?L" --validation-update-progress 1":L"")+(background?L" --background 1":L"")+(defaultAutostart?L" --validation-default-autostart 1":L""));}
+std::unique_ptr<Child> Start(const fs::path& local,bool trace=false,bool usageFixture=false,bool updateFixture=false,bool background=false,bool defaultAutostart=false){
+    busyTracePath.clear();
+    if(trace){
+        // ValidationBusyTrace only creates new files. Preserve each process's trace before a restart.
+        busyTracePath=local/L"busy-trace.csv";
+        if(fs::exists(busyTracePath)){
+            static unsigned sequence=0;
+            fs::path archive;
+            do{archive=local/(L"busy-trace-launch-"+std::to_wstring(++sequence)+L".csv");}while(fs::exists(archive));
+            fs::rename(busyTracePath,archive);
+        }
+    }
+    return StartValidationHost(local,std::wstring(L"--preview 1")+(trace?L" --validation-busy-trace 1":L"")+(usageFixture?L" --validation-usage-fixture 1":L"")+(updateFixture?L" --validation-update-progress 1":L"")+(background?L" --background 1":L"")+(defaultAutostart?L" --validation-default-autostart 1":L""));
+}
 std::vector<DWORD> Children(DWORD parent){std::vector<DWORD> result;Handle snapshot(CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS,0));PROCESSENTRY32W entry{sizeof(entry)};if(Process32FirstW(snapshot.get(),&entry))do{if(entry.th32ParentProcessID==parent)result.push_back(entry.th32ProcessID);}while(Process32NextW(snapshot.get(),&entry));return result;}
 HWND Find(const std::vector<DWORD>& pids,const wchar_t* name,bool visible=true){struct Search{const std::vector<DWORD>& pids;const wchar_t* name;bool visible;HWND found=nullptr;}search{pids,name,visible};EnumWindows([](HWND window,LPARAM param)->BOOL{auto& search=*reinterpret_cast<Search*>(param);DWORD pid{};GetWindowThreadProcessId(window,&pid);wchar_t name[160]{};GetClassNameW(window,name,160);if(std::find(search.pids.begin(),search.pids.end(),pid)!=search.pids.end()&&std::wstring_view(name)==search.name&&(!search.visible||IsWindowVisible(window))){search.found=window;return FALSE;}return TRUE;},reinterpret_cast<LPARAM>(&search));return search.found;}
 template<class F> void Wait(F predicate,const char* reason){auto end=GetTickCount64()+10000;while(GetTickCount64()<end){try{if(predicate())return;}catch(const InstallError&){}Sleep(20);}throw std::runtime_error(reason);}
@@ -107,6 +120,29 @@ std::vector<COLORREF> ScrollBarPixels(HWND window,bool native=false){
     Require(std::any_of(pixels.begin(),pixels.end(),[](auto color){return color!=CLR_INVALID;}),"scrollbar paint samples available");
     return pixels;
 }
+void CheckHomeShortcut(HWND window,const fs::path& path,bool visible){
+    Shot(window,path);
+    const auto image=LoadImageFile(path);
+    RECT frame{},card{};
+    Require(GetWindowRect(window,&frame)&&GetWindowRect(Control(window,10),&card),"screenshot card bounds");
+    OffsetRect(&card,-frame.left,-frame.top);
+    Require(card.left>=0&&card.top>=0&&card.bottom-card.top==Scale(window,68)&&
+            card.right<=static_cast<LONG>(image.width)&&card.bottom<=static_cast<LONG>(image.height),
+            "shortcut sample fits host image");
+    // Owner-drawn buttons expose just their title. Check the text bands in the
+    // captured card against its own background, excluding the icon and border.
+    const auto hasText=[&](int top,int bottom){
+        for(int y=card.top+Scale(window,top);y<card.top+Scale(window,bottom);++y){
+            const auto* row=image.pixels.data()+4*y*image.width;
+            const auto* background=row+4*(card.right-Scale(window,5));
+            for(int x=card.left+Scale(window,64);x<card.right-Scale(window,9);++x)
+                for(int c=0;c<3;++c)if(std::abs(row[4*x+c]-background[c])>40)return true;
+        }
+        return false;
+    };
+    if(visible)Require(hasText(12,28)&&hasText(43,57),"name above a visible shortcut");
+    else Require(hasText(28,40)&&!hasText(45,57),"name centered without the shortcut");
+}
 void CheckHomeDrag(HWND window,const fs::path& data,const fs::path& output){
     struct CursorRestore {
         DPI_AWARENESS_CONTEXT dpi=SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
@@ -117,6 +153,7 @@ void CheckHomeDrag(HWND window,const fs::path& data,const fs::path& output){
     const auto source=Control(window,11),target=Control(window,10);
     auto bounds=[](HWND tile){RECT r{};GetWindowRect(tile,&r);return r;};
     const RECT original=bounds(source),destination=bounds(target);
+    Require(original.top==destination.top&&original.left>destination.right,"drag starts from the next column");
     const auto before=ReadHostPreferences(data).order;
     POINT grip{20,20},pointer{(destination.left+destination.right)/2,(destination.top+destination.bottom)/2};
     auto mouse=[&](UINT message,POINT screen){
@@ -127,7 +164,7 @@ void CheckHomeDrag(HWND window,const fs::path& data,const fs::path& output){
         mouse(WM_LBUTTONDOWN,{original.left+grip.x,original.top+grip.y});mouse(WM_MOUSEMOVE,pointer);
         auto moving=bounds(source),shifted=bounds(target);
         Require(moving.left==pointer.x-grip.x&&moving.top==pointer.y-grip.y,"card follows pointer with its grab offset");
-        Require(!EqualRect(&shifted,&destination),"other cards make room before release");
+        Require(EqualRect(&shifted,&original),"other card fills the vacated column before release");
         Require(ReadHostPreferences(data).order==before,"drag preview does not save preferences");
     };
     auto cancelled=[&]{
@@ -175,9 +212,20 @@ int wmain(int argc,wchar_t** argv){
         }
         bool trayFixture=argc==3&&std::wstring_view(argv[2])==L"--tray-startup-regression";
         if(trayFixture){fs::create_directories(local/L"ZhidaToolsPrototype");std::ofstream(local/L"ZhidaToolsPrototype/settings.ini")<<"malformed legacy data must be ignored";}
-        {auto host=Start(local,false,false,false,false,startupDefaultFixture);auto prompt=Await(host->pid,ui::RecoveryWindowClass);PostMessageW(prompt,WM_KEYDOWN,VK_RETURN,0);Require(WaitForSingleObject(host->process.get(),5000)==WAIT_OBJECT_0,"safe first-run exit");Require(!fs::exists(data),"safe first-run does not create data root");}
-        if(startupDefaultFixture)Require(ReadAutostart(HKEY_CURRENT_USER,startupPath,startupCommand)==AutostartState::Off,"cancelled initialization leaves startup absent");
-        std::cout<<"PASS real host first-run Enter keeps data untouched\n";
+        if(!startupDefaultFixture){
+            auto first=Start(local);
+            const auto welcome=Await(first->pid,HostWindowClass);
+            Ready(welcome,30500);
+            Require(PluginInstaller::InstalledIDs(data).empty(),"first use creates a profile without preinstalling light apps");
+            Command(welcome,299);
+            Require(WaitForSingleObject(first->process.get(),5000)==WAIT_OBJECT_0,"exit before choosing");
+            Require(PluginInstaller::InstalledIDs(data).empty(),"closing Welcome installs nothing");
+            auto prefs=ReadHostPreferences(data);
+            // Keep capture fixtures in the first visible rows even on small displays.
+            prefs.order={"official.screenshot","official.pin","official.capture-pin","official.json"};
+            for(auto id:CatalogOrder)if(std::find(prefs.order.begin(),prefs.order.end(),id)==prefs.order.end())prefs.order.push_back(id);
+            SaveHostPreferences(data,prefs);
+        }
         bool usageFixture=argc==3&&std::wstring_view(argv[2])==L"--usage-retirement-regression";
         const bool usageActionsFixture=argc==3&&std::wstring_view(argv[2])==L"--usage-actions";
         bool statisticsFixture=argc==3&&std::wstring_view(argv[2])==L"--statistics-regression";
@@ -191,7 +239,8 @@ int wmain(int argc,wchar_t** argv){
         const bool updateFixture=argc==3&&std::wstring_view(argv[2])==L"--update-progress";
         const bool singleInstanceFixture=argc==3&&std::wstring_view(argv[2])==L"--single-instance";
         auto host=Start(local,argc==2||gdiDiagnostic||redrawFixture||managementFixture||settingsFixture||statisticsFixture||pickerFocusFixture,usageFixture||statisticsFixture,updateFixture||trayFixture,false,startupDefaultFixture);
-        auto prompt=Await(host->pid,ui::RecoveryWindowClass);
+        auto window=Await(host->pid,HostWindowClass);
+        Ready(window,30500);
         const auto repeatLaunch=[&]{
             auto duplicate=Start(local);
             Require(WaitForSingleObject(duplicate->process.get(),5000)==WAIT_OBJECT_0,"duplicate host exits without a startup dialog");
@@ -200,12 +249,34 @@ int wmain(int argc,wchar_t** argv){
         };
         if(singleInstanceFixture){
             repeatLaunch();
-            Require(IsWindowVisible(prompt)&&!fs::exists(data),"first-use prompt remains open and its root remains uninitialized");
+            Require(IsWindowVisible(window)&&PluginInstaller::InstalledIDs(data).empty(),"first-use welcome remains open without installs");
         }
-        Shot(prompt,root/L"first-use.png");
-        // Post to the modal message loop so a stationary mouse cannot leave it waiting in GetMessage.
-        Require(PostMessageW(prompt,WM_COMMAND,IDOK,0)!=FALSE,"confirm first use");
-        auto window=Await(host->pid,HostWindowClass);Ready(window,200);
+        Shot(window,root/L"first-use.png");
+        Require(!Control(window,200),"Welcome has no navigation shortcuts around package selection");
+        Command(window,30502);
+        Require(!IsWindowEnabled(Control(window,30501)),"empty selection cannot start an install");
+        Command(window,30503);
+        Require(IsWindowEnabled(Control(window,30501)),"recommendations restore an installable selection");
+        Command(window,30502);
+        Command(window,30600);
+        const auto selectStarted=GetTickCount64();
+        for(int i=0;i<static_cast<int>(Catalog.size());++i){
+            const auto checkbox=Control(window,30400+i);
+            Require(checkbox&&IsWindowEnabled(checkbox),"all catalog entries available from Welcome");
+            SendMessageW(checkbox,BM_CLICK,0,0);
+        }
+        Require(PluginInstaller::InstalledIDs(data).empty(),"selection alone must never download or install");
+        Shot(window,root/L"welcome-all.png");
+        Require(IsWindowEnabled(Control(window,30501)),"market install can be started");
+        const auto installationStarted=GetTickCount64();
+        Command(window,30501);
+        while(!Control(window,200)&&GetTickCount64()-installationStarted<120000){
+            if(Control(window,30505))throw std::runtime_error("market batch reported a package failure");
+            Sleep(50);
+        }
+        Ready(window,200);
+        std::cout<<"PASS explicit market batch count="<<Catalog.size()<<" choose_ms="<<installationStarted-selectStarted
+                 <<" install_ms="<<GetTickCount64()-installationStarted<<"\n";
         auto waitForStartupSync=[&]{Wait([&]{std::ifstream input(busyTracePath);std::string line;while(std::getline(input,line))if(line.find(",begin,")!=std::string::npos)return TraceReady();return false;},"startup background synchronization completes before inspecting installer state");};
         if(startupDefaultFixture){
             const auto state=[&]{return ReadAutostart(HKEY_CURRENT_USER,startupPath,startupCommand);};
@@ -553,7 +624,7 @@ int wmain(int argc,wchar_t** argv){
             return 0;
         }
         Require(Control(window,10)&&Control(window,11)&&Control(window,12),"enabled light apps appear on initial home");
-        for(const auto& bundle:WindowsBundles()){auto state=PluginInstaller::Read(data,bundle.id);Require(state&&state->installed&&state->enabled,"all bundled apps start enabled");}
+        for(const auto& bundle:WindowsBundles()){auto state=PluginInstaller::Read(data,bundle.id);Require(state&&state->installed&&state->enabled,"all explicitly selected market apps start enabled");}
         Require(Children(host->pid).empty(),"initialization launches no light app");
         Shot(window,root/L"home.png");
         if(argc==3&&std::wstring_view(argv[2])==L"--default-shortcuts"){
@@ -589,76 +660,22 @@ int wmain(int argc,wchar_t** argv){
             std::cout<<"PASS home default shortcuts and preservation of saved shortcuts\n";return 0;
         }
         if(argc==3&&std::wstring_view(argv[2])==L"--sidebar-tabs"){
-            POINT previous{};GetCursorPos(&previous);
-            struct RestoreCursor{POINT point;~RestoreCursor(){SetCursorPos(point.x,point.y);}} restore{previous};
-            Command(window,400);Ready(window,200);
-            Wait([&]{return GetForegroundWindow()==window;},"host is active for hover");
-            const auto point=[&](int id){
-                RECT r{};Require(GetWindowRect(Control(window,id),&r),"sidebar tab bounds");
-                return POINT{r.right-(r.right-r.left)/5,(r.top+r.bottom)/2};
-            };
-            const auto sample=[&](int id){
-                auto p=point(id);auto dc=GetDC(nullptr);
-                auto color=GetPixel(dc,p.x,p.y);ReleaseDC(nullptr,dc);return color;
-            };
-            const auto move=[&](int id){
-                auto p=point(id);SetCursorPos(p.x,p.y);
-                Require(WindowFromPoint(p)==Control(window,id),"pointer reaches tab");
-            };
-            Command(window,203);Choose(window,500,0);Choose(window,501,1);Choose(window,502,1);
-            Command(window,200);Ready(window,200);
-            constexpr COLORREF blue=RGB(59,123,248),canvas=RGB(247,248,250);
-            move(200);
-            Wait([&]{return sample(200)==blue;},"selected tab stays blue on hover");
-            auto home=Control(window,200);
-            EnableWindow(home,FALSE);
-            RedrawWindow(home,nullptr,nullptr,RDW_INVALIDATE|RDW_UPDATENOW);
-            Wait([&]{
-                RECT bounds{};GetWindowRect(home,&bounds);
-                const auto dpi=GetDpiForWindow(home);
-                const int middle=(bounds.top+bounds.bottom)/2;
-                const auto dc=GetDC(nullptr);
-                bool white=false;
-                for(int y=middle-MulDiv(9,dpi,96);y<middle+MulDiv(9,dpi,96)&&!white;++y)
-                    for(int x=bounds.left+MulDiv(37,dpi,96);x<bounds.left+MulDiv(76,dpi,96);++x)
-                        if(GetPixel(dc,x,y)==RGB(255,255,255)){white=true;break;}
-                ReleaseDC(nullptr,dc);
-                return !IsWindowEnabled(home)&&sample(200)==blue&&white;
-            },"disabled blue selection retains white label");
-            Shot(window,root/L"sidebar-disabled-selection.png");
-            EnableWindow(home,TRUE);
-            auto resting=sample(201);Require(resting!=canvas&&resting!=blue,"plain unselected tab");
-            move(201);
-            Wait([&]{return sample(201)==canvas&&sample(200)==blue;},"unselected tab gets canvas on hover");
-            Shot(window,root/L"sidebar-hover.png");
-            auto other=CreateWindowExW(WS_EX_TOOLWINDOW,L"STATIC",L"Sidebar activation test",WS_POPUP,
-                0,0,16,16,nullptr,nullptr,GetModuleHandleW(nullptr),nullptr);
-            Require(other!=nullptr,"second window for activation test");
-            ShowWindow(other,SW_SHOW);SetForegroundWindow(other);
-            Wait([&]{return GetForegroundWindow()==other&&sample(201)==resting;},"inactive host clears hover");
-            DestroyWindow(other);Command(window,400);
-            Wait([&]{return GetForegroundWindow()==window;},"reactivated host");
-            move(200);
-            Wait([&]{return sample(201)==resting;},"tab restores its background on leave");
-            for(int id:{200,201,206,202}){
-                Command(window,id);Ready(window,id);move(id);
-                auto button=Control(window,id);
-                SendMessageW(button,BM_SETSTATE,TRUE,0);
-                Wait([&]{return sample(id)==blue;},"pressed selection keeps its color");
-                SendMessageW(button,BM_SETSTATE,FALSE,0);
+            for(int theme:{1,2})for(int language:{1,2}){
+                Command(window,203);Choose(window,501,theme);Choose(window,502,language);
+                for(int page:{200,201,206,202}){
+                    Command(window,page);Ready(window,page);
+                    RECT previous{};int columns=0;
+                    for(int id:{200,201,206,202}){
+                        RECT current{};GetWindowRect(Control(window,id),&current);
+                        if(columns++)Require(current.top==previous.top&&current.left>previous.right,"navigation tabs share a row without overlap");
+                        previous=current;
+                    }
+                    RECT about{};GetWindowRect(Control(window,207),&about);
+                    Require(previous.right<about.left,"navigation clears right-hand controls");
+                }
             }
-            Command(window,203);Choose(window,501,2);Command(window,200);Ready(window,200);
-            move(201);
-            Wait([&]{return sample(201)==RGB(30,39,51)&&sample(200)==RGB(40,59,96);},"dark tab selection and hover");
-            const COLORREF lightSelections[]={blue,RGB(230,223,211),RGB(236,212,218),RGB(224,213,255),RGB(232,232,232),RGB(231,238,252)};
-            for(int skin=1;skin<6;++skin){
-                Command(window,203);Choose(window,501,1);Choose(window,500,skin);
-                Command(window,200);Ready(window,200);
-                Wait([&]{return sample(200)==lightSelections[skin];},"selected tab follows the light skin");
-            }
-            Command(window,299);
-            Require(WaitForSingleObject(host->process.get(),10000)==WAIT_OBJECT_0,"sidebar fixture exits");
-            std::cout<<"PASS sidebar tab selection, hover, leave and pressed states\n";return 0;
+            Command(window,299);Require(WaitForSingleObject(host->process.get(),10000)==WAIT_OBJECT_0,"navigation fixture exits");
+            std::cout<<"PASS top navigation in light and dark, Chinese and English\n";return 0;
         }
         if(argc==3&&std::wstring_view(argv[2])==L"--habit-foreground"){
             constexpr int habitTile=18;
@@ -732,13 +749,16 @@ int wmain(int argc,wchar_t** argv){
             };
             RECT button{};GetWindowRect(Control(window,404),&button);
             Require(button.right-button.left==Scale(window,32)&&button.bottom-button.top==Scale(window,32),"compact square update button");
-            RECT wechat{},gitee{},github{};
+            RECT about{},wechat{},gitee{},github{};
+            Require(GetWindowRect(Control(window,207),&about)&&button.right<=about.left&&button.top==about.top,
+                    "the update action precedes About on the top navigation row");
+            Command(window,207);Ready(window,204);
             Require(GetWindowRect(Control(window,209),&wechat)&&GetWindowRect(Control(window,218),&gitee)&&
-                    GetWindowRect(Control(window,219),&github),"sidebar footer buttons are available");
-            Require(wechat.bottom<=gitee.top&&gitee.top==github.top&&gitee.bottom==github.bottom&&
-                    gitee.right<github.left&&github.bottom<=button.top&&gitee.left>wechat.left&&github.right<=button.right,
-                    "WeChat, the repository buttons and the updater occupy three separate footer rows");
-            std::cout<<"SIDEBAR_FOOTER_DPI "<<GetDpiForWindow(window)<<'\n';
+                    GetWindowRect(Control(window,219),&github),"About page contains repository and WeChat links");
+            Require(wechat.right<gitee.left&&gitee.right<github.left&&gitee.top==github.top&&
+                    gitee.bottom==github.bottom&&gitee.top>button.bottom,
+                    "the About footer links do not overlap");
+            std::cout<<"ABOUT_FOOTER_DPI "<<GetDpiForWindow(window)<<'\n';
             Command(window,403);
             auto offer=Await(host->pid,ui::RecoveryWindowClass);requireBorderless(offer);
             Shot(offer,root/L"update-offer.png");
@@ -790,7 +810,7 @@ int wmain(int argc,wchar_t** argv){
             Command(window,299);
             Require(WaitForSingleObject(host->process.get(),10000)==WAIT_OBJECT_0,"first-run host exits");
             auto prefs=ReadHostPreferences(data);
-            prefs.order={"official.screenshot","official.pin","official.capture-pin","official.json"};
+            prefs.order={"official.screenshot","official.pin","official.capture-pin","official.json","official.colorpicker"};
             for(const auto& app:WindowsBundles())
                 if(app.id!="official.sql"&&std::find(prefs.order.begin(),prefs.order.end(),app.id)==prefs.order.end())
                     prefs.order.push_back(app.id);
@@ -804,64 +824,119 @@ int wmain(int argc,wchar_t** argv){
             Ready(window,200);
             SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
             const auto dpi=GetDpiForWindow(window);
-            SetWindowPos(window,nullptr,0,0,MulDiv(1056,dpi,96),MulDiv(708,dpi,96),SWP_NOMOVE|SWP_NOZORDER);
-            const auto checkSpacing=[&]{
-                RECT first{},second{};
-                Require(GetWindowRect(Control(window,10),&first)&&GetWindowRect(Control(window,13),&second),"first two rows exist");
-                Require(first.bottom-first.top==MulDiv(70,dpi,96),"fixed home card height");
-                Require(std::abs(second.top-first.top-MulDiv(90,dpi,96))<=1,"fixed home row pitch");
+            const auto scale=[&](int n){return MulDiv(n,dpi,96);};
+            const auto resize=[&](int width,int height){
+                RECT frame{},client{};
+                GetWindowRect(window,&frame);GetClientRect(window,&client);
+                // Exercise small work areas without changing the display settings.
+                Require(SetWindowPos(window,nullptr,0,0,scale(width)+frame.right-frame.left-client.right,
+                    scale(height)+frame.bottom-frame.top-client.bottom,SWP_NOMOVE|SWP_NOZORDER|SWP_NOSENDCHANGING),
+                    "resize home fixture");
+                Ready(window,200);
+                GetClientRect(window,&client);
+                Require(client.right==scale(width)&&client.bottom==scale(height),"requested home client size");
             };
-            const auto checkTile=[&](const wchar_t* title){
-                const auto tile=FindWindowExW(window,nullptr,L"Button",title);
+            const auto tileBounds=[&](HWND tile){
                 RECT card{},client{};
                 Require(tile&&IsWindowVisible(tile)&&GetWindowRect(tile,&card),"tile on upgraded home");
                 MapWindowPoints(nullptr,window,reinterpret_cast<POINT*>(&card),2);
                 GetClientRect(window,&client);
-                Require(card.left>=0&&card.top>=0&&card.right<=client.right&&card.bottom<=client.bottom,"complete tile fits client");
+                Require(card.left>=scale(32)-1&&card.top>=scale(150)-1&&card.right<=client.right-scale(32)+1&&
+                        card.bottom<=client.bottom-scale(59)+1,"complete tile fits between header and footer");
+                Require(card.bottom-card.top==scale(68),"fixed home card height");
                 POINT center{(card.left+card.right)/2,(card.top+card.bottom)/2};
                 Require(ChildWindowFromPointEx(window,center,CWP_SKIPINVISIBLE|CWP_SKIPDISABLED)==tile,"tile is clickable at its center");
+                return card;
             };
+            constexpr std::array firstRow{10,11,12,13};
+            const auto checkSpacing=[&]{
+                RECT client{};GetClientRect(window,&client);
+                auto first=tileBounds(Control(window,firstRow.front())),previous=first;
+                Require(first.left==scale(32)&&first.top==scale(150),"grid begins directly below the title bar");
+                for(size_t column=1;column<firstRow.size();++column){
+                    const auto card=tileBounds(Control(window,firstRow[column]));
+                    Require(card.top==first.top&&std::abs(card.left-previous.right-scale(8))<=1,"four cards with equal column gaps");
+                    Require(std::abs((card.right-card.left)-(first.right-first.left))<=1,"equal widths within rounding");
+                    previous=card;
+                }
+                Require(std::abs(client.right-previous.right-scale(32))<=1,"fourth column meets the right inset");
+                const auto second=tileBounds(Control(window,28));
+                Require(second.left==first.left&&second.right==first.right&&std::abs(second.top-first.top-scale(78))<=1,
+                        "fifth card starts a new row with fixed spacing");
+                std::cout<<"HOME_GRID dpi="<<dpi<<" client="<<client.right<<'x'<<client.bottom
+                         <<" cardHeight="<<first.bottom-first.top<<" pitch="<<second.top-first.top<<'\n';
+            };
+            const auto byTitle=[&](const wchar_t* title){return FindWindowExW(window,nullptr,L"Button",title);};
+            const auto edit=FindWindowExW(window,nullptr,L"Edit",nullptr);
+            Require(edit&&SendMessageW(edit,WM_GETTEXTLENGTH,0,0)==0,"home starts with an empty search");
+            for(int width:{1040,890,1201}){
+                resize(width,700);
+                checkSpacing();
+                Require(!IsWindowVisible(PageScrollBar(window)),"six rows fit the normal height");
+                const auto last=tileBounds(byTitle(L"SQL Assistant"));
+                const auto above=tileBounds(Control(window,firstRow[prefs.order.size()%firstRow.size()]));
+                Require(last.left==above.left&&last.right==above.right&&
+                        std::abs(last.top-above.top-scale(78*static_cast<int>(prefs.order.size()/firstRow.size())))<=1,
+                        "appended SQL card follows the saved order on a left-aligned last row");
+                Shot(window,root/(L"home-grid-"+std::to_wstring(width)+L".png"));
+            }
+            resize(1040,480);
             checkSpacing();
             const auto bar=PageScrollBar(window);
-            Require(IsWindowVisible(bar),"last row overflows the normal viewport");
-            SendMessageW(window,WM_VSCROLL,SB_BOTTOM,reinterpret_cast<LPARAM>(bar));
-            checkTile(L"SQL Assistant");
-            auto edit=FindWindowExW(window,nullptr,L"Edit",nullptr);
-            Require(edit!=nullptr,"home search exists");
-            for(const auto& [term,caption]:std::initializer_list<std::pair<const wchar_t*,const wchar_t*>>{
-                {L"hotnews",L"Trending News"},{L"IPv6",L"Network Assistant"},
-                {L"tishiciku",L"Prompt Library"},{L"日期时间转换",L"Unix Timestamp"}}){
-                SendMessageW(edit,WM_SETTEXT,0,reinterpret_cast<LPARAM>(term));
-                Wait([&]{return !IsWindowVisible(bar)&&IsWindowVisible(FindWindowExW(window,nullptr,L"Button",caption));},"home search by alias");
-                checkTile(caption);
-            }
-            SendMessageW(edit,WM_SETTEXT,0,reinterpret_cast<LPARAM>(L"SQL"));
-            Wait([&]{return !IsWindowVisible(bar)&&IsWindowVisible(FindWindowExW(window,nullptr,L"Button",L"SQL Assistant"));},"SQL search leaves one visible result");
-            checkTile(L"SQL Assistant");
-            SendMessageW(edit,WM_SETTEXT,0,reinterpret_cast<LPARAM>(L""));
-            Wait([&]{return IsWindowVisible(Control(window,10));},"clearing search restores other tiles");
-            Require(IsWindowVisible(bar)&&GetScrollPos(bar,SB_CTL)==0,"cleared search restores unfiltered first row");
-            checkSpacing();
-            // Exercise a short work area without changing the desktop's display settings.
-            SetWindowPos(window,nullptr,0,0,MulDiv(1056,dpi,96),MulDiv(510,dpi,96),SWP_NOMOVE|SWP_NOZORDER|SWP_NOSENDCHANGING);
-            checkSpacing();
-            Require(IsWindowVisible(bar),"short home viewport has a scrollbar");
-            auto sql=FindWindowExW(window,nullptr,L"Button",L"SQL Assistant");
-            Require(!IsWindowVisible(sql),"last row starts below the short viewport");
-            SendMessageW(window,WM_MOUSEWHEEL,MAKEWPARAM(0,-WHEEL_DELTA),0);
+            Require(IsWindowVisible(bar)&&!IsWindowVisible(byTitle(L"SQL Assistant")),"short home viewport has overflow");
+            SendMessageW(window,WM_MOUSEWHEEL,MAKEWPARAM(0,static_cast<WORD>(-WHEEL_DELTA)),0);
             Require(GetScrollPos(bar,SB_CTL)>0,"wheel scrolls home rows");
             SendMessageW(window,WM_VSCROLL,SB_BOTTOM,reinterpret_cast<LPARAM>(bar));
-            checkTile(L"SQL Assistant");
-            SendMessageW(sql,WM_KEYDOWN,VK_HOME,0);
+            tileBounds(byTitle(L"SQL Assistant"));
+            Shot(window,root/L"home-grid-bottom.png");
+            for(const auto& [term,caption]:std::initializer_list<std::pair<const wchar_t*,const wchar_t*>>{
+                {L"hotnews",L"Trending News"},{L"IPv6",L"Network Assistant"},
+                {L"tishiciku",L"Prompt Library"},{L"日期时间转换",L"Unix Timestamp"},{L"SQL",L"SQL Assistant"}}){
+                SendMessageW(edit,WM_SETTEXT,0,reinterpret_cast<LPARAM>(term));
+                Wait([&]{return !IsWindowVisible(bar)&&IsWindowVisible(byTitle(caption));},"home search by alias");
+                Ready(window,200);
+                const auto result=tileBounds(byTitle(caption));
+                Require(result.left==scale(32)&&result.top==scale(186),"search starts in the first column below Installed");
+            }
+            SendMessageW(edit,WM_SETTEXT,0,reinterpret_cast<LPARAM>(L""));
+            Wait([&]{return IsWindowVisible(Control(window,10));},"clearing search restores other tiles");
+            Ready(window,200);
+            Require(IsWindowVisible(bar)&&GetScrollPos(bar,SB_CTL)==0,"cleared search restores unfiltered first row");
+            checkSpacing();
+            RECT track{};GetClientRect(bar,&track);
+            const auto scrollMouse=[&](UINT message,int y){
+                SendMessageW(bar,message,message==WM_LBUTTONUP?0:MK_LBUTTON,MAKELPARAM(track.right/2,y));
+            };
+            scrollMouse(WM_LBUTTONDOWN,track.bottom*3/4);
+            scrollMouse(WM_LBUTTONUP,track.bottom*3/4);
+            tileBounds(byTitle(L"SQL Assistant"));
+            scrollMouse(WM_LBUTTONDOWN,track.bottom*3/4);
+            scrollMouse(WM_MOUSEMOVE,0);
+            Require(GetScrollPos(bar,SB_CTL)==0,"thumb returns to the first row");
+            scrollMouse(WM_MOUSEMOVE,track.bottom-1);
+            scrollMouse(WM_LBUTTONUP,track.bottom-1);
+            tileBounds(byTitle(L"SQL Assistant"));
+            SendMessageW(byTitle(L"SQL Assistant"),WM_KEYDOWN,VK_HOME,0);
             Require(GetScrollPos(bar,SB_CTL)==0,"keyboard can return to first row");
-            SetWindowPos(window,nullptr,0,0,MulDiv(1056,dpi,96),MulDiv(980,dpi,96),SWP_NOMOVE|SWP_NOZORDER|SWP_NOSENDCHANGING);
+            const auto pin=Control(window,11);
+            const auto slot=tileBounds(pin);
+            SendMessageW(pin,WM_LBUTTONDOWN,MK_LBUTTON,MAKELPARAM(20,20));
+            SendMessageW(pin,WM_KEYDOWN,VK_ESCAPE,0);
+            SendMessageW(pin,WM_KEYDOWN,VK_NEXT,0);
+            GUITHREADINFO focus{sizeof(focus)};
+            Require(GetGUIThreadInfo(GetWindowThreadProcessId(window,nullptr),&focus)&&focus.hwndFocus!=pin,"page down moves keyboard focus");
+            const auto focused=tileBounds(focus.hwndFocus);
+            Require(EqualRect(&slot,&focused),"focus follows its column on the next page");
+            SendMessageW(focus.hwndFocus,WM_KEYDOWN,VK_PRIOR,0);
+            Require(GetScrollPos(bar,SB_CTL)==0,"page up restores the first row");
+            resize(1040,700);
             Require(!IsWindowVisible(bar),"enlarging home removes overflow");
             checkSpacing();
-            checkTile(L"SQL Assistant");
+            tileBounds(byTitle(L"SQL Assistant"));
             Require(ReadHostPreferences(data).order==prefs.order,"layout preserves saved order");
             Command(window,299);
             Require(WaitForSingleObject(host->process.get(),10000)==WAIT_OBJECT_0,"home grid fixture exits");
-            std::cout<<"PASS fixed home spacing, overflow scrolling, search and appended SQL tile hit testing\n";return 0;
+            std::cout<<"PASS four columns, fixed spacing, wheel, thumb, track, focus, search and appended SQL card\n";return 0;
         }
         if(argc==3&&std::wstring_view(argv[2])==L"--recording-selection"){
             Fixture fixture;
@@ -983,8 +1058,10 @@ int wmain(int argc,wchar_t** argv){
             auto searchFor=[&](const wchar_t* text){auto edit=FindWindowExW(window,nullptr,L"EDIT",nullptr);Require(edit,"settings search exists");SendMessageW(edit,WM_SETTEXT,0,reinterpret_cast<LPARAM>(text));Sleep(350);DWORD_PTR result{};Require(SendMessageTimeoutW(window,WM_NULL,0,0,SMTO_ABORTIFHUNG,5000,&result),"search completes without Enter");};
             auto layout=[&]{auto pane=FindWindowExW(window,nullptr,L"ZboxSettingsPane",nullptr);Require(pane,"settings pane exists");RECT viewport{};GetClientRect(pane,&viewport);struct Bounds{HWND pane;RECT viewport;bool valid=true;} bounds{pane,viewport};EnumChildWindows(pane,[](HWND child,LPARAM value)->BOOL{auto& b=*reinterpret_cast<Bounds*>(value);if(IsWindowVisible(child)){RECT r{};GetWindowRect(child,&r);MapWindowPoints(nullptr,b.pane,reinterpret_cast<POINT*>(&r),2);if(r.left<0||r.right>b.viewport.right)b.valid=false;}return TRUE;},reinterpret_cast<LPARAM>(&bounds));Require(bounds.valid,"settings controls fit narrow viewport");};
             Command(window,402);Choose(window,502,1);Choose(window,501,1);Command(window,250);layout();
-            Require(label(250)==L"启动与后台"&&label(251)==L"通用快捷键"&&label(252)==L"外观与语言"&&!Control(window,253),"Mac general group names and order");Shot(window,root/L"general-zh.png");
-            Command(window,252);
+            Require(label(250)==L"启动与后台"&&label(251)==L"通用快捷键"&&label(252)==L"系统权限"&&label(253)==L"外观与语言"&&!Control(window,254),"general settings group names and order");
+            Require(Control(window,30620)&&Control(window,30621),"microphone and camera permission links");
+            Shot(window,root/L"general-zh.png");
+            Command(window,253);
             auto generalPane=GetParent(Control(window,502));
             SCROLLINFO generalScroll{sizeof(generalScroll),SIF_ALL};
             Require(GetScrollInfo(PageScrollBar(generalPane),SB_CTL,&generalScroll)&&generalScroll.nPos==generalScroll.nMax-static_cast<int>(generalScroll.nPage)+1,"last settings group uses the natural scroll limit");
@@ -1013,10 +1090,8 @@ int wmain(int argc,wchar_t** argv){
                 const auto app=std::find_if(Catalog.begin(),Catalog.end(),[&](const auto& item){return std::string_view(item.id)==fixture.app;});
                 Require(app!=Catalog.end(),"light app exists in catalog");
                 Command(window,202);
-                int card=800;
-                const int end=800+static_cast<int>(Catalog.size());
-                while(card<end&&label(card)!=app->name)++card;
-                Require(card<end,"enabled light app has a My settings card");
+                int card=30700+static_cast<int>(app-Catalog.begin());
+                Require(Control(window,card)&&label(card)==app->name,"light app has a My settings row");
                 Command(window,card);
                 auto field=Control(window,fixture.editor);
                 Require(field&&Control(window,fixture.clear),"light app shortcut editor and clear control exist");
@@ -1029,16 +1104,16 @@ int wmain(int argc,wchar_t** argv){
                     "light app shortcut cleared in preferences and editor");
             }
             Command(window,211);Require(label(250)==L"基础设置"&&label(251)==L"应用提醒"&&label(252)==L"外观界面"&&label(253)==L"应用快捷键"&&!Control(window,254),"light app groups follow Mac order without empty data group");Command(window,253);layout();Shot(window,root/L"pin-shortcuts.png");Command(window,252);auto scrollPane=FindWindowExW(window,nullptr,L"ZboxSettingsPane",nullptr);SendMessageW(scrollPane,WM_VSCROLL,SB_TOP,0);SCROLLINFO scroll{sizeof(scroll),SIF_POS};GetScrollInfo(scrollPane,SB_VERT,&scroll);Require(scroll.nPos==0,"scroll can return to first section");
-            for(int skin=0;skin<6;++skin)for(int theme=1;theme<=2;++theme){Command(window,402);Choose(window,500,skin);Choose(window,501,theme);Choose(window,502,theme);Command(window,252);layout();Shot(window,root/(L"appearance-"+std::to_wstring(skin)+L"-"+std::to_wstring(theme)+L".png"));}
+            for(int theme=1;theme<=2;++theme){Command(window,402);Choose(window,501,theme);Choose(window,502,theme);Command(window,253);layout();Shot(window,root/(L"appearance-"+std::to_wstring(theme)+L".png"));}
             for(auto page:{210,211,214}){Command(window,page);layout();Shot(window,root/(L"app-en-"+std::to_wstring(page)+L".png"));}
-            Command(window,402);Choose(window,500,1);Choose(window,501,1);Choose(window,502,1);auto dpi=GetDpiForWindow(window);SetWindowPos(window,nullptr,0,0,MulDiv(1060,dpi,96),MulDiv(760,dpi,96),SWP_NOMOVE|SWP_NOZORDER);Command(window,252);layout();Shot(window,root/L"settings-narrow.png");
+            Command(window,402);Choose(window,501,1);Choose(window,502,1);auto dpi=GetDpiForWindow(window);SetWindowPos(window,nullptr,0,0,MulDiv(1060,dpi,96),MulDiv(760,dpi,96),SWP_NOMOVE|SWP_NOZORDER);Command(window,253);layout();Shot(window,root/L"settings-narrow.png");
             Command(window,299);Require(WaitForSingleObject(host->process.get(),10000)==WAIT_OBJECT_0,"settings fixture exits cooperatively");
             fs::rename(busyTracePath,local/L"busy-trace-before-restart.csv");
             host=Start(local,true);window=Await(host->pid,HostWindowClass);Ready(window,200);waitForStartupSync();Require(ReadHostPreferences(data).windowsShortcuts.at("host")==0,"cleared shortcut survives restart");Command(window,299);Require(WaitForSingleObject(host->process.get(),10000)==WAIT_OBJECT_0,"settings restart exits");std::ofstream(root/L"result.txt")<<"passed\n";std::cout<<"PASS settings row search, groups, compact shortcut save/cancel/clear, state preservation, disabled apps, themes and layout\n";return 0;
         }
         if(trayFixture){
             Require(HasInitializedFormalRoot(local),"fresh root initializes beside the prototype directory");Require(!fs::exists(data/L"settings.ini")&&!fs::exists(data/L"legacy"),"prototype settings and directory are not copied");
-            Command(window,402);Require(Control(window,500),"tray preferences opens general settings");PostMessageW(window,WM_COMMAND,403,0);
+            Command(window,402);Require(Control(window,501),"tray preferences opens general settings");PostMessageW(window,WM_COMMAND,403,0);
             auto offer=Await(host->pid,ui::RecoveryWindowClass);
             Shot(offer,root/L"tray-updates.png");Command(offer,IDCANCEL);Ready(window,403);Command(window,200);
             auto menuShot=[&](const wchar_t* filename){PostMessageW(window,WM_APP+10,1,WM_RBUTTONUP);auto menu=Await(host->pid,L"#32768");Sleep(200);Shot(menu,root/filename,true);PostMessageW(window,WM_KEYDOWN,VK_ESCAPE,0);Wait([&]{return !IsWindow(menu);},"tray dismisses");};
@@ -1058,8 +1133,8 @@ int wmain(int argc,wchar_t** argv){
             DWORD_PTR result{};Require(SendMessageTimeoutW(window,WM_APP+30,1,0,SMTO_ABORTIFHUNG,3000,&result)&&result==1,"seed isolated usage fixture");Sleep(1100);SendMessageW(window,WM_TIMER,75,0);Ready(window,807);Shot(window,root/L"statistics-today.png");
             for(int range=0;range<6;++range){Command(window,800+range);Ready(window,807);Shot(window,root/(L"statistics-range-"+std::to_wstring(range)+L".png"));}
             Choose(window,806,1);Shot(window,root/L"statistics-filter.png");auto pane=Control(window,807);SendMessageW(pane,WM_VSCROLL,SB_PAGEDOWN,0);Shot(window,root/L"statistics-details.png");SCROLLINFO before{sizeof(before),SIF_POS};GetScrollInfo(PageScrollBar(pane),SB_CTL,&before);SendMessageW(window,WM_TIMER,75,0);SCROLLINFO after{sizeof(after),SIF_POS};GetScrollInfo(PageScrollBar(pane),SB_CTL,&after);Require(before.nPos==after.nPos,"refresh preserves statistics scroll");
-            for(int skin=0;skin<6;++skin)for(int theme=1;theme<=2;++theme){Command(window,203);Choose(window,500,skin);Choose(window,501,theme);Choose(window,502,theme);Command(window,206);Ready(window,807);SendMessageW(Control(window,807),WM_KEYDOWN,VK_HOME,0);Shot(window,root/(L"statistics-skin-"+std::to_wstring(skin)+L"-"+std::to_wstring(theme)+L".png"));}
-            Command(window,299);Require(WaitForSingleObject(host->process.get(),10000)==WAIT_OBJECT_0,"statistics host exits");Require(fs::file_size(data/L"usage-history.sqlite")>0,"statistics persisted separately from business data");std::ofstream(root/L"result.txt")<<"passed\n";std::cout<<"PASS statistics ranges, picker, scroll refresh, twelve appearance/language states and durable history\n";return 0;
+            for(int theme=1;theme<=2;++theme){Command(window,203);Choose(window,501,theme);Choose(window,502,theme);Command(window,206);Ready(window,807);SendMessageW(Control(window,807),WM_KEYDOWN,VK_HOME,0);Shot(window,root/(L"statistics-skin-"+std::to_wstring(theme)+L".png"));}
+            Command(window,299);Require(WaitForSingleObject(host->process.get(),10000)==WAIT_OBJECT_0,"statistics host exits");Require(fs::file_size(data/L"usage-history.sqlite")>0,"statistics persisted separately from business data");std::ofstream(root/L"result.txt")<<"passed\n";std::cout<<"PASS statistics ranges, picker, scroll refresh, light and dark appearances and durable history\n";return 0;
         }
         if(usageFixture){
             auto invoke=[&](WPARAM command){DWORD_PTR value{};Require(SendMessageTimeoutW(window,WM_APP+30,command,0,SMTO_ABORTIFHUNG,3000,&value)!=0,"usage fixture message dispatched");return value;};
@@ -1071,7 +1146,7 @@ int wmain(int argc,wchar_t** argv){
             for(auto id:{10,11,12,200,201,202})focusNotifications(id);
             Command(window,12);Require(Control(window,330),"actual home click opens capture-pin settings");Command(window,200);Ready(window,10);
             Command(window,201);Require(Control(window,1000),"discovery card exists");focusNotifications(1000);Command(window,1000);Require(Control(window,204),"actual discovery click opens detail");
-            Command(window,202);Require(Control(window,214),"my capture-pin card exists");focusNotifications(214);Command(window,214);Require(Control(window,330),"actual my card click opens settings");
+            Command(window,202);Require(Control(window,29300+CatalogControl("official.capture-pin")),"my capture-pin row exists");focusNotifications(29300+CatalogControl("official.capture-pin"));Command(window,29300+CatalogControl("official.capture-pin"));Require(Control(window,330),"actual my card click opens settings");
             Command(window,299);Require(WaitForSingleObject(host->process.get(),10000)==WAIT_OBJECT_0,"focus test cooperative exit");std::ofstream(root/L"result.txt")<<"passed\n";std::cout<<"PASS focus notifications preserve page; clicks retain routing\n";return 0;
         }
         if(pickerFocusFixture){
@@ -1084,10 +1159,10 @@ int wmain(int argc,wchar_t** argv){
             waitForStartupSync();
             Ready(window,200);
             Command(window,203);
-            auto appearance=Control(window,500);
+            auto appearance=Control(window,501);
             Require(appearance!=nullptr,"appearance dropdown exists");
             Command(window,28);
-            Require(PostMessageW(window,WM_COMMAND,MAKEWPARAM(500,CBN_KILLFOCUS),reinterpret_cast<LPARAM>(appearance))!=FALSE,
+            Require(PostMessageW(window,WM_COMMAND,MAKEWPARAM(501,CBN_KILLFOCUS),reinterpret_cast<LPARAM>(appearance))!=FALSE,
                 "dropdown notification dispatched during picker launch");
             auto picker=Await(host->pid,L"zBox.ColorPicker",true);
             Require((GetWindowLongPtrW(picker,GWL_EXSTYLE)&(WS_EX_TOOLWINDOW|WS_EX_APPWINDOW))==WS_EX_TOOLWINDOW,
@@ -1096,7 +1171,7 @@ int wmain(int argc,wchar_t** argv){
             Require(!Find({host->pid},ui::RecoveryWindowClass),"passive dropdown notification never opens a busy dialog");
             std::ifstream trace(busyTracePath);
             const std::string commands{std::istreambuf_iterator<char>(trace),{}};
-            Require(commands.find(",command,500,1,")!=std::string::npos,"dropdown notification arrived while the host was busy");
+            Require(commands.find(",command,501,1,")!=std::string::npos,"dropdown notification arrived while the host was busy");
             DWORD pickerPid{};
             GetWindowThreadProcessId(picker,&pickerPid);
             Handle pickerProcess(OpenProcess(SYNCHRONIZE,FALSE,pickerPid));
@@ -1113,7 +1188,7 @@ int wmain(int argc,wchar_t** argv){
         if(argc==3&&std::wstring_view(argv[2])==L"--four-fixes-regression"){
             auto enter=[&](const wchar_t* value){auto edit=FindWindowExW(window,nullptr,L"EDIT",nullptr);Require(edit!=nullptr,"search editor exists");SendMessageW(edit,WM_SETTEXT,0,reinterpret_cast<LPARAM>(value));};
             Command(window,203);Choose(window,502,1);Choose(window,501,1);
-            for(int skin:{0,1,2,3,4,5}){Command(window,203);Choose(window,500,skin);for(int page:{200,201,202}){Command(window,page);Ready(window,200);Shot(window,root/(L"icons-"+std::to_wstring(skin)+L"-"+std::to_wstring(page)+L".png"));}}
+            for(int theme:{1,2}){Command(window,203);Choose(window,501,theme);for(int page:{200,201,202}){Command(window,page);Ready(window,200);Shot(window,root/(L"icons-"+std::to_wstring(theme)+L"-"+std::to_wstring(page)+L".png"));}}
             Command(window,200);enter(L"屏幕截图");Wait([&]{return IsWindowVisible(Control(window,10))&&!IsWindowVisible(Control(window,11))&&!IsWindowVisible(Control(window,12));},"home searches without Enter");enter(L"");Wait([&]{return IsWindowVisible(Control(window,11))&&IsWindowVisible(Control(window,12));},"home clear restores entries");
             Command(window,201);enter(L"数字精度");Wait([&]{return Control(window,CatalogControl("official.json"))&&!Control(window,1000);},"discovery searches without Enter");
             Command(window,203);enter(L"没有此设置");Wait([&]{return !Control(window,301);},"settings search filters without Enter");enter(L"");Wait([&]{return Control(window,301);},"settings clear restores rows");Shot(window,root/L"search-centered.png");
@@ -1124,7 +1199,7 @@ int wmain(int argc,wchar_t** argv){
             auto pin=Await(host->pid,L"zBox.CapturePin",true);Ready(window,10);Require(!PluginInstaller::Read(data,"official.pin")->installed&&!PluginInstaller::Read(data,"official.capture-pin")->installed,"other apps stay uninstalled");Require(Children(host->pid).size()==1,"screenshot owns pin without another process");
             Command(window,10);overlay=Await(host->pid,L"ZboxScreenshot",true);PostMessageW(overlay,WM_KEYDOWN,VK_ESCAPE,0);Ready(window,10);Require(IsWindow(pin),"cancel preserves the existing pin and re-enables capture");
             PostMessageW(pin,WM_CLOSE,0,0);Wait([&]{return Children(host->pid).empty();},"last screenshot pin reclaims process");
-            Command(window,299);Require(WaitForSingleObject(host->process.get(),10000)==WAIT_OBJECT_0,"regression host exits");std::ofstream(root/L"result.txt")<<"passed\n";std::cout<<"PASS six skin icon pages, live searches, standalone screenshot pin, cancel retention and cleanup\n";return 0;
+            Command(window,299);Require(WaitForSingleObject(host->process.get(),10000)==WAIT_OBJECT_0,"regression host exits");std::ofstream(root/L"result.txt")<<"passed\n";std::cout<<"PASS light and dark icon pages, live searches, standalone screenshot pin, cancel retention and cleanup\n";return 0;
         }
         if(argc==3&&std::wstring_view(argv[2])==L"--idle-fixture"){Command(window,299);Require(WaitForSingleObject(host->process.get(),10000)==WAIT_OBJECT_0,"idle fixture initialization exit");std::ofstream(root/L"result.txt")<<"passed\n";return 0;}
         if(argc==3&&std::wstring_view(argv[2])==L"--h06-regression"){
@@ -1143,9 +1218,9 @@ int wmain(int argc,wchar_t** argv){
             auto wanted=MAKEWORD(VK_F21,HOTKEYF_CONTROL|HOTKEYF_ALT);SendMessageW(editor,WM_SETFOCUS,0,0);SendMessageW(editor,HKM_SETHOTKEY,wanted,0);SendMessageW(editor,WM_KEYUP,VK_F21,0);Require(ReadHostPreferences(data).windowsShortcuts.at("host")==wanted,"shortcut saved to isolated data");
             Command(window,299);Require(WaitForSingleObject(host->process.get(),10000)==WAIT_OBJECT_0,"H06 restart fixture exits");host=Start(local);window=Await(host->pid,HostWindowClass);Ready(window,200);Command(window,203);Ready(window,302);
             Require(label(302).find(L"开启")!=std::wstring::npos,"startup survives process restart");Require(SendMessageW(Control(window,600),HKM_GETHOTKEY,0,0)==wanted,"shortcut survives process restart");
-            for(int skin=0;skin<6;++skin)for(int theme=0;theme<3;++theme)for(int language=1;language<3;++language){Choose(window,500,skin);Choose(window,501,theme);Choose(window,502,language);Require(label(302).find(language==2?L"on":L"开启")!=std::wstring::npos,"startup label in skin/appearance/language");Require(Control(window,600)&&!Control(window,660)&&Control(window,670),"shortcut controls remain available after context change");}
+            for(int theme=0;theme<3;++theme)for(int language=1;language<3;++language){Choose(window,501,theme);Choose(window,502,language);Require(label(302).find(language==2?L"on":L"开启")!=std::wstring::npos,"startup label in appearance/language");Require(Control(window,600)&&!Control(window,660)&&Control(window,670),"shortcut controls remain available after context change");}
             Choose(window,502,2);click(302);Require(label(302).find(L"off")!=std::wstring::npos,"English off label");click(670);Require(ReadHostPreferences(data).windowsShortcuts.at("host")==0,"clear persisted in isolated data");
-            Command(window,299);Require(WaitForSingleObject(host->process.get(),10000)==WAIT_OBJECT_0,"H06 fixture exits cooperatively");std::ofstream(root/L"result.txt")<<"passed\n";std::cout<<"PASS H06 startup and shortcut restart persistence, 36 skin/theme/language states and clear\n";return 0;
+            Command(window,299);Require(WaitForSingleObject(host->process.get(),10000)==WAIT_OBJECT_0,"H06 fixture exits cooperatively");std::ofstream(root/L"result.txt")<<"passed\n";std::cout<<"PASS H06 startup and shortcut restart persistence, six theme/language states and clear\n";return 0;
         }
         if(detailsFixture){
             const auto read=[](HWND control){
@@ -1155,7 +1230,7 @@ int wmain(int argc,wchar_t** argv){
                 return std::wstring(text);
             };
             const auto open=[&](std::string_view id){OpenDetails(window,id);};
-            Command(window,203);Choose(window,500,0);Choose(window,501,1);Choose(window,502,1);
+            Command(window,203);Choose(window,501,1);Choose(window,502,1);
             for(const auto& app:Catalog){
                 open(app.id);
                 const auto installed=PluginInstaller::Read(data,app.id);
@@ -1164,18 +1239,28 @@ int wmain(int argc,wchar_t** argv){
                 Require(read(Control(window,28100))==Wide(installed->version),"version follows the selected manifest");
                 Require(read(Control(window,28103))==L"windows-x86_64","supported platform is shown");
                 Require((GetWindowLongPtrW(Control(window,28100),GWL_STYLE)&ES_READONLY)!=0,"manifest values are selectable read-only fields");
-                Require(!Control(window,28106),"equal versions omit the optional bundled-version row");
+                Require(Control(window,28106)&&!read(Control(window,28106)).empty()&&!Control(window,28107),"matching versions show the download size without a redundant version row");
             }
             open("official.diff");
             Shot(window,root/L"details-text-diff.png");
             Command(window,204);
             Require(Control(window,CatalogControl("official.diff"))!=nullptr,"back returns to Discover");
             open("official.screenshot");
-            Shot(window,root/L"details-screenshot.png");
             const auto pane=GetParent(Control(window,292));
+            // The signed screenshot adds a roughly 600-point image after the text and actions.
+            // Its asynchronous completion must preserve the manifest controls and selection.
+            const auto version=Control(window,28100);
+            SendMessageW(version,EM_SETSEL,0,2);
+            Wait([&]{
+                SCROLLINFO extent{sizeof(extent),SIF_RANGE};
+                return GetScrollInfo(PageScrollBar(pane),SB_CTL,&extent)&&extent.nMax>1400;
+            },"verified screenshot preview extends the detail page");
+            Require(version==Control(window,28100)&&SendMessageW(version,EM_GETSEL,0,0)==MAKELONG(0,2),
+                    "asynchronous preview keeps the selected version text intact");
+            Shot(window,root/L"details-screenshot.png");
             SCROLLINFO info{sizeof(info),SIF_POS};
             SendMessageW(pane,WM_VSCROLL,SB_BOTTOM,0);
-            Require(GetScrollInfo(PageScrollBar(pane),SB_CTL,&info)&&info.nPos>0,"long details scroll to the action and notice section");
+            Require(GetScrollInfo(PageScrollBar(pane),SB_CTL,&info)&&info.nPos>0,"long details scroll to the screenshot preview");
             Shot(window,root/L"details-screenshot-scroll.png");
             SendMessageW(pane,WM_VSCROLL,SB_TOP,0);
             ToggleFromDetails(window);
@@ -1189,10 +1274,10 @@ int wmain(int argc,wchar_t** argv){
             Require(read(Control(window,292))==L"停用轻应用"&&PluginInstaller::Read(data,"official.screenshot")->enabled,
                 "Enable keeps details open and persists the state");
             Command(window,200);Require(Control(window,10),"enabled light app returns to Home");
-            open("official.capture-pin");ToggleFromDetails(window);Command(window,293);
+            open("official.capture-pin");ToggleFromDetails(window);Command(window,29300+CatalogControl("official.capture-pin"));
             Require(Control(window,330)&&!IsWindowEnabled(Control(window,331)),"disabled settings-type app retains access to settings");
             open("official.input-source");ToggleFromDetails(window);
-            Command(window,203);Choose(window,500,4);Choose(window,501,2);Choose(window,502,2);
+            Command(window,203);Choose(window,501,2);Choose(window,502,2);
             open("official.calendar");
             Require(read(Control(window,292))==L"Disable light app"&&read(Control(window,28104))==L"Web app · Local offline interface","English Web details");
             ToggleFromDetails(window);
@@ -1213,15 +1298,45 @@ int wmain(int argc,wchar_t** argv){
         if(argc==3&&std::wstring_view(argv[2])==L"--discovery-regression"){
             std::map<int,RECT> anchored;for(int id:{200,201,206,202,207,208})GetWindowRect(Control(window,id),&anchored[id]);
             Require(std::string_view(DiscoveryOrder[0])=="official.screenshot"&&std::string_view(DiscoveryOrder[1])=="official.pin"&&std::string_view(DiscoveryOrder[2])=="official.switch","discovery follows Mac tool order, not build/runtime grouping");
-            auto cardLayout=[&]{auto pane=FindWindowExW(window,nullptr,L"ZboxSettingsPane",nullptr);Require(pane!=nullptr,"discovery pane exists");RECT viewport{};GetWindowRect(pane,&viewport);int chipRight=0;for(int id=260;id<=264;++id){RECT chip{};GetWindowRect(Control(window,id),&chip);Require(chip.left>chipRight&&chip.right<=viewport.right&&chip.bottom<=viewport.top,"localized category chips fit without overlap");Require(chip.bottom-chip.top==MulDiv(36,GetDpiForWindow(window),96),"Mac category chip height");chipRight=chip.right;}RECT client{};GetClientRect(pane,&client);int previousRight=0;for(size_t slot=0;slot<DiscoveryOrder.size();++slot){auto app=std::find_if(Catalog.begin(),Catalog.end(),[&](const auto& value){return std::string_view(value.id)==DiscoveryOrder[slot];});Require(app!=Catalog.end()&&*app->summary&&*app->englishSummary,"Mac summary exists for every stable ID");auto card=Control(window,1000+static_cast<int>(app-Catalog.begin()));Require(card&&GetParent(card)==pane,"card belongs only to list pane");RECT bounds{};GetWindowRect(card,&bounds);MapWindowPoints(nullptr,pane,reinterpret_cast<POINT*>(&bounds),2);Require(bounds.left>=0&&bounds.right<=client.right,"card stays inside list width");if(slot%3)Require(bounds.left>previousRight,"three columns have a gap");previousRight=bounds.right;auto dpi=GetDpiForWindow(window);Require(bounds.bottom-bounds.top>=MulDiv(170,dpi,96),"card preserves Mac minimum height");auto dc=GetDC(card);auto face=Font(12,false,dpi);auto old=SelectObject(dc,face);for(auto summary:{ReadHostPreferences(data).language=="en"?app->englishSummary:app->summary}){RECT text{0,0,bounds.right-bounds.left-MulDiv(30,dpi,96),0};auto translated=ui::Localize(summary,ReadHostPreferences(data).language=="en");DrawTextW(dc,translated.c_str(),-1,&text,DT_CALCRECT|DT_WORDBREAK|DT_NOPREFIX);Require(text.bottom<=bounds.bottom-bounds.top-MulDiv(120,dpi,96)+1,"wrapped description does not overlap footer");}SelectObject(dc,old);DeleteObject(face);ReleaseDC(card,dc);}};
+            auto cardLayout=[&]{
+                auto pane=FindWindowExW(window,nullptr,L"ZboxSettingsPane",nullptr);
+                Require(pane!=nullptr,"discovery pane exists");
+                RECT viewport{};GetWindowRect(pane,&viewport);
+                const auto dpi=GetDpiForWindow(window);
+                int chipRight=viewport.left-1;
+                for(int id=260;id<=264;++id){
+                    RECT chip{};GetWindowRect(Control(window,id),&chip);
+                    Require(chip.left>chipRight&&chip.right<=viewport.right&&chip.bottom<=viewport.top,"localized categories fit");
+                    Require(chip.bottom-chip.top==MulDiv(35,dpi,96),"segmented category height");chipRight=chip.right;
+                }
+                std::map<LONG,std::vector<RECT>> rows;
+                for(int index=0;index<static_cast<int>(Catalog.size());++index){
+                    auto& app=Catalog[index];
+                    Require(*app.summary&&*app.englishSummary,"localized summary present");
+                    auto detail=Control(window,1000+index),action=Control(window,30000+index);
+                    Require(detail&&action&&GetParent(detail)==pane&&GetParent(action)==pane,"separate details and action controls");
+                    RECT d{},a{};GetWindowRect(detail,&d);GetWindowRect(action,&a);
+                    Require(d.left>=viewport.left&&a.right<=viewport.right&&d.right<a.left,"detail and action fit");
+                    Require(d.top<a.top&&a.bottom<d.bottom&&d.bottom-d.top==MulDiv(87,dpi,96),"action vertically contained");
+                    rows[d.top].push_back({d.left,d.top,a.right,d.bottom});
+                }
+                Require(rows.size()==(Catalog.size()+1)/2,"two-column market");
+                for(auto& [y,row]:rows)if(row.size()==2)Require(row[0].right<row[1].left||row[1].right<row[0].left,"market columns have a gutter");
+            };
             auto fixedChrome=[&]{RECT client{};GetClientRect(window,&client);for(auto [id,before]:anchored){auto control=Control(window,id);Require(control&&IsWindowVisible(control)&&IsWindowEnabled(control),"navigation/header remains visible and enabled");RECT after{};GetWindowRect(control,&after);if(!EqualRect(&before,&after))std::cout<<"MOVED_CHROME id="<<id<<" before="<<before.left<<','<<before.top<<" after="<<after.left<<','<<after.top<<std::endl;Require(EqualRect(&before,&after),"page/scroll must not move host chrome");MapWindowPoints(nullptr,window,reinterpret_cast<POINT*>(&after),2);Require(after.left>=0&&after.top>=0&&after.right<=client.right&&after.bottom<=client.bottom,"chrome within client bounds");}};
-            SendMessageW(Control(window,201),BM_CLICK,0,0);Ready(window,200);Shot(window,root/L"discover-initial.png");fixedChrome();auto pane=FindWindowExW(window,nullptr,L"ZboxSettingsPane",nullptr);RECT viewport{};GetWindowRect(pane,&viewport);for(int id=260;id<=264;++id){auto control=Control(window,id);RECT bounds{};GetWindowRect(control,&bounds);Require(bounds.left>=anchored[200].right&&bounds.bottom<=viewport.top,"categories above list and outside sidebar");}
+            SendMessageW(Control(window,201),BM_CLICK,0,0);Ready(window,200);Shot(window,root/L"discover-initial.png");fixedChrome();auto pane=FindWindowExW(window,nullptr,L"ZboxSettingsPane",nullptr);RECT viewport{};GetWindowRect(pane,&viewport);for(int id=260;id<=264;++id){auto control=Control(window,id);RECT bounds{};GetWindowRect(control,&bounds);Require(bounds.top>=anchored[200].bottom&&bounds.bottom<=viewport.top,"categories between header and app list");}
             cardLayout();for(int i=0;i<5;++i){SendMessageW(pane,WM_VSCROLL,SB_BOTTOM,0);fixedChrome();SendMessageW(pane,WM_VSCROLL,SB_TOP,0);fixedChrome();}Shot(window,root/L"discover-scrolled.png");Command(window,203);Ready(window,200);fixedChrome();Command(window,201);Ready(window,200);fixedChrome();
             for(int category=0;category<5;++category){Command(window,260+category);Ready(window,200);fixedChrome();for(size_t i=0;i<Catalog.size();++i)Require((Control(window,1000+static_cast<int>(i))!=nullptr)==(!category||Catalog[i].category==category),"category shows only matching stable IDs");}Command(window,260);Ready(window,200);
             auto search=FindWindowExW(window,nullptr,L"EDIT",nullptr);SendMessageW(search,WM_SETTEXT,0,reinterpret_cast<LPARAM>(L"数字精度"));Wait([&]{return Control(window,CatalogControl("official.json"))&&!Control(window,1000);},"live discovery search includes Mac descriptions");Ready(window,200);fixedChrome();search=FindWindowExW(window,nullptr,L"EDIT",nullptr);Sleep(650);std::cout<<"IDLE_SEARCH before="<<search<<" after="<<FindWindowExW(window,nullptr,L"EDIT",nullptr)<<std::endl;Require(IsWindow(search)&&search==FindWindowExW(window,nullptr,L"EDIT",nullptr),"idle search must not repeatedly rebuild controls");SendMessageW(search,WM_SETTEXT,0,reinterpret_cast<LPARAM>(L"zbox-no-match-fixture"));Wait([&]{return !Control(window,CatalogControl("official.json"));},"no-result discovery search");Ready(window,200);fixedChrome();Shot(window,root/L"discover-empty.png");search=FindWindowExW(window,nullptr,L"EDIT",nullptr);SendMessageW(search,WM_SETTEXT,0,reinterpret_cast<LPARAM>(L""));Wait([&]{return Control(window,1000)&&Control(window,CatalogControl(DiscoveryOrder.back()));},"clearing search restores catalog");Ready(window,200);cardLayout();
-            for(int skin=0;skin<6;++skin)for(int theme=0;theme<3;++theme)for(int language=1;language<3;++language){Command(window,203);Choose(window,500,skin);Choose(window,501,theme);Choose(window,502,language);Command(window,201);Ready(window,200);fixedChrome();cardLayout();Shot(window,root/(L"discover-"+std::to_wstring(skin)+L"-"+std::to_wstring(theme)+L"-"+std::to_wstring(language)+L".png"));}
-            cardLayout();RECT frame{};GetWindowRect(window,&frame);auto dpi=GetDpiForWindow(window);SetWindowPos(window,nullptr,0,0,frame.right-frame.left+MulDiv(240,dpi,96),frame.bottom-frame.top+MulDiv(100,dpi,96),SWP_NOMOVE|SWP_NOZORDER|SWP_NOACTIVATE);Ready(window,200);cardLayout();for(auto& [id,bounds]:anchored)GetWindowRect(Control(window,id),&bounds);pane=FindWindowExW(window,nullptr,L"ZboxSettingsPane",nullptr);SendMessageW(pane,WM_VSCROLL,SB_BOTTOM,0);fixedChrome();Shot(window,root/L"discover-large-bottom.png");SetWindowPos(window,nullptr,0,0,frame.right-frame.left,frame.bottom-frame.top,SWP_NOMOVE|SWP_NOZORDER|SWP_NOACTIVATE);Ready(window,200);cardLayout();Command(window,203);Choose(window,500,0);Choose(window,501,1);Choose(window,502,1);Command(window,201);Ready(window,200);Shot(window,root/L"discover-final.png");
-            Require(Children(host->pid).empty(),"discovery inspection starts no business");Command(window,299);Require(WaitForSingleObject(host->process.get(),10000)==WAIT_OBJECT_0,"discovery fixture exits");std::ofstream(root/L"result.txt")<<"passed\n";std::cout<<"PASS discovery navigation bounds, fixed chrome across scroll/settings, Mac order and descriptions, resize, six skins, three appearances, two languages\n";return 0;
+            for(int theme=0;theme<3;++theme)for(int language=1;language<3;++language){
+                Command(window,203);Choose(window,501,theme);Choose(window,502,language);
+                // English navigation buttons are wider. Within a locale they must stay anchored.
+                for(auto& [id,bounds]:anchored)GetWindowRect(Control(window,id),&bounds);
+                Command(window,201);Ready(window,200);fixedChrome();cardLayout();
+                Shot(window,root/(L"discover-"+std::to_wstring(theme)+L"-"+std::to_wstring(language)+L".png"));
+            }
+            cardLayout();RECT frame{};GetWindowRect(window,&frame);auto dpi=GetDpiForWindow(window);SetWindowPos(window,nullptr,0,0,frame.right-frame.left+MulDiv(240,dpi,96),frame.bottom-frame.top+MulDiv(100,dpi,96),SWP_NOMOVE|SWP_NOZORDER|SWP_NOACTIVATE);Ready(window,200);cardLayout();for(auto& [id,bounds]:anchored)GetWindowRect(Control(window,id),&bounds);pane=FindWindowExW(window,nullptr,L"ZboxSettingsPane",nullptr);SendMessageW(pane,WM_VSCROLL,SB_BOTTOM,0);fixedChrome();Shot(window,root/L"discover-large-bottom.png");SetWindowPos(window,nullptr,0,0,frame.right-frame.left,frame.bottom-frame.top,SWP_NOMOVE|SWP_NOZORDER|SWP_NOACTIVATE);Ready(window,200);cardLayout();Command(window,203);Choose(window,501,1);Choose(window,502,1);Command(window,201);Ready(window,200);Shot(window,root/L"discover-final.png");
+            Require(Children(host->pid).empty(),"discovery inspection starts no business");Command(window,299);Require(WaitForSingleObject(host->process.get(),10000)==WAIT_OBJECT_0,"discovery fixture exits");std::ofstream(root/L"result.txt")<<"passed\n";std::cout<<"PASS discovery navigation bounds, fixed chrome across scroll/settings, Mac order and descriptions, resize, three appearances, two languages\n";return 0;
         }
         if(argc==3&&std::wstring_view(argv[2])==L"--navigation-redraw-regression"){
             auto partialPaints=[&](bool reset){return SendMessageW(window,WM_APP+31,reset,0);};
@@ -1243,8 +1358,8 @@ int wmain(int argc,wchar_t** argv){
             Command(window,201);for(int i=260;i<=264;++i)Require(Control(window,i)!=nullptr,"five Mac catalog categories");auto pane=FindWindowExW(window,nullptr,L"ZboxSettingsPane",nullptr);Require(pane!=nullptr,"catalog scroll container");for(size_t i=0;i<Catalog.size();++i)Require(Control(window,1000+static_cast<int>(i)),"all catalog cards share one scroll document");SendMessageW(pane,WM_VSCROLL,SB_BOTTOM,0);RECT last{},viewport{};GetWindowRect(Control(window,CatalogControl(DiscoveryOrder.back())),&last);GetWindowRect(pane,&viewport);std::cout<<"BOTTOM_CARD top="<<last.top<<" bottom="<<last.bottom<<" viewport="<<viewport.top<<","<<viewport.bottom<<std::endl;Require(last.bottom<=viewport.bottom&&last.top>=viewport.top,"last catalog row scrolls into view");Shot(window,root/L"catalog-bottom.png");
             auto details=[&](const char* id){Command(window,201);Command(window,CatalogControl(id));};
             details("official.screenshot");Require(Control(window,292),"available native details toggle");Shot(window,root/L"details-screenshot.png");Command(window,204);Require(Control(window,260),"details return to discover");details("official.json");Require(Control(window,292),"available Web details toggle");Shot(window,root/L"details-json.png");
-            details("official.reply");ToggleFromDetails(window);Command(window,293);Require(Control(window,27000),"disabled quick reply exposes phrase settings");
-            details("official.input-source");ToggleFromDetails(window);Command(window,293);Require(Control(window,590),"disabled input source exposes input switching settings");
+            details("official.reply");ToggleFromDetails(window);Command(window,29300+CatalogControl("official.reply"));Require(Control(window,27000),"disabled quick reply exposes phrase settings");
+            details("official.input-source");ToggleFromDetails(window);Command(window,29300+CatalogControl("official.input-source"));Require(Control(window,590),"disabled input source exposes input switching settings");
             Require(std::none_of(Catalog.begin(),Catalog.end(),[](const auto& app){return std::string_view(app.id)=="official.notes-export";}),"Windows catalog excludes Export Notes");
             Command(window,203);Choose(window,502,2);Command(window,213);Require(Control(window,282)&&Control(window,283)&&Control(window,281),"feedback fields have stable IDs");PostMessageW(window,WM_COMMAND,281,0);auto warning=Await(host->pid,ui::RecoveryWindowClass);PostMessageW(warning,WM_COMMAND,IDCANCEL,0);Wait([&]{return !IsWindow(warning);},"empty feedback is safely rejected");Require(!fs::exists(local/L"Outputs"),"blank feedback creates no output");
             std::wstring description=L"反馈样本\r\nsecond line",contact=L"local@example.invalid";SendMessageW(Control(window,282),WM_SETTEXT,0,reinterpret_cast<LPARAM>(description.c_str()));SendMessageW(Control(window,283),WM_SETTEXT,0,reinterpret_cast<LPARAM>(contact.c_str()));auto type=FindWindowExW(window,nullptr,WC_COMBOBOXW,nullptr);SendMessageW(type,CB_SETCURSEL,1,0);Shot(window,root/L"feedback-draft.png");
@@ -1256,20 +1371,29 @@ int wmain(int argc,wchar_t** argv){
             RECT client{};GetClientRect(window,&client);auto dpi=GetDpiForWindow(window);Require(MulDiv(client.right,96,dpi)==1040&&MulDiv(client.bottom,96,dpi)==700,"Mac 1040x700 logical content baseline");
             OpenDetails(window,"official.input-source");ToggleFromDetails(window);
             OpenDetails(window,"official.capture-pin");ToggleFromDetails(window);
-            Command(window,202);Require(!Control(window,214),"My omits disabled capture-pin");
-            OpenDetails(window,"official.capture-pin");Command(window,293);Require(Control(window,330)&&Children(host->pid).empty(),"disabled capture-pin settings stay accessible through Discover");
-            Command(window,200);Require(!Control(window,12),"disabled capture-pin stays off Home");
+            Command(window,202);Command(window,30612);Require(Control(window,29300+CatalogControl("official.capture-pin")),"My lists disabled capture-pin");Command(window,30610);
+            OpenDetails(window,"official.capture-pin");Command(window,29300+CatalogControl("official.capture-pin"));Require(Control(window,330)&&Children(host->pid).empty(),"disabled capture-pin settings stay accessible through Discover");
+            Command(window,200);Require(Control(window,12),"disabled settings-type capture-pin remains configurable from Home");
             OpenDetails(window,"official.capture-pin");ToggleFromDetails(window);Command(window,200);Ready(window,12);
             Command(window,12);Require(Control(window,330)&&Children(host->pid).empty(),"Home settings entry starts no business");Command(window,204);Ready(window,200);Require(Control(window,10)&&Control(window,12),"settings return to Home source");
             auto searchInput=FindWindowExW(window,nullptr,L"EDIT",nullptr);Require(searchInput!=nullptr,"home search input");SendMessageW(searchInput,WM_SETTEXT,0,reinterpret_cast<LPARAM>(L"Pinned images"));Wait([&]{return IsWindowVisible(Control(window,11))&&!IsWindowVisible(Control(window,10))&&!IsWindowVisible(Control(window,12));},"live search without Enter");Ready(window,200);searchInput=FindWindowExW(window,nullptr,L"EDIT",nullptr);SendMessageW(searchInput,WM_SETTEXT,0,reinterpret_cast<LPARAM>(L""));Wait([&]{return IsWindowVisible(Control(window,10))&&IsWindowVisible(Control(window,11))&&IsWindowVisible(Control(window,12));},"live search clear");Ready(window,200);
             CheckHomeDrag(window,data,root);
-            RECT a{},b{};auto ordered=ReadHostPreferences(data).order;
-            Command(window,203);Command(window,343);Ready(window,200);Require(!ReadHostPreferences(data).showHomeShortcuts,"home shortcut visibility saved");Command(window,200);Shot(window,root/L"home-reordered-no-shortcuts.png");
-            Command(window,299);Require(WaitForSingleObject(host->process.get(),10000)==WAIT_OBJECT_0,"restart fixture exit");host=Start(local,true);window=Await(host->pid,HostWindowClass);waitForStartupSync();Ready(window,200);Require(ReadHostPreferences(data).order==ordered&&!ReadHostPreferences(data).showHomeShortcuts,"order and shortcut visibility survive restart");GetWindowRect(Control(window,11),&a);GetWindowRect(Control(window,10),&b);Require(a.left<b.left,"restored order is visible");
-            for(int skin=0;skin<6;++skin)for(int theme=0;theme<3;++theme)for(int language=1;language<3;++language){Command(window,203);Choose(window,500,skin);Choose(window,501,theme);Choose(window,502,language);Command(window,200);Shot(window,root/(L"home-"+std::to_wstring(skin)+L"-"+std::to_wstring(theme)+L"-"+std::to_wstring(language)+L".png"));Command(window,202);Shot(window,root/(L"my-"+std::to_wstring(skin)+L"-"+std::to_wstring(theme)+L"-"+std::to_wstring(language)+L".png"));}
+            const auto ordered=ReadHostPreferences(data).order;
+            CheckHomeShortcut(window,root/L"home-reordered-shortcuts.png",true);
+            Command(window,203);Command(window,343);Ready(window,200);
+            Require(!ReadHostPreferences(data).showHomeShortcuts,"home shortcut visibility saved");
+            Command(window,200);Ready(window,10);
+            CheckHomeShortcut(window,root/L"home-reordered-no-shortcuts.png",false);
+            Command(window,299);Require(WaitForSingleObject(host->process.get(),10000)==WAIT_OBJECT_0,"restart fixture exit");
+            host=Start(local,true);window=Await(host->pid,HostWindowClass);waitForStartupSync();Ready(window,200);
+            Require(ReadHostPreferences(data).order==ordered&&!ReadHostPreferences(data).showHomeShortcuts,"order and shortcut visibility survive restart");
+            RECT a{},b{};
+            Require(GetWindowRect(Control(window,11),&a)&&GetWindowRect(Control(window,10),&b)&&a.top==b.top&&a.right<b.left,
+                    "pin precedes screenshot in the restored first row");
+            for(int theme=0;theme<3;++theme)for(int language=1;language<3;++language){Command(window,203);Choose(window,501,theme);Choose(window,502,language);Command(window,200);Shot(window,root/(L"home-"+std::to_wstring(theme)+L"-"+std::to_wstring(language)+L".png"));Command(window,202);Shot(window,root/(L"my-"+std::to_wstring(theme)+L"-"+std::to_wstring(language)+L".png"));}
             Command(window,200);auto resourceBefore=Sample(host->process.get());for(int i=0;i<30;++i){Command(window,202);Command(window,200);}auto resourceAfter=Sample(host->process.get());std::cout<<"HOST_NAV_SHORT count=30 handles="<<resourceBefore.handles<<"->"<<resourceAfter.handles<<" gdi="<<resourceBefore.gdi<<"->"<<resourceAfter.gdi<<" user="<<resourceBefore.user<<"->"<<resourceAfter.user<<" private="<<resourceBefore.privateBytes<<"->"<<resourceAfter.privateBytes<<std::endl;
-            Command(window,206);Shot(window,root/L"statistics.png");Command(window,207);Require(Control(window,204),"header about navigation");Command(window,208);Require(Control(window,500),"header settings navigation");Require(Children(host->pid).empty(),"host navigation starts no business");
-            Command(window,299);Require(WaitForSingleObject(host->process.get(),10000)==WAIT_OBJECT_0,"parity fixture cooperative exit");std::ofstream(root/L"result.txt")<<"passed\n";std::cout<<"PASS host parity foundation, all skin/appearance combinations, header/navigation and no business side effects\n";return 0;
+            Command(window,206);Shot(window,root/L"statistics.png");Command(window,207);Require(Control(window,204),"header about navigation");Command(window,208);Require(Control(window,501)&&!Control(window,500),"header settings navigation and simplified appearance");Require(Children(host->pid).empty(),"host navigation starts no business");
+            Command(window,299);Require(WaitForSingleObject(host->process.get(),10000)==WAIT_OBJECT_0,"parity fixture cooperative exit");std::ofstream(root/L"result.txt")<<"passed\n";std::cout<<"PASS host parity foundation, all language/appearance combinations, header/navigation and no business side effects\n";return 0;
         }
         if(argc==3&&std::wstring_view(argv[2])==L"--management"){
             Command(window,203);Choose(window,502,1);
@@ -1296,14 +1420,14 @@ int wmain(int argc,wchar_t** argv){
                 Command(window,203);Choose(window,501,appearance);Command(window,202);
                 auto pane=myPane(),bar=PageScrollBar(pane);
                 Require(bar&&!FindWindowExW(pane,bar,L"ScrollBar",nullptr)&&!(GetWindowLongPtrW(pane,GWL_STYLE)&WS_VSCROLL),"My uses one page scrollbar");
-                auto general=Control(window,203),discover=Control(window,205),firstApp=Control(window,210);
-                for(auto control:{general,discover,firstApp})Require(GetParent(control)==pane,"settings and app cards share the page viewport");
+                auto general=Control(window,203),discover=Control(window,205),firstApp=Control(window,29700+CatalogControl("official.screenshot"));
+                Require(GetParent(general)==window&&GetParent(discover)==window&&GetParent(firstApp)==pane,"header and footer stay outside the app viewport");
                 const auto nav=bounds(Control(window,202)),header=bounds(Control(window,208));
                 const auto startGeneral=bounds(general),startDiscover=bounds(discover),startApp=bounds(firstApp);
                 const auto idle=ScrollBarPixels(bar);
                 SendMessageW(window,WM_MOUSEWHEEL,MAKEWPARAM(0,static_cast<WORD>(-WHEEL_DELTA/2)),0);
-                const int delta=startGeneral.top-bounds(general).top;
-                Require(delta>0&&std::abs(startDiscover.top-bounds(discover).top-delta)<=1&&std::abs(startApp.top-bounds(firstApp).top-delta)<=1,"wheel moves the whole page together");
+                const int delta=startApp.top-bounds(firstApp).top;
+                Require(delta>0&&startDiscover.top==bounds(discover).top&&startGeneral.top==bounds(general).top,"wheel moves rows within a fixed header and footer");
                 Require(ScrollBarPixels(bar)!=idle,"scrolling reveals the page scrollbar");
                 SendMessageW(general,WM_KEYDOWN,VK_END,0);
                 SCROLLINFO info{sizeof(info),SIF_RANGE|SIF_PAGE|SIF_POS};
@@ -1312,9 +1436,9 @@ int wmain(int argc,wchar_t** argv){
                 for(auto child=GetWindow(pane,GW_CHILD);child;child=GetWindow(child,GW_HWNDNEXT))
                     if(child!=bar)Require(bounds(child).bottom<=bottom,"last card fully fits at the bottom");
                 const auto afterNav=bounds(Control(window,202)),afterHeader=bounds(Control(window,208));
-                Require(EqualRect(&nav,&afterNav)&&EqualRect(&header,&afterHeader),"sidebar and title bar stay fixed while scrolling");
+                Require(EqualRect(&nav,&afterNav)&&EqualRect(&header,&afterHeader),"navigation and title bar stay fixed while scrolling");
                 SendMessageW(window,WM_KEYDOWN,VK_HOME,0);
-                Require(GetScrollPos(bar,SB_CTL)==0&&bounds(general).top==startGeneral.top,"Home returns all sections to their initial positions");
+                Require(GetScrollPos(bar,SB_CTL)==0&&bounds(firstApp).top==startApp.top,"Home returns all rows to their initial positions");
                 Wait([&]{return ScrollBarPixels(bar)==idle;},"page scrollbar hides after scrolling stops");
 
                 Command(window,213);
@@ -1338,13 +1462,16 @@ int wmain(int argc,wchar_t** argv){
             std::cout<<"PASS My page scroll geometry in light and dark at DPI "<<dpi<<'\n';
             for(const auto& app:Catalog){OpenDetails(window,app.id);ToggleFromDetails(window);}
             Command(window,202);
-            Require(myTitle()==L"已启用的应用","My uses the enabled apps heading");
-            Require(!FindWindowExW(myPane(),nullptr,L"ScrollBar",nullptr),"My hides the scrollbar when the page fits");
-            Require(!Control(window,210)&&!Control(window,211)&&!Control(window,214)&&!Control(window,800),"My is empty when all apps are disabled");
-            Shot(window,root/L"my-empty.png");
+            Require(myTitle()==L"我的轻应用","My uses the installed apps heading");
+            Command(window,30612);
+            for(const auto& app:Catalog)Require(Control(window,29300+CatalogControl(app.id)),"disabled filter contains all disabled apps");
+            Command(window,30611);
+            Require(!FindWindowExW(myPane(),nullptr,L"ScrollBar",nullptr),"My hides scrollbar for empty updates");
+            Require(!Control(window,29300+CatalogControl("official.pin")),"My updates empty for current versions");
+            Shot(window,root/L"my-empty.png");Command(window,30610);
             Command(window,201);Shot(window,root/L"discover-disabled.png");
             OpenDetails(window,"official.pin");ToggleFromDetails(window);
-            Command(window,202);Command(window,211);
+            Command(window,202);Command(window,29300+CatalogControl("official.pin"));
             Require(!ReadLightAppData(data,"official.pin").closeReminder,"pin reminder defaults off");
             Command(window,342);Ready(window,320);Require(ReadLightAppData(data,"official.pin").closeReminder,"opt-in reminder preference saved");
             Require(Control(window,320)&&!Control(window,326),"pin settings has enable and omits uninstall");
@@ -1352,49 +1479,62 @@ int wmain(int argc,wchar_t** argv){
             Command(window,201);Shot(window,root/L"discover-enabled.png");
             Command(window,200);Require(Control(window,11),"enabled pin appears on Home");
             Command(window,202);
-            Require(Control(window,211)&&!Control(window,210)&&!Control(window,214)&&!Control(window,800),"My lists the enabled pin alongside no disabled apps");
+            const int pinSettings=29300+CatalogControl("official.pin");
+            Require(Control(window,pinSettings),"My includes enabled pin");Command(window,30612);
+            Require(!Control(window,pinSettings),"disabled filter excludes enabled pin");Command(window,30610);
             Shot(window,root/L"my-apps.png");
-            Command(window,211);Command(window,320);Ready(window,320);
+            Command(window,pinSettings);Command(window,320);Ready(window,320);
             auto pin=PluginInstaller::Read(data,"official.pin");
             Require(pin&&pin->installed&&!pin->enabled&&ReadLightAppData(data,"official.pin").closeReminder,"disable keeps registration and preferences");
             Command(window,200);Require(!Control(window,11),"disabled pin leaves Home");
-            Command(window,202);Require(!Control(window,211),"disabled pin leaves My");
+            Command(window,202);Command(window,30612);Require(Control(window,pinSettings),"disabled pin appears in My disabled filter");Command(window,30610);
 
-            PluginInstaller::Uninstall(data,"official.pin"); // Record created by an older host.
-            Command(window,203);Command(window,341);Ready(window,200);
-            Require(!PluginInstaller::Read(data,"official.pin")->installed,"bundled updates do not restore old tombstones");
-            OpenDetails(window,"official.pin");
-            Require(!PluginInstaller::Read(data,"official.pin")->installed,"browsing details does not restore old tombstones");
-            ToggleFromDetails(window);
+            Command(window,299);Require(WaitForSingleObject(host->process.get(),10000)==WAIT_OBJECT_0,"close before writing legacy tombstone");
+            PluginInstaller::Uninstall(data,"official.pin");
+            host=Start(local,true);window=Await(host->pid,HostWindowClass);waitForStartupSync();Ready(window,200);
+            Require(!PluginInstaller::Read(data,"official.pin")->installed,"restart does not restore old tombstones");
+            Command(window,201);Command(window,CatalogControl("official.pin"));
+            const int install=29000+CatalogControl("official.pin");
+            Require(!PluginInstaller::Read(data,"official.pin")->installed&&!Control(window,292)&&Control(window,install),"browsing details does not restore old tombstones");
+            Command(window,install);Ready(window,292);
             pin=PluginInstaller::Read(data,"official.pin");
-            Require(pin&&pin->installed&&pin->enabled&&ReadLightAppData(data,"official.pin").closeReminder,"explicit enable restores a bundled app with its saved settings");
+            Require(pin&&pin->installed&&pin->enabled&&ReadLightAppData(data,"official.pin").closeReminder,"explicit install restores a market app with its saved settings");
             Require(Children(host->pid).empty(),"preparing, enabling and disabling a window app does not open it");
             Shot(window,root/L"management.png");
             Command(window,203);Choose(window,502,2);Command(window,202);
-            Require(myTitle()==L"Enabled apps"&&Control(window,211),"My retains the enabled app and translates the heading");
+            Require(myTitle()==L"My light apps"&&Control(window,pinSettings),"My retains the enabled app and translates the heading");
             Shot(window,root/L"my-apps-en.png");
             Command(window,299);Require(WaitForSingleObject(host->process.get(),10000)==WAIT_OBJECT_0,"management cooperative exit");std::cout<<"PASS explicit enable and disable, settings retention and older-profile support\n";std::ofstream(root/L"result.txt")<<"passed\n";return 0;
         }
         if(argc==3&&!gdiDiagnostic){
             auto archive=fs::absolute(argv[2]);const std::string imported="example.p1-pin";
-            auto import=[&](const fs::path& file){Command(window,203);PostMessageW(window,WM_COMMAND,340,0);auto dialog=Await(host->pid,L"#32770");auto edit=Control(dialog,1148);if(!edit)edit=Control(dialog,1152);Require(edit!=nullptr,"system import filename input");HWND input{};wchar_t kind[80]{};GetClassNameW(edit,kind,80);if(std::wstring_view(kind)==L"Edit")input=edit;else EnumChildWindows(edit,[](HWND child,LPARAM value)->BOOL{wchar_t name[80]{};GetClassNameW(child,name,80);if(std::wstring_view(name)==L"Edit"){*reinterpret_cast<HWND*>(value)=child;return FALSE;}return TRUE;},reinterpret_cast<LPARAM>(&input));Require(input!=nullptr,"file picker nested edit");SetWindowTextW(input,file.c_str());wchar_t value[32768]{};GetWindowTextW(input,value,32768);Require(std::wstring(value)==file.wstring(),"file picker path entered");HWND openButton{};EnumChildWindows(dialog,[](HWND child,LPARAM value)->BOOL{wchar_t name[80]{},text[256]{};GetClassNameW(child,name,80);if(std::wstring_view(name)==L"Button"){GetWindowTextW(child,text,256);std::cout<<"PICKER_BUTTON id="<<GetDlgCtrlID(child)<<" text="<<Utf8(text)<<std::endl;std::wstring label=text;if(label.find(L"打开")!=label.npos||label.find(L"Open")!=label.npos){*reinterpret_cast<HWND*>(value)=child;return FALSE;}}return TRUE;},reinterpret_cast<LPARAM>(&openButton));Require(openButton!=nullptr,"system Open button");PostMessageW(openButton,BM_CLICK,0,0);Wait([&]{return !IsWindow(dialog);},"system file picker completion");Ready(window,200);};
-            import(archive);auto installed=PluginInstaller::Read(data,imported);Require(installed&&installed->installed&&!installed->enabled&&installed->version=="1.0.0","generic imported registration stays disabled");Require(Children(host->pid).empty(),"import does not execute business");
-            Command(window,202);Command(window,800);Command(window,350);Ready(window,350);Command(window,200);Command(window,700);auto empty=Await(host->pid,L"zBox.PinEmpty",true);Ready(window,200);Require(ReadLightAppData(data,imported).opens==1,"generic usage follows imported ID");Shot(empty,root/L"imported-window.png");
+            auto import=[&](const fs::path& file){Command(window,202);PostMessageW(window,WM_COMMAND,30508,0);auto dialog=Await(host->pid,L"#32770");auto edit=Control(dialog,1148);if(!edit)edit=Control(dialog,1152);Require(edit!=nullptr,"system import filename input");HWND input{};wchar_t kind[80]{};GetClassNameW(edit,kind,80);if(std::wstring_view(kind)==L"Edit")input=edit;else EnumChildWindows(edit,[](HWND child,LPARAM value)->BOOL{wchar_t name[80]{};GetClassNameW(child,name,80);if(std::wstring_view(name)==L"Edit"){*reinterpret_cast<HWND*>(value)=child;return FALSE;}return TRUE;},reinterpret_cast<LPARAM>(&input));Require(input!=nullptr,"file picker nested edit");SetWindowTextW(input,file.c_str());wchar_t value[32768]{};GetWindowTextW(input,value,32768);Require(std::wstring(value)==file.wstring(),"file picker path entered");HWND openButton{};EnumChildWindows(dialog,[](HWND child,LPARAM value)->BOOL{wchar_t name[80]{},text[256]{};GetClassNameW(child,name,80);if(std::wstring_view(name)==L"Button"){GetWindowTextW(child,text,256);std::cout<<"PICKER_BUTTON id="<<GetDlgCtrlID(child)<<" text="<<Utf8(text)<<std::endl;std::wstring label=text;if(label.find(L"打开")!=label.npos||label.find(L"Open")!=label.npos){*reinterpret_cast<HWND*>(value)=child;return FALSE;}}return TRUE;},reinterpret_cast<LPARAM>(&openButton));Require(openButton!=nullptr,"system Open button");PostMessageW(openButton,BM_CLICK,0,0);Wait([&]{return !IsWindow(dialog);},"system file picker completion");
+                auto confirmation=Await(host->pid,ui::RecoveryWindowClass);
+                Require(!IsWindowEnabled(window),"import asks for trust before installing local code");
+                Command(confirmation,IDOK);Wait([&]{return !IsWindow(confirmation);},"trusted fixture import confirmed");
+                Ready(window,200);
+            };
+            auto importedSlot=[&]{
+                for(int slot=0;slot<100;++slot)if(Control(window,34000+slot))return slot;
+                throw std::runtime_error("imported entry appears in My");
+            };
+            import(archive);auto installed=PluginInstaller::Read(data,imported);Require(installed&&installed->installed&&installed->enabled&&installed->version=="1.0.0","approved local import installs and enables the selected app");Require(Children(host->pid).empty(),"import does not execute business");
+            Command(window,202);Command(window,33000+importedSlot());auto empty=Await(host->pid,L"zBox.PinEmpty",true);Ready(window,200);Require(ReadLightAppData(data,imported).opens==1,"generic usage follows imported ID");Shot(empty,root/L"imported-window.png");
             import(archive.parent_path()/L"import-update.zhplugin");installed=PluginInstaller::Read(data,imported);Require(installed&&installed->enabled&&installed->version=="1.1.0"&&!IsWindow(empty),"running imported update cooperatively closes and preserves enabled state");Require(ReadLightAppData(data,imported).opens==1,"update keeps statistics");
-            Command(window,202);Command(window,800);Require(!Control(window,355),"imported app settings omit uninstall");Command(window,350);Ready(window,350);installed=PluginInstaller::Read(data,imported);Require(installed&&installed->installed&&!installed->enabled&&ReadLightAppData(data,imported).opens==1,"disable preserves imported registration and data");
+            Command(window,202);Command(window,34000+importedSlot());Require(!Control(window,355),"imported app settings omit uninstall");Command(window,350);Ready(window,350);installed=PluginInstaller::Read(data,imported);Require(installed&&installed->installed&&!installed->enabled&&ReadLightAppData(data,imported).opens==1,"disable preserves imported registration and data");
             std::cout<<"PASS real host system-picker import, generic entry, running update, disable and data retention\n";Command(window,299);Require(WaitForSingleObject(host->process.get(),10000)==WAIT_OBJECT_0,"import test cooperative exit");std::ofstream(root/L"result.txt")<<"passed\n";return 0;
         }
-        auto searchText=[&](const wchar_t* text){auto edit=FindWindowExW(window,nullptr,L"EDIT",nullptr);Require(edit!=nullptr,"search input");Require(SendMessageW(edit,WM_SETTEXT,0,reinterpret_cast<LPARAM>(text))!=0,"search text entry");wchar_t entered[256]{};SendMessageW(edit,WM_GETTEXT,256,reinterpret_cast<LPARAM>(entered));Require(std::wstring(entered)==text,"search text readback");DWORD_PTR dispatched{};Require(SendMessageTimeoutW(edit,WM_KEYDOWN,VK_RETURN,0,SMTO_ABORTIFHUNG,3000,&dispatched)!=0,"search submission");Sleep(100);};
-        searchText(L"Capture and pin");Shot(window,root/L"search-diagnostic.png");Require(Control(window,12)&&!Control(window,10)&&!Control(window,11),"English search keeps entry classification");Require(Children(host->pid).empty(),"search does not launch business");Shot(window,root/L"search-entry.png");searchText(L"unmatched-p1-sample");Require(!Control(window,10)&&!Control(window,11)&&!Control(window,12),"empty search results");Shot(window,root/L"search-empty.png");searchText(L"");
+        auto searchText=[&](const wchar_t* text){auto edit=FindWindowExW(window,nullptr,L"EDIT",nullptr);Require(edit!=nullptr,"search input");Require(SendMessageW(edit,WM_SETTEXT,0,reinterpret_cast<LPARAM>(text))!=0,"search text entry");wchar_t entered[256]{};SendMessageW(edit,WM_GETTEXT,256,reinterpret_cast<LPARAM>(entered));Require(std::wstring(entered)==text,"search text readback");Sleep(300);Ready(window,200);};
+        searchText(L"Capture and pin");Shot(window,root/L"search-diagnostic.png");Require(IsWindowVisible(Control(window,12))&&!IsWindowVisible(Control(window,10))&&!IsWindowVisible(Control(window,11)),"English search keeps entry classification");Require(Children(host->pid).empty(),"search does not launch business");Shot(window,root/L"search-entry.png");searchText(L"unmatched-p1-sample");Require(!IsWindowVisible(Control(window,10))&&!IsWindowVisible(Control(window,11))&&!IsWindowVisible(Control(window,12)),"empty search results");Shot(window,root/L"search-empty.png");searchText(L"");
         RECT full{};GetWindowRect(window,&full);auto dpi=GetDpiForWindow(window);std::cout<<"HOST_DPI "<<dpi<<std::endl;SetWindowPos(window,nullptr,0,0,MulDiv(1100,static_cast<int>(dpi),96),MulDiv(760,static_cast<int>(dpi),96),SWP_NOMOVE|SWP_NOZORDER);Sleep(100);Shot(window,root/L"minimum-window.png");SendMessageW(window,WM_SETTINGCHANGE,0,0);SendMessageW(window,WM_THEMECHANGED,0,0);Require(Children(host->pid).empty(),"system appearance messages do not launch business");SetWindowPos(window,nullptr,full.left,full.top,full.right-full.left,full.bottom-full.top,SWP_NOZORDER);Sleep(100);
         Command(window,203);Require(!Control(window,340),"no user import entry");Command(window,200);
         Command(window,12);Sleep(100);Require(Children(host->pid).empty(),"settings entry does not start capture");Shot(window,root/L"capture-pin-settings.png");
         Fixture fixture;std::cout<<"RUN home capture with default enabled state\n";Command(window,200);Sleep(50);Command(window,10);auto overlay=Await(host->pid,L"ZboxScreenshot",true);std::cout<<"RUN copy capture and explicitly pin clipboard\n";Sleep(150);PostMessageW(overlay,WM_LBUTTONDOWN,MK_LBUTTON,MAKELPARAM(100,120));PostMessageW(overlay,WM_MOUSEMOVE,MK_LBUTTON,MAKELPARAM(260,220));PostMessageW(overlay,WM_LBUTTONUP,0,MAKELPARAM(260,220));PostMessageW(overlay,WM_COMMAND,107,0);Ready(window,200);Command(window,321);auto pin=Await(host->pid,L"ZboxPin",true);
         Wait([&]{return ReadLightAppData(data,"official.pin").opens==1;},"pin usage persisted");Require(ReadLightAppData(data,"official.screenshot").opens==1,"capture opens persisted");
         std::cout<<"PASS actual host install/explicit enable/home capture/pin/usage chain\n";
-        Ready(window,200);DWORD pinPid{};GetWindowThreadProcessId(pin,&pinPid);Handle retainedPin(OpenProcess(SYNCHRONIZE|PROCESS_QUERY_LIMITED_INFORMATION,FALSE,pinPid));RECT pinBefore{};GetWindowRect(pin,&pinBefore);std::cout<<"RUN six skins / three appearances / two languages in the real host\n";
-        for(int skin=0;skin<6;++skin)for(int theme=0;theme<3;++theme)for(int language=1;language<3;++language){Command(window,203);Choose(window,500,skin);Choose(window,501,theme);Choose(window,502,language);Shot(window,root/(L"host-theme-"+std::to_wstring(skin)+L"-"+std::to_wstring(theme)+L"-"+std::to_wstring(language)+L".png"));if(language==1){Command(window,200);Shot(window,root/(L"home-icons-"+std::to_wstring(skin)+L"-"+std::to_wstring(theme)+L".png"));Command(window,202);Shot(window,root/(L"my-icons-"+std::to_wstring(skin)+L"-"+std::to_wstring(theme)+L".png"));Command(window,201);Shot(window,root/(L"catalog-icons-"+std::to_wstring(skin)+L"-"+std::to_wstring(theme)+L".png"));}if(!IsWindow(pin)){DWORD exit{};GetExitCodeProcess(retainedPin.get(),&exit);std::cout<<"PIN_EXIT_CODE "<<exit<<std::endl;}Require(IsWindow(pin),"theme must retain pinned image window");RECT current{};GetWindowRect(pin,&current);Require(EqualRect(&pinBefore,&current),"theme must retain image geometry");}
-        Command(window,203);Choose(window,500,1);Choose(window,501,0);Choose(window,502,1);std::cout<<"PASS 30 host appearance/language combinations preserve the same live pin\n";
+        Ready(window,200);DWORD pinPid{};GetWindowThreadProcessId(pin,&pinPid);Handle retainedPin(OpenProcess(SYNCHRONIZE|PROCESS_QUERY_LIMITED_INFORMATION,FALSE,pinPid));RECT pinBefore{};GetWindowRect(pin,&pinBefore);std::cout<<"RUN three appearances / two languages in the real host\n";
+        for(int theme=0;theme<3;++theme)for(int language=1;language<3;++language){Command(window,203);Choose(window,501,theme);Choose(window,502,language);Shot(window,root/(L"host-theme-"+std::to_wstring(theme)+L"-"+std::to_wstring(language)+L".png"));if(language==1){Command(window,200);Shot(window,root/(L"home-icons-"+std::to_wstring(theme)+L".png"));Command(window,202);Shot(window,root/(L"my-icons-"+std::to_wstring(theme)+L".png"));Command(window,201);Shot(window,root/(L"catalog-icons-"+std::to_wstring(theme)+L".png"));}if(!IsWindow(pin)){DWORD exit{};GetExitCodeProcess(retainedPin.get(),&exit);std::cout<<"PIN_EXIT_CODE "<<exit<<std::endl;}Require(IsWindow(pin),"theme must retain pinned image window");RECT current{};GetWindowRect(pin,&current);Require(EqualRect(&pinBefore,&current),"theme must retain image geometry");}
+        Command(window,203);Choose(window,501,0);Choose(window,502,1);std::cout<<"PASS six host appearance/language combinations preserve the same live pin\n";
         Command(window,201);Shot(window,root/L"catalog.png");Command(window,271);Shot(window,root/L"catalog-page-2.png");Command(window,271);Shot(window,root/L"catalog-page-3.png");
         Ready(window,200);Command(window,211);Command(window,342);Ready(window,320);Command(window,320);auto reminder=Await(host->pid,ui::RecoveryWindowClass,true);Shot(reminder,root/L"close-reminder.png");PostMessageW(reminder,WM_KEYDOWN,VK_ESCAPE,0);Wait([&]{return !IsWindow(reminder);},"cancel close");Ready(window,320);Require(IsWindow(pin)&&PluginInstaller::Read(data,"official.pin")->enabled,"cancel preserves image and state");
         Command(window,320);reminder=Await(host->pid,ui::RecoveryWindowClass,true);Command(reminder,IDOK);Ready(window,320);Require(!PluginInstaller::Read(data,"official.pin")->enabled&&!IsWindow(pin),"confirmed disable");Wait([&]{return Children(host->pid).empty();},"all light app processes reclaimed");

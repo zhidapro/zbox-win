@@ -1,9 +1,28 @@
 // Business and hover live in the native light app. The host owns settings,
 // shortcuts and background startup through the common manifest/session contract.
 bool LayoutHoverEnabled(){auto values=ReadLightAppSettings(dataRoot,"official.layout");return values.contains("hoverEnabled")&&values.at("hoverEnabled")=="true";}
-void SyncBackgroundApps(){
-    for(const auto& id:installedIDs){auto state=PluginInstaller::Read(dataRoot,id);if(!state||!state->enabled)continue;auto manifest=PluginInstaller::Describe(dataRoot,id,WindowsHost);if(!manifest.background)continue;auto values=ReadLightAppSettings(dataRoot,id);auto flag=values.find(manifest.background->enabledSetting);if(id==inputsource::ID?!inputsource::Automatic(values):(flag==values.end()||flag->second!="true"))continue;
-        EnsureSession(id);RequireResult(supervisor->Call(id,manifest.background->action,{},false,5000));
+void SyncBackgroundApp(const std::string& id){
+    auto state=PluginInstaller::Read(dataRoot,id);
+    if(!state||!state->installed||!state->enabled)return;
+    auto manifest=PluginInstaller::Describe(dataRoot,id,WindowsHost);
+    if(!manifest.background)return;
+    auto values=ReadLightAppSettings(dataRoot,id);
+    auto flag=values.find(manifest.background->enabledSetting);
+    if(id==inputsource::ID?!inputsource::Automatic(values):(flag==values.end()||flag->second!="true"))return;
+    EnsureSession(id);
+    RequireResult(supervisor->Call(id,manifest.background->action,{},false,5000));
+}
+void SyncBackgroundApps(Result& result){
+    // One unavailable provider must not block startup or the other providers.
+    for(const auto& app:importedApps){
+        if(!app.background||!registeredApps.at(app.id).enabled)continue;
+        try{SyncBackgroundApp(app.id);}
+        catch(const std::exception&){
+            if(result.notice.empty())result.notice=context.english?
+                L"Could not start in the background: ":L"未能在后台启动以下应用，请检查设置：";
+            else result.notice+=L" / ";
+            result.notice+=UsageName(app.id);
+        }
     }
 }
 std::map<std::string,std::string> LayoutTarget(){

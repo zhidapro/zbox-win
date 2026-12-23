@@ -397,11 +397,11 @@ std::vector<std::string> PluginInstaller::InstalledIDs(const fs::path& root,std:
     for(auto& record:InstalledRecords(root,failures))ids.push_back(std::move(record.id));
     return ids;
 }
-std::vector<InstalledPlugin> PluginInstaller::InstalledRecords(const fs::path& root,std::map<std::string,std::string>* failures){
+std::vector<InstalledPlugin> PluginInstaller::InstalledRecords(const fs::path& root,std::map<std::string,std::string>* failures,const ManifestVisitor& visit){
     Context context(root);std::set<std::string> ids;std::vector<InstalledPlugin> result;
     for(const auto& item:fs::directory_iterator(IoPath(context.transactions)))ids.insert(Narrow(item.path().filename()));
     for(const auto& item:fs::directory_iterator(IoPath(context.plugins))){auto id=Narrow(item.path().filename());if(id!=".runs"&&id!=".transactions")ids.insert(id);}
-    for(const auto& id:ids){try{ID(id);if(Exists(context.transactions/Path(id))){RunGuard run(context,id,"running_update_requires_close");RecoverLocked(context,id);}auto path=context.plugins/Path(id);if(Exists(path)){auto state=ReadRecord(path,id).value;if(state.installed)result.push_back(std::move(state));}}catch(const InstallError& error){if(!failures)throw;(*failures)[id]=error.code;}}
+    for(const auto& id:ids){try{ID(id);if(Exists(context.transactions/Path(id))){RunGuard run(context,id,"running_update_requires_close");RecoverLocked(context,id);}auto path=context.plugins/Path(id);if(Exists(path)){auto state=ReadRecord(path,id,visit).value;if(state.installed)result.push_back(std::move(state));}}catch(const InstallError& error){if(!failures)throw;(*failures)[id]=error.code;}}
     return result;
 }
 
@@ -506,13 +506,14 @@ InstalledPlugin PluginInstaller::Install(const PreparedPlugin& prepared,const fs
     auto id=prepared.Manifest().id; ID(id); Context context(root); RunGuard run(context,id,"running_update_requires_close");RecoverLocked(context,id);
     auto current=context.plugins/Path(id);
     std::optional<Record> previous;if(Exists(current))previous=ReadRecord(current,id);
-    if(intent!=InstallIntent::Install&&(!previous||!previous->value.installed))Fail("not_installed");
+    if(intent==InstallIntent::InstallEnabled&&previous&&previous->value.installed)Fail("already_installed");
+    if(intent!=InstallIntent::Install&&intent!=InstallIntent::InstallEnabled&&(!previous||!previous->value.installed))Fail("not_installed");
     if(previous){
         if(previous->value.source!=prepared.Source())Fail("source_mismatch");
         if(previous->value.installed&&ComparePluginVersions(prepared.Manifest().version,previous->value.version)<=0)Fail("version_not_newer");
     }
     if(intent==InstallIntent::AutomaticUpdate&&prepared.Source()!=PackageSource::Bundled)Fail("automatic_requires_bundled");
-    InstalledPlugin result{id,prepared.Manifest().version,prepared.Sha256(),prepared.Source(),previous&&previous->value.installed?previous->value.enabled:false,true};
+    InstalledPlugin result{id,prepared.Manifest().version,prepared.Sha256(),prepared.Source(),previous&&previous->value.installed?previous->value.enabled:intent==InstallIntent::InstallEnabled,true};
     return ReplaceGeneration(context,result,[&](const fs::path& next){prepared.CopyForInstall(next,host);});
 }
 InstalledPlugin PluginInstaller::Uninstall(const fs::path& root,const std::string& id){

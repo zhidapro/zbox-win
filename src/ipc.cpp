@@ -49,6 +49,21 @@ Handle CreateServerPipe(const std::wstring& name) {
     LPWSTR sid{};
     Check(ConvertSidToStringSidW(reinterpret_cast<TOKEN_USER*>(info.data())->User.Sid, &sid), "User SID");
     auto sddl = L"D:P(A;;GA;;;" + std::wstring(sid) + L")"; LocalFree(sid);
+    // Restricted tokens must also pass the access check for this exact app
+    // container. Desktop processes retain the user-only ACL.
+    DWORD restricted{}, returned{};
+    Check(GetTokenInformation(token.get(), TokenIsAppContainer, &restricted, sizeof(restricted), &returned), "TokenIsAppContainer");
+    if (restricted) {
+        DWORD bytes{};
+        GetTokenInformation(token.get(), TokenAppContainerSid, nullptr, 0, &bytes);
+        std::vector<BYTE> details(bytes);
+        Check(GetTokenInformation(token.get(), TokenAppContainerSid, details.data(), bytes, &bytes), "TokenAppContainerSid");
+        auto container = reinterpret_cast<TOKEN_APPCONTAINER_INFORMATION*>(details.data())->TokenAppContainer;
+        LPWSTR text{};
+        Check(container && ConvertSidToStringSidW(container, &text), "AppContainer SID");
+        sddl += L"(A;;GRGW;;;" + std::wstring(text) + L")";
+        LocalFree(text);
+    }
     PSECURITY_DESCRIPTOR descriptor{};
     Check(ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl.c_str(), SDDL_REVISION_1, &descriptor, nullptr), "Pipe ACL");
     SECURITY_ATTRIBUTES security{sizeof(security), descriptor, FALSE};

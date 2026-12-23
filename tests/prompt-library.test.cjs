@@ -185,3 +185,31 @@ test('production bridge retries a failed large UTF-8 snapshot without committing
   assert.equal(transfers.size, 0);
   assert.ok(messages.every(message => Buffer.byteLength(JSON.stringify(message)) <= 65536));
 });
+
+test('large prompt filters combine scope, tags, and terms without changing stable ties', () => {
+  const items = Array.from({length: 503}, (_, i) => prompt({
+    title: 'Work ' + i, text: i % 3 === 0 ? '周报' : '月报', tags: i % 5 === 0 ? ['文案', 'AI'] : ['AI'],
+    starred: i % 2 === 0
+  }));
+  const picks = every => items.filter((_, i) => i % every === 0);
+  assert.deepEqual(lib.filter(items, {scope:'star', tags:['文案'], query:'work 周报 ai'}), picks(30));
+  assert.deepEqual(lib.filter(items, {query:'文案'}), picks(5));
+  assert.deepEqual(lib.filter(items, {query:'work'}), items);
+  assert.deepEqual(lib.filter(items, {query:'无结果'}), []);
+  assert.deepEqual(lib.filter(items, {query:'ai 文案'}), picks(5));
+  items[0].tags = ['AI'];
+  assert.deepEqual(lib.filter(items, {query:'文案'}), picks(5).slice(1));
+});
+
+test('external edits of identical length must still abort and preserve the new file', async () => {
+  const original = prompt({title:'before'});
+  const {store,storage} = fixture(JSON.stringify({...blank(),prompts:[original]}));
+  await store.load();
+  const replaced = storage.raw.replace('before', 'edited');
+  assert.equal(replaced.length, storage.raw.length);
+  storage.raw = replaced;
+  await assert.rejects(store.star(original.id), /changed/);
+  assert.equal(storage.raw, replaced);
+  assert.equal(storage.writes, 0);
+  assert.deepEqual(store.data.prompts, [original]);
+});

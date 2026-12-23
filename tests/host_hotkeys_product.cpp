@@ -54,6 +54,9 @@ int main(){try{
         std::map<std::string,WORD> before{{"a.good",Key('G')},{"b.occupied",Key('F')},{"z.good",Key('Z')}};
         auto result=keys->Reconcile(before);
         Require(result.registrationFailed&&keys->Action(100)=="a.good"&&keys->Action(102)=="z.good","one occupied key disabled other startup bindings");
+        Require(keys->IsActive("a.good",Key('G'))&&!keys->IsActive("b.occupied",Key('F'))&&
+                !keys->IsActive("a.good",Key('Z'))&&keys->IsActive("z.good",Key('Z')),
+                "home shortcuts must reflect the active action and key independently");
         auto next=before;next.emplace("switch",Key('K'));bool saved=false;
         result=keys->Apply(next,[&]{saved=true;return Commit::Committed;});Require(result.registrationFailed&&!saved,"regression fixture must reject full-map transaction");
         auto calls=fake.regCalls;result=keys->ApplyChanges(before,next,[&]{saved=true;return Commit::Committed;});

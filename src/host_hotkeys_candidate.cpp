@@ -79,6 +79,14 @@ bool HostHotkeys::ValidChanges(const std::map<std::string,WORD>& before,const st
     }
     return true;
 }
+bool HostHotkeys::IsActive(const std::string& action,WORD key)const noexcept{
+    if(!OnThread()||busy_||!key)return false;
+    for(std::size_t i=0;i<activeCount_;++i){
+        const auto& binding=active_[i];
+        if(binding.key==key&&!binding.blocked&&action==binding.action.data())return true;
+    }
+    return false;
+}
 Result HostHotkeys::ApplyChanges(const std::map<std::string,WORD>& before,const std::map<std::string,WORD>& desired,const std::function<Commit()>& commit){
     if(!OnThread())return WrongThread();if(busy_)return Busy();if(uncertain_)return Report(Commit::Unknown);
     if(!commit||!ValidChanges(before,desired))return Report(Commit::NotCommitted,true,ERROR_INVALID_PARAMETER);
@@ -86,8 +94,7 @@ Result HostHotkeys::ApplyChanges(const std::map<std::string,WORD>& before,const 
     // An unchanged binding that failed earlier is not part of this edit. Keep
     // successful bindings, but do not let an unrelated occupied key veto a save.
     for(auto& [id,key]:runtime){auto old=before.find(id);if(old==before.end()||old->second!=key)continue;
-        bool active=false;for(std::size_t i=0;i<activeCount_;++i)if(std::string_view(active_[i].action.data())==id&&active_[i].key==key&&!active_[i].blocked)active=true;
-        if(!active)key=0;
+        if(!IsActive(id,key))key=0;
     }
     return Apply(runtime,commit);
 }

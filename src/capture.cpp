@@ -92,9 +92,13 @@ static Image Capture(const GraphicsCaptureItem& item,HANDLE cancel,bool window=f
 Image CaptureMonitor(HMONITOR monitor) {
     return CaptureMonitor(monitor,nullptr);
 }
-Image CaptureMonitor(HMONITOR monitor,HANDLE cancel) {
+Image CaptureMonitor(HMONITOR monitor,HANDLE cancel) try {
     auto interop = get_activation_factory<GraphicsCaptureItem,IGraphicsCaptureItemInterop>(); GraphicsCaptureItem item{nullptr};
     check_hresult(interop->CreateForMonitor(monitor,guid_of<GraphicsCaptureItem>(),put_abi(item))); return Capture(item,cancel);
+}catch(const winrt::hresult_error& error){
+    // Keep permission failures inside the native request / reply boundary,
+    // including exceptions rethrown on the UI thread by a capture future.
+    throw std::runtime_error(winrt::to_string(error.message()));
 }
 struct MonitorRegionCapture::State {
     com_ptr<ID3D11Device> device;

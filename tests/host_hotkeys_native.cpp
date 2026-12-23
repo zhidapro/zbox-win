@@ -6,12 +6,24 @@
 
 using namespace zbox;
 void Require(bool value,const char* message){if(!value)throw std::runtime_error(message);}
+void ReportUnavailable(HWND window,BYTE key,DWORD error){
+    auto keys=std::make_unique<HostHotkeys>(window);
+    const WORD chord=MAKEWORD(key,HOTKEYF_CONTROL|HOTKEYF_ALT);
+    bool saved=false;
+    auto result=keys->Apply({{"fixture",chord}},[&]{saved=true;return HostHotkeyCommit::Committed;});
+    Require(result.registrationFailed&&result.registrationError==error&&result.failedKey==chord,
+            "native registration and host result disagree");
+    Require(!saved&&result.commit==HostHotkeyCommit::NotCommitted&&!result.pendingCount&&keys->Action(100).empty(),
+            "an unavailable shortcut must not be saved or dispatched");
+    std::cout<<"PASS rejected native shortcut was not saved or dispatched\n";
+    throw std::runtime_error("RegisterHotKey Ctrl+Alt+F"+std::to_string(key-VK_F1+1)+" (Win32 "+std::to_string(error)+")");
+}
 int main(){HWND window{};bool probeA=false,probeB=false;try{
     window=CreateWindowExW(0,L"STATIC",L"zBox hotkey transaction fixture",WS_POPUP,0,0,1,1,nullptr,nullptr,GetModuleHandleW(nullptr),nullptr);
     Require(window!=nullptr,"create hidden fixture window");
     constexpr UINT modifiers=MOD_CONTROL|MOD_ALT|MOD_NOREPEAT;
-    probeA=RegisterHotKey(window,1,modifiers,VK_F24)!=FALSE;Require(probeA,"Ctrl+Alt+F24 unavailable; no existing binding changed");
-    probeB=RegisterHotKey(window,2,modifiers,VK_F23)!=FALSE;Require(probeB,"Ctrl+Alt+F23 unavailable; no existing binding changed");
+    probeA=RegisterHotKey(window,1,modifiers,VK_F24)!=FALSE;if(!probeA)ReportUnavailable(window,VK_F24,GetLastError());
+    probeB=RegisterHotKey(window,2,modifiers,VK_F23)!=FALSE;if(!probeB)ReportUnavailable(window,VK_F23,GetLastError());
     Require(UnregisterHotKey(window,1)!=FALSE,"release F24 probe");probeA=false;
     Require(UnregisterHotKey(window,2)!=FALSE,"release F23 probe");probeB=false;
     {

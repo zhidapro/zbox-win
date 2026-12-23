@@ -54,3 +54,27 @@ test('input limits, all whitespace comparison and Unicode inline units', () => {
   const {inlineDiff}=require('../resources/web/diff/editors.js');
   assert.deepEqual(inlineDiff('a🙂z','a🙃z').map(v=>v.type), ['equal','delete','insert','equal']);
 });
+
+test('repeated suffixes retain independently mergeable insertions', () => {
+  for (const ignoreSpace of [false, true]) {
+    const right = ignoreSpace ? 'B\n A\nA ' : 'B\nA\nA';
+    const groups = groupChanges(diffLines('A', right, ignoreSpace));
+    assert.equal(groups.length, 2);
+    assert.equal(mergeChange('A', right, groups[0], 'right'), right.slice(2));
+  }
+});
+test('large comparisons keep original lines and merge boundaries in the worker', () => {
+  const left = Array.from({length: 600}, (_, i) => '  item ' + i);
+  const right = left.map((line, i) => i % 2 ? line.trim() : 'edit ' + i);
+  const args = [left.join('\n'), right.join('\n'), true];
+  const operations = diffLines(...args);
+  assert.deepEqual(operations.filter(op => op.left !== undefined).map(op => op.left), left);
+  assert.deepEqual(operations.filter(op => op.right !== undefined).map(op => op.right), right);
+  assert.equal(groupChanges(operations).length, 300);
+  let result;
+  const worker = {postMessage: message => {result = structuredClone(message);}};
+  const source = require('node:fs').readFileSync(require.resolve('../resources/web/diff/editors.js'), 'utf8');
+  require('node:vm').runInNewContext("globalThis.WorkerGlobalScope = Object;\n" + source, worker);
+  worker.onmessage({data: {kind: 'diff', args, id: 17}});
+  assert.deepEqual(result, {id: 17, value: operations});
+});
