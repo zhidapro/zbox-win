@@ -1,0 +1,5 @@
+# Keep the same static sources as the macOS SDK, including on autocrlf checkouts.
+Examples/** text=auto eol=lf
+Examples/**/*.png -text
+manifest-v3.schema.json text eol=lf
+toolbox.d.ts text eol=lf

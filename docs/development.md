@@ -35,7 +35,7 @@ pwsh -NoProfile -File .\scripts\verify-market.ps1 -BuildDirectory .\build-portab
 
 ## 本地市场
 
-未设置 `ZBOX_MARKET_SIGNING_KEY` 时，构建过程使用临时密钥签名。开发宿主从同级的 `Market/catalog.json`、`Market/packages/` 和 `Market/screenshots/` 读取目录、应用包和预览图。重新生成开发目录会更换密钥，须使用同一次构建的宿主和镜像。`Bundled/*.zhplugin` 是内部构建和测试的中间产物，不参与用户安装。
+未设置 `ZBOX_MARKET_SIGNING_KEY` 时，构建过程使用临时密钥签名。开发宿主从同级的 `Market/catalog.json`、`Market/packages/` 和 `Market/screenshots/` 读取目录、应用包和预览图。重新生成开发目录会更换密钥，须使用同一次构建的宿主和镜像。`Bundled/*.zbox` 供构建和测试使用，市场按版本分发同一份包。
 
 正式发布需要显式密钥，使用 `build.ps1 -RequireSigning` 和 `verify-market.ps1 -RequireSigning` 构建、验签。正式宿主只访问固定的 Windows 线上市场。密钥格式、复用上次发布文件和目录续签步骤见[市场分发](market-distribution.md)。
 
@@ -71,13 +71,19 @@ python tests/market_flow.py build-release
 
 ## 验证双端离线 Web 包
 
-在含 WebView2 的 Windows x64 交互桌面完成上述源码构建。将 Mac SDK 一次生成的两个示例原包放到当前目录，以下命令检查摘要，并在隔离目录验证安装、真实窗口启动、窗口复用、停用及卸载。
+在含 WebView2 的 Windows x64 交互桌面完成上述源码构建，使用 Python 3.10+。以下命令生成独立的 Windows [开发包](../SDK/README.md)、两个示例及校验清单。构建工具会拒绝已存在的输出目录，可用 `--output` 指定新目录。
 
 ```powershell
-Get-FileHash .\text-cleaner.zbox, .\drafts.zbox -Algorithm SHA256
-.\build-release\zbox-web-session-tests.exe .\text-cleaner.zbox .\drafts.zbox
+python scripts/build_web_sdk.py build-release
+$env:ZBOX_WEB_EXAMPLES = (Resolve-Path .\build-release\WebSDK).Path
+Get-FileHash "$env:ZBOX_WEB_EXAMPLES\*.zbox" -Algorithm SHA256
+python tests/web_offline_session.py build-release/zbox-web-session-tests.exe
+python tests/verify_cross_platform_web.py $env:ZBOX_WEB_EXAMPLES --build build-release
+python tests/market_flow.py build-release --import-only
 ```
 
-检测到 Python 后，CTest 的 `web-offline-session` 默认用独立的 v3 夹具做同样的回归。在运行 CTest 前指定 `$env:ZBOX_WEB_EXAMPLES = (Get-Location).Path` 可额外验收两个原始文件。执行结果中每个包的摘要应与 Mac 的 `shasum -a 256` 结果一致。
+CTest 的 `web-sdk` 检查独立版本范围、单平台拒绝、重打包稳定性和失败时原文件保留。`web-offline-session` 在真实 WebView2 中验证组合重音文件名、页面切换后读取设置和保存草稿，并实际安装、打开、重复唤起、停用和卸载两个示例。未设置 `ZBOX_WEB_EXAMPLES` 时使用本仓库示例生成测试包。该变量也可指向 Mac SDK 生成的两个原包所在目录。
+
+将同一份 `text-cleaner.zbox` 与 `drafts.zbox` 复制到另一端。Windows 的 `tests/verify_cross_platform_web.py` 需要 PowerShell 7 和交互式桌面。它核对示例内容，在独立验证宿主中确认导入、输入多行文本并核对整理结果，点击保存后读回中文草稿。Mac 上使用 zbox-mac 的 `python3 scripts/verify_cross_platform_web.py <目录>` 实测，检查两个宿主报告的 SHA-256 与原包完全一致。Windows 的 `--target macos` 检查声明的版本范围和通用资源约束，不能代替 WebKit 实机验证。
 
 另从「我的 → 本地导入」核对来源、权限和确认流程。打开文本整理，粘贴多行带空白的文字，检查整理、复制与切换主题。打开本地草稿，检查保存、关闭再打开、取消放弃修改、撤销授权、显式授权导出及系统保存面板。限制和字段见[轻应用开发](light-app-development.md#双端离线-web-轻应用)。

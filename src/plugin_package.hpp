@@ -40,6 +40,8 @@ public:
     // Explicit cleanup reports failure; destructor is best effort only.
     void Discard();
 };
+// Used by file selection, package preparation and the bundled update fast path.
+bool IsPluginPackagePath(const std::filesystem::path& path);
 // Streams the same archive bytes the installer hashes, without staging files.
 std::string PluginArchiveSha256(const std::filesystem::path& archive);
 // Prepares a bounded snapshot in a fresh private child of an existing trusted

@@ -18,8 +18,9 @@ void CheckOfflineServices(const fs::path& root){
         Require(bool(doc),"offline request JSON");
         return service.Call(method,yyjson_doc_get_root(doc.get()));
     };
-    auto reject=[&](const std::string& method,const std::string& json){
-        try{call(method,json);}catch(...){return;}
+    auto reject=[&](const std::string& method,const std::string& json,const std::string& code=""){
+        try{call(method,json);}
+        catch(const std::exception& error){Require(code.empty()||code==error.what(),"unexpected offline error code");return;}
         throw std::runtime_error("unsafe offline call accepted");
     };
     for(auto name:{"draft.txt","draft.md","数据.csv","a.tsv","a.log","a.JSON","a.PNG","photo.jpeg","photo.jpg","a.webp"})
@@ -33,8 +34,37 @@ void CheckOfflineServices(const fs::path& root){
     Require(call("storage.readText",key)==draft,"read full draft");
     reject("storage.writeText","{\"path\":\"drafts/current.txt\",\"text\":"+Quote(std::string(128*1024+1,'b'))+"}");
     Require(call("storage.readText",key)==draft,"oversize preserves existing draft");
-    reject("storage.readText",R"({"path":"drafts/../settings.json"})");
+    reject("storage.readText",R"({"path":"drafts/../settings.json"})","permission_denied");
     reject("storage.readText",R"({"path":"another/current.txt"})");
+    std::string longKey="drafts/.zbox-data/";
+    for(int i=0;i<10;++i)longKey+=std::string(94,'x')+"/";
+    longKey+=std::string(1024-longKey.size(),'v');
+    const auto request="{\"path\":"+Quote(longKey);
+    Require(call("storage.writeText",request+",\"text\":\"草稿\"}")=="true","1024-byte storage key");
+    Require(call("storage.readText",request+"}")==Quote("草稿"),"long key round trip");
+    reject("storage.writeText","{\"path\":"+Quote(longKey+"x")+",\"text\":\"bad\"}","permission_denied");
+    Require(call("storage.writeText",request+",\"text\":\"重写\"}")=="true","overwrite long key");
+    const auto quotaRoot=root/L"offline"/L"web-storage"/L"drafts";
+    const auto filler=IoPath(quotaRoot/L"filler");
+    std::ofstream(filler).close();
+    fs::resize_file(filler,32*1024*1024-128*1024-6);
+    Require(call("storage.writeText",request+",\"text\":\"临界\"}")=="true","replace long key at 32 MiB");
+    reject("storage.writeText",request+",\"text\":\"临界!\"}","quota_exceeded");
+    Require(call("storage.readText",request+"}")==Quote("临界"),"oversized update preserves old text");
+    fs::remove(filler);
+    // Use empty files to exercise the real item limit independently of bytes.
+    fs::remove_all(IoPath(quotaRoot/L".zbox-data",true));
+    for(int i=0;i<4094;++i){
+        std::ofstream file(IoPath(quotaRoot/std::to_wstring(i)));
+        Require(bool(file),"create storage quota fixture");
+    }
+    reject("storage.writeText",R"({"path":"drafts/next/new.txt","text":"too many"})","quota_exceeded");
+    Require(!fs::exists(IoPath(quotaRoot/L"next")),"rejected write created a directory");
+    Require(call("storage.writeText",R"({"path":"drafts/last.txt","text":"ok"})")=="true","item 4096 allowed");
+    reject("storage.writeText",R"({"path":"drafts/overflow.txt","text":"too many"})","quota_exceeded");
+    Require(call("storage.writeText",R"({"path":"drafts/last.txt","text":"again"})")=="true","overwrite at item limit");
+    Require(call("storage.readText",key)==draft,"quota rejection preserves draft");
+    fs::remove_all(IoPath(quotaRoot,true));
     reject("file.choose","{}");reject("file.write","{}");reject("archive.location","{}");
     auto token=call("transfer.begin",R"({"size":3})");
     call("transfer.append","{\"id\":"+token+",\"offset\":0,\"data\":\"YWJj\"}");

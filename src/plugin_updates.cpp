@@ -23,7 +23,8 @@ std::vector<BundledUpdateResult> UpdateInstalledBundles(const std::filesystem::p
         BundledUpdateResult result;result.id=item.id;
         try{
             auto installed=PluginInstaller::Inspect(root,item.id,[&](const InstalledPlugin& state,const std::string& bytes,const std::filesystem::path& current){
-                if(state.source==PackageSource::Bundled&&PluginArchiveSha256(item.archive)==state.sha256)
+                if(state.source==PackageSource::Bundled&&IsPluginPackagePath(item.archive)&&
+                   PluginArchiveSha256(item.archive)==state.sha256)
                     result.currentManifest=ReadPluginManifest(bytes,host,state.source,current);
             });
             if(!installed&&item.installIfNew){

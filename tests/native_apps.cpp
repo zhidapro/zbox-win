@@ -23,7 +23,7 @@ int wmain(int argc,wchar_t** argv){
         if(pinCloseFixture){
             const std::string id="official.pin";
             const auto data=root/L"data";
-            auto package=PreparePluginPackage(ExeDirectory()/L"Bundled"/L"official.pin.zhplugin",root/L"staging",WindowsHost,PackageSource::Bundled);
+            auto package=PreparePluginPackage(ExeDirectory()/L"Bundled"/L"official.pin.zbox",root/L"staging",WindowsHost,PackageSource::Bundled);
             PluginInstaller::Install(package,data,WindowsHost,InstallIntent::Install);
             PluginInstaller::SetEnabled(data,id,true);
             const auto image=root/L"pin.png";

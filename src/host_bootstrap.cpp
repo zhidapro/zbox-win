@@ -3,7 +3,7 @@ namespace zbox {
 std::vector<BundledUpdate> WindowsBundles(){
     std::vector<BundledUpdate> result;
     const auto add=[&](const char* id,bool introduce=false){
-        result.push_back({id,ExeDirectory()/L"Bundled"/(Wide(id)+L".zhplugin"),introduce});
+        result.push_back({id,ExeDirectory()/L"Bundled"/(Wide(id)+L".zbox"),introduce});
     };
     add("official.colorpicker");
     add("official.recording");

@@ -44,7 +44,7 @@ bool PrepareFixture(const std::wstring& input){
     if(!Directory(data.wstring())||!Directory(staging.wstring())||!Directory(decoy.wstring())||GetFileAttributesW(alias.c_str())!=INVALID_FILE_ATTRIBUTES)return false;
     try{
         zbox::HostCompatibility host{"0.1.0","windows-x86_64",1};
-        auto package=zbox::PreparePluginPackage(root/L"synthetic.zhplugin",staging,host,zbox::PackageSource::LocalImport);
+        auto package=zbox::PreparePluginPackage(root/L"synthetic.zbox",staging,host,zbox::PackageSource::LocalImport);
         zbox::PluginInstaller::Install(package,data,host,zbox::InstallIntent::Install);
         zbox::PluginInstaller::SetEnabled(data,"example.synthetic-web",true);
         installedLease=std::make_unique<zbox::InstalledPluginLease>(zbox::PluginInstaller::AcquireForRun(data,"example.synthetic-web",host));

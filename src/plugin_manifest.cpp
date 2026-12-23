@@ -157,7 +157,7 @@ std::filesystem::path SafePath(const std::string& text, const std::string& field
     while(start<=wide.size()) {
         auto end=wide.find(L'/',start); if(end==std::wstring::npos) end=wide.size();
         auto part=wide.substr(start,end-start);
-        if(part.empty()||part==L"."||part==L".."||part.back()==L' '||part.back()==L'.') Fail("unsafe_path",field);
+        if(part.empty()||part.size()>255||part==L"."||part==L".."||part.back()==L' '||part.back()==L'.') Fail("unsafe_path",field);
         auto base=part.substr(0,part.find(L'.'));
         while(!base.empty()&&(base.back()==L' '||base.back()==L'.')) base.pop_back();
         for(auto& c:base) if(c>=L'a'&&c<=L'z') c-=L'a'-L'A';
@@ -242,7 +242,9 @@ void OfflineVersions(Value* object,const HostCompatibility& host,PluginManifest&
     };
     auto defaults=readRange(object,"$");
     m.platforms=Strings(yyjson_obj_get(object,"platforms"),"$.platforms");
-    if(host.platform!="windows-x86_64")Fail("unsupported_host_platform","host.platform");
+    // The SDK can check either v3 target. Local installation always supplies
+    // WindowsHost, never a platform chosen by the package.
+    if(host.platform!="windows-x86_64"&&host.platform!="macos")Fail("unsupported_host_platform","host.platform");
     if(std::find(m.platforms.begin(),m.platforms.end(),host.platform)==m.platforms.end())Fail("incompatible_platform","$.platforms");
     auto overrides=yyjson_obj_get(object,"platformVersions");
     if(overrides){
@@ -447,6 +449,7 @@ PluginManifest ReadPluginManifest(std::string_view json, const HostCompatibility
     m.hostProtocol=Integer(yyjson_obj_get(object,"hostProtocol"),"$.hostProtocol");
     if(host.protocol!=1||m.hostProtocol!=host.protocol) Fail("incompatible_protocol","$.hostProtocol");
     if(offline){
+        SafePath(m.id,"$.id");
         OfflineVersions(object,host,m);
         auto publisher=yyjson_obj_get(object,"publisher");
         Fields(publisher,"$.publisher",{"name"});

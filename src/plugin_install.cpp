@@ -116,16 +116,28 @@ using Inventory=std::map<std::string,Node>;
 // The payload still has the original package limits. Keep metadata bounds separate.
 constexpr uint64_t GenerationLimit=PluginExpandedLimit+RecordLimit+2*PluginArchiveLimit;
 constexpr uint32_t GenerationEntries=PluginEntryLimit+6;
+enum class InventoryRoot { Generation, Payload };
+void CheckInventoryPath(const std::string& path,InventoryRoot scope,const char* field){
+    if(path.empty())return;
+    // Only the installer-owned prefix is outside the package's 1024-byte
+    // limit. A directory called "current" inside the archive still counts.
+    constexpr std::string_view prefix="current/";
+    if(scope==InventoryRoot::Generation&&path.starts_with(prefix))
+        ValidatePluginRelativePath(path.substr(prefix.size()),field);
+    else ValidatePluginRelativePath(path,field);
+}
 struct Tree {
     fs::path root;
     Inventory nodes;
     std::map<std::string,Handle> handles;
     uint64_t bytes=0;
     bool removable,pinned;
-    explicit Tree(const fs::path& path,bool remove=true,bool pin=false):root(path),removable(remove),pinned(pin) { if(Exists(root)) Scan(""); }
+    InventoryRoot scope;
+    explicit Tree(const fs::path& path,bool remove=true,bool pin=false,InventoryRoot base=InventoryRoot::Generation)
+        :root(path),removable(remove),pinned(pin),scope(base) { if(Exists(root)) Scan(""); }
     void Scan(const std::string& relative) {
         if(nodes.size()>=GenerationEntries) Fail("tree_budget");
-        if(!relative.empty()) ValidatePluginRelativePath(relative,"install.path");
+        CheckInventoryPath(relative,scope,"install.path");
         auto path=relative.empty()?root:root/Path(relative); auto h=Open(path,removable,false,!pinned); auto info=Info(h.get());
         Node node{relative,Identity(info),"",(info.dwFileAttributes&FILE_ATTRIBUTE_DIRECTORY)!=0,(uint64_t(info.nFileSizeHigh)<<32)|info.nFileSizeLow};
         if(node.directory) node.size=0;
@@ -156,7 +168,7 @@ Inventory Decode(yyjson_val* array,bool directoryRoot=true,bool payload=false) {
     yyjson_arr_foreach(array,index,max,item) {
         Keys(item,{"path","identity","directory","size","sha256"});
         Node n{Text(item,"path"),Text(item,"identity"),Text(item,"sha256"),Bool(item,"directory"),0};
-        if(!n.path.empty()) ValidatePluginRelativePath(n.path,"journal.path");
+        CheckInventoryPath(n.path,payload?InventoryRoot::Payload:InventoryRoot::Generation,"journal.path");
         auto size=yyjson_obj_get(item,"size"); if(!yyjson_is_uint(size)) Fail("metadata_type"); n.size=yyjson_get_uint(size);
         if(n.size>budget||total>budget-n.size) Fail("inventory_budget"); total+=n.size;
         if(n.identity.empty()||n.identity.size()>40||n.identity.find_first_not_of("0123456789:")!=std::string::npos||
@@ -181,11 +193,19 @@ void CheckGrants(const std::vector<std::string>& grants,yyjson_val* manifest){
     for(const auto& name:grants)if(!available.erase(name))Fail("invalid_grants");
 }
 void ReadOffline(InstalledPlugin& r,yyjson_val* offline){
-    Keys(offline,{"grants","dataVersion","highestVersion","previousVersion","previousSha256"});
+    const bool hasHighestHash=yyjson_obj_get(offline,"highestSha256")!=nullptr;
+    if(hasHighestHash)Keys(offline,{"grants","dataVersion","highestVersion","highestSha256","previousVersion","previousSha256"});
+    else Keys(offline,{"grants","dataVersion","highestVersion","previousVersion","previousSha256"});
     if(r.source!=PackageSource::LocalImport)Fail("record_source");
     r.previousVersion=Text(offline,"previousVersion");r.previousSha256=Text(offline,"previousSha256");
     r.highestVersion=Text(offline,"highestVersion");
     if(ComparePluginVersions(r.highestVersion,r.version)<0)Fail("record_version");
+    // Older receipts stored only the maximum version. Never infer the hash
+    // of a different version from the current package after a rollback.
+    if(hasHighestHash){
+        r.highestSha256=Text(offline,"highestSha256");
+        if(!ValidHash(r.highestSha256)||(r.highestVersion==r.version&&r.highestSha256!=r.sha256))Fail("record_hash");
+    }else if(r.highestVersion==r.version)r.highestSha256=r.sha256;
     if(!r.previousVersion.empty()){
         if(!r.installed||!ValidHash(r.previousSha256)||ComparePluginVersions(r.previousVersion,r.version)>=0)Fail("record_version");
     }else if(!r.previousSha256.empty())Fail("record_hash");
@@ -200,7 +220,8 @@ void ReadOffline(InstalledPlugin& r,yyjson_val* offline){
         r.grants.emplace_back(yyjson_get_str(entry),yyjson_get_len(entry));
     }
 }
-Record ReadRecord(const fs::path& generation,const std::string& id,const PluginInstaller::ManifestVisitor& visit={}) {
+Record ReadRecord(const fs::path& generation,const std::string& id,const PluginInstaller::ManifestVisitor& visit={},
+                  const PreparedPlugin* original=nullptr) {
     auto generationLock=Open(generation,false,true);
     if(!(Info(generationLock.get()).dwFileAttributes&FILE_ATTRIBUTE_DIRECTORY)) Fail("invalid_generation");
     auto registration=Open(generation/L"record.json",false,false,!visit);
@@ -217,6 +238,9 @@ Record ReadRecord(const fs::path& generation,const std::string& id,const PluginI
     r.enabled=Bool(root,"enabled"); r.installed=Bool(root,"installed"); record.files=Decode(yyjson_obj_get(root,"files"),true,true);
     if(offline)ReadOffline(r,offline);
     if(r.installed==record.files.empty()||(!r.installed&&r.enabled)) Fail("record_state");
+    const bool exact=original&&offline&&r.installed&&
+        original->Manifest().schemaVersion==3&&original->Manifest().id==id&&original->Manifest().version==r.version&&
+        original->Manifest().dataVersion==r.dataVersion&&original->Sha256()==r.sha256;
     bool activeArchive=false,previousArchive=false;
     for(const auto& item:fs::directory_iterator(IoPath(generation))){
         auto name=item.path().filename();
@@ -226,8 +250,9 @@ Record ReadRecord(const fs::path& generation,const std::string& id,const PluginI
                 auto file=Open(generation/name,false,true);
                 const auto info=Info(file.get());
                 if((info.dwFileAttributes&FILE_ATTRIBUTE_DIRECTORY)||info.nFileSizeHigh||
-                   !info.nFileSizeLow||info.nFileSizeLow>PluginArchiveLimit)Fail("invalid_archive");
-                if(name==L"active.zbox")activeArchive=true;
+                   info.nFileSizeLow>PluginArchiveLimit)Fail("invalid_archive");
+                if(!info.nFileSizeLow&&!(exact&&name==L"active.zbox"))Fail("invalid_archive");
+                if(name==L"active.zbox")activeArchive=info.nFileSizeLow!=0;
                 else previousArchive=true;
                 continue;
             }
@@ -239,7 +264,29 @@ Record ReadRecord(const fs::path& generation,const std::string& id,const PluginI
     // offer or promote an absent archive. The hash is checked before use.
     if(!activeArchive)r.opened=false;
     if(!previousArchive){r.previousVersion.clear();r.previousSha256.clear();}
-    Tree current(generation/L"current",false,static_cast<bool>(visit)); current.Check(record.files);
+    Tree current(generation/L"current",false,static_cast<bool>(visit),InventoryRoot::Payload);
+    if(exact){
+        // Only explicit reimport of identical v3 bytes can repair missing or
+        // damaged files. Unknown entries, special files and links still fail.
+        r.needsRepair=!activeArchive||PluginArchiveSha256(generation/L"active.zbox")!=r.sha256||
+            current.nodes.size()!=record.files.size();
+        for(const auto& [path,node]:current.nodes){
+            auto expected=record.files.find(path);
+            if(expected==record.files.end()||expected->second.directory!=node.directory)Fail("unknown_content");
+            const auto& saved=expected->second;
+            if(saved.identity!=node.identity||saved.size!=node.size||saved.sha!=node.sha)r.needsRepair=true;
+        }
+        if(r.needsRepair){
+            const auto& app=original->Manifest();
+            std::set<std::string> available(app.capabilities.begin(),app.capabilities.end());
+            for(const auto& grant:r.grants)if(!available.erase(grant))Fail("invalid_grants");
+            r.runtime=app.runtime;
+            r.storageDirectories=app.web->storageDirectories;
+            record.files=std::move(current.nodes);
+            return record;
+        }
+    }
+    current.Check(record.files);
     if(r.installed) {
         auto found=current.handles.find("manifest.json"); if(found==current.handles.end()) Fail("record_manifest_mismatch");
         auto bytes=ReadBytes(found->second.get(),65536);
@@ -269,6 +316,7 @@ std::string EncodeRecord(const InstalledPlugin& r,const Inventory& files) {
     std::string extra;
     if(r.dataVersion){
         extra=",\"offline\":{\"dataVersion\":"+std::to_string(r.dataVersion)+",\"highestVersion\":"+Quote(r.highestVersion)+
+              (r.highestVersion==r.version||r.highestSha256.empty()?"":",\"highestSha256\":"+Quote(r.highestSha256))+
               ",\"previousVersion\":"+Quote(r.previousVersion)+",\"previousSha256\":"+Quote(r.previousSha256)+",\"grants\":[";
         for(size_t i=0;i<r.grants.size();++i){if(i)extra+=',';extra+=Quote(r.grants[i]);}
         extra+="]}";
@@ -514,7 +562,7 @@ InstalledPlugin SetStateLocked(Context& context,const std::string& id,std::optio
     auto generation=Open(current,false,true);auto record=ReadRecord(current,id);
     if(!record.value.installed)Fail("not_installed");
     if(enabled&&record.value.enabled==*enabled)return record.value;
-    Tree payload(current/L"current",false,true);payload.Check(record.files);
+    Tree payload(current/L"current",false,true,InventoryRoot::Payload);payload.Check(record.files);
     if(grants){
         if(!record.value.dataVersion)Fail("invalid_grants");
         Json manifest(ReadBytes(payload.handles.at("manifest.json").get(),65536));
@@ -579,16 +627,20 @@ InstalledPlugin InstalledPluginLease::DisableAfterStop() {
     return SetStateLocked(context,state_->manifest.id,false);
 }
 namespace {
-InstalledPlugin ReplaceGeneration(Context& context,const InstalledPlugin& result,const std::function<void(const fs::path&)>& prepare) {
+InstalledPlugin ReplaceGeneration(Context& context,const InstalledPlugin& result,const std::function<void(const fs::path&)>& prepare,
+                                  const Inventory* repairPayload=nullptr) {
     const auto& id=result.id;
     auto current=context.plugins/Path(id),tx=context.transactions/Path(id);
     Inventory next,old; if(Exists(current)){Tree tree(current);old=tree.nodes;}
+    // Do not discard files introduced between checking a damaged generation
+    // and taking ownership of it. Later changes are caught by Move().
+    if(repairPayload)Tree(current/L"current",false,false,InventoryRoot::Payload).Check(*repairPayload);
     if(!CreateDirectoryW(IoPath(tx).c_str(),nullptr)) Fail("transaction_exists");
     bool journalReady=false,committed=false;
     try {
         Point("before_copy"); prepare(tx/L"next");
         { Tree tree(tx/L"next");next=tree.nodes; } Point("copied");
-        Inventory files; { Tree tree(tx/L"next"/L"current"); files=tree.nodes; }
+        Inventory files; { Tree tree(tx/L"next"/L"current",true,false,InventoryRoot::Payload); files=tree.nodes; }
         auto record=EncodeRecord(result,files); if(record.size()>RecordLimit) Fail("metadata_size");
         auto addFile=[&](const std::string& name,const std::string& bytes,const char* point){
             auto path=tx/L"next"/Path(name);
@@ -632,6 +684,47 @@ InstalledPlugin ReplaceGeneration(Context& context,const InstalledPlugin& result
         std::rethrow_exception(original);
     }
 }
+// Preview and commit must use the same downgrade and archive-identity checks.
+void CheckSuccessor(const InstalledPlugin& old,const PreparedPlugin& prepared,PackageSource source,InstallIntent intent){
+    const auto& app=prepared.Manifest();
+    if(old.source!=source)Fail("source_mismatch");
+    if(old.installed&&app.schemaVersion==3){
+        if(old.runtime!="web")Fail("source_mismatch");
+        if(!old.dataVersion&&app.dataVersion!=1)Fail("incompatible_data_version");
+    }
+    if(old.dataVersion&&(app.schemaVersion!=3||old.dataVersion!=app.dataVersion))Fail("incompatible_data_version");
+    if(intent==InstallIntent::Repair){
+        if(!old.needsRepair)Fail("repair_unavailable");
+        return;
+    }
+    if(intent==InstallIntent::Rollback){
+        if(app.schemaVersion!=3||app.version!=old.previousVersion||prepared.Sha256()!=old.previousSha256)
+            Fail("rollback_unavailable");
+        return;
+    }
+    if(old.dataVersion){
+        // After recovery only the exact archive previously seen at the
+        // highest version may be installed without incrementing its version.
+        if(old.installed&&app.version==old.version)
+            Fail(prepared.Sha256()==old.sha256?"same_package":"version_conflict");
+        const auto order=ComparePluginVersions(app.version,old.highestVersion);
+        if(order<0)Fail("version_not_newer");
+        if(order==0&&prepared.Sha256()!=old.highestSha256)Fail("version_conflict");
+    }else if(old.installed&&ComparePluginVersions(app.version,old.version)<=0)Fail("version_not_newer");
+}
+}
+std::optional<InstalledPlugin> PluginInstaller::ReviewLocal(const fs::path& root,const PreparedPlugin& prepared,bool rollback){
+    if(prepared.Source()!=PackageSource::LocalImport)Fail("source_mismatch");
+    const auto& id=prepared.Manifest().id;
+    ID(id);Context context(root);
+    if(Exists(context.transactions/Path(id))){RunGuard run(context,id,"running_update_requires_close");RecoverLocked(context,id);}
+    auto path=context.plugins/Path(id);
+    if(!Exists(path))return {};
+    auto old=ReadRecord(path,id,{},rollback?nullptr:&prepared).value;
+    if(!old.dataVersion&&old.installed&&!rollback&&old.version==prepared.Manifest().version)
+        Fail(prepared.Sha256()==old.sha256?"same_package":"version_conflict");
+    CheckSuccessor(old,prepared,prepared.Source(),rollback?InstallIntent::Rollback:old.needsRepair?InstallIntent::Repair:InstallIntent::Update);
+    return old;
 }
 std::vector<std::string> PluginInstaller::OfflineGrants(const PluginManifest& app,const InstalledPlugin* previous){
     std::vector<std::string> grants;
@@ -653,28 +746,12 @@ InstalledPlugin PluginInstaller::Install(const PreparedPlugin& prepared,const fs
     if(running) Fail("running_update_requires_close");
     auto id=prepared.Manifest().id; ID(id); Context context(root); RunGuard run(context,id,"running_update_requires_close");RecoverLocked(context,id);
     auto current=context.plugins/Path(id);
-    std::optional<Record> previous;if(Exists(current))previous=ReadRecord(current,id);
+    const bool repair=intent==InstallIntent::Repair;
+    if(repair&&prepared.Source()!=PackageSource::LocalImport)Fail("source_mismatch");
+    std::optional<Record> previous;if(Exists(current))previous=ReadRecord(current,id,{},repair?&prepared:nullptr);
     if(intent==InstallIntent::InstallEnabled&&previous&&previous->value.installed)Fail("already_installed");
     if(intent!=InstallIntent::Install&&intent!=InstallIntent::InstallEnabled&&(!previous||!previous->value.installed))Fail("not_installed");
-    if(previous){
-        if(previous->value.source!=prepared.Source())Fail("source_mismatch");
-        const auto& old=previous->value;
-        const auto& app=prepared.Manifest();
-        if(old.installed&&app.schemaVersion==3){
-            if(old.runtime!="web")Fail("source_mismatch");
-            if(!old.dataVersion&&app.dataVersion!=1)Fail("incompatible_data_version");
-        }
-        if(intent==InstallIntent::Rollback){
-            if(app.schemaVersion!=3||app.version!=old.previousVersion||prepared.Sha256()!=old.previousSha256)
-                Fail("rollback_unavailable");
-        }else if(old.installed&&ComparePluginVersions(app.version,old.highestVersion.empty()?old.version:old.highestVersion)<=0)
-            Fail("version_not_newer");
-        if(old.dataVersion&&(app.schemaVersion!=3||old.dataVersion!=app.dataVersion))Fail("incompatible_data_version");
-        if(old.dataVersion&&!old.installed){
-            auto order=ComparePluginVersions(app.version,old.highestVersion);
-            if(order<=0&&prepared.Sha256()!=old.sha256)Fail("version_not_newer");
-        }
-    }
+    if(previous)CheckSuccessor(previous->value,prepared,prepared.Source(),intent);
     if(intent==InstallIntent::AutomaticUpdate&&prepared.Source()!=PackageSource::Bundled)Fail("automatic_requires_bundled");
     InstalledPlugin result{id,prepared.Manifest().version,prepared.Sha256(),prepared.Source(),previous&&previous->value.installed?previous->value.enabled:intent==InstallIntent::InstallEnabled,true};
     result.runtime=prepared.Manifest().runtime;
@@ -683,21 +760,25 @@ InstalledPlugin PluginInstaller::Install(const PreparedPlugin& prepared,const fs
         result.dataVersion=prepared.Manifest().dataVersion;
         result.highestVersion=result.version;
         const auto* old=previous?&previous->value:nullptr;
-        if(old&&old->dataVersion&&ComparePluginVersions(result.version,old->highestVersion)<0)
+        result.highestSha256=result.sha256;
+        if(old&&old->dataVersion&&ComparePluginVersions(result.version,old->highestVersion)<0){
             result.highestVersion=old->highestVersion;
+            result.highestSha256=old->highestSha256;
+        }
         result.storageDirectories=prepared.Manifest().web->storageDirectories;
-        result.grants=OfflineGrants(prepared.Manifest(),old);
-        result.opened=intent==InstallIntent::Rollback;
+        result.grants=repair?old->grants:OfflineGrants(prepared.Manifest(),old);
+        result.opened=intent==InstallIntent::Rollback||(repair&&old->opened);
         if(old&&old->installed&&old->dataVersion&&intent!=InstallIntent::Rollback){
             // Keep the last known working version across multiple untried updates.
-            result.previousVersion=old->opened?old->version:old->previousVersion;
-            result.previousSha256=old->opened?old->sha256:old->previousSha256;
-            checkpoint=current/(old->opened?L"active.zbox":L"previous.zbox");
+            const bool promote=old->opened&&!repair;
+            result.previousVersion=promote?old->version:old->previousVersion;
+            result.previousSha256=promote?old->sha256:old->previousSha256;
+            checkpoint=current/(promote?L"active.zbox":L"previous.zbox");
         }
     }
     return ReplaceGeneration(context,result,[&](const fs::path& next){
         prepared.CopyForInstall(next,host,checkpoint,result.previousSha256);
-    });
+    },repair?&previous->files:nullptr);
 }
 InstalledPlugin PluginInstaller::Uninstall(const fs::path& root,const std::string& id){
     ID(id);Context context(root);RunGuard run(context,id,"running_uninstall_requires_close");RecoverLocked(context,id);

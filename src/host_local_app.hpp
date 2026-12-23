@@ -10,6 +10,7 @@ enum Command {
     Update, Restore, Versions, Reveal, Clear, Export, Grant=35100, Field=35200, Save=35300
 };
 inline bool Offline(const PluginManifest& app){return app.schemaVersion==3 && app.runtime=="web";}
+inline bool Imported(const std::string& id){return !id.starts_with("official.")&&!id.starts_with("dev.");}
 inline const PluginManifest::WebLocale& Locale(const PluginManifest& app,bool english){
     static const PluginManifest::WebLocale none;
     auto found=app.locales.find(english?"en":"zh-CN");
@@ -22,6 +23,20 @@ inline std::string Name(const PluginManifest& app,bool english){
 inline std::string Summary(const PluginManifest& app,bool english){
     const auto& summary=Locale(app,english).summary;
     return summary.empty()?app.summary.value_or(""):summary;
+}
+// The same package remains discoverable after the host language changes.
+inline std::string SearchTerms(const PluginManifest& app){
+    std::string terms=app.id+"\n"+app.name+"\n"+app.summary.value_or("")+"\n"+app.publisher+"\n本地导入\nLocal import";
+    for(bool en:{false,true}){
+        const auto& locale=Locale(app,en);
+        terms+="\n"+locale.name+"\n"+locale.summary;
+    }
+    return terms;
+}
+inline std::string ActionTitle(const PluginManifest& app,const PluginAction& action,bool english){
+    const auto& titles=Locale(app,english).actions;
+    if(auto it=titles.find(action.id);it!=titles.end())return it->second;
+    return english&&action.id=="open"&&action.title=="打开"?"Open":action.title;
 }
 inline std::string Purpose(const PluginManifest& app,const std::string& key,bool english){
     const auto& translated=Locale(app,english).purposes;
@@ -45,12 +60,19 @@ inline std::string Grants(const PluginManifest& app,const std::vector<std::strin
     return result;
 }
 struct Changes {std::vector<std::string> added,kept,removed;};
-inline Changes Compare(const PluginManifest& old,const PluginManifest& next){
+inline Changes CompareLists(const std::vector<std::string>& old,const std::vector<std::string>& next){
     Changes changes;
-    for(const auto& key:next.capabilities)
-        (Contains(old.capabilities,key)?changes.kept:changes.added).push_back(key);
-    for(const auto& key:old.capabilities)
-        if(!Contains(next.capabilities,key))changes.removed.push_back(key);
+    for(const auto& key:next)
+        (Contains(old,key)?changes.kept:changes.added).push_back(key);
+    for(const auto& key:old)
+        if(!Contains(next,key))changes.removed.push_back(key);
     return changes;
+}
+inline Changes Compare(const PluginManifest& old,const PluginManifest& next){
+    return CompareLists(old.capabilities,next.capabilities);
+}
+inline Changes CompareFolders(const PluginManifest& old,const PluginManifest& next){
+    static const std::vector<std::string> none;
+    return CompareLists(old.web?old.web->storageDirectories:none,next.web?next.web->storageDirectories:none);
 }
 }

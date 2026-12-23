@@ -39,6 +39,7 @@ void PaintLocalIcon(HDC dc){
 }
 std::wstring LocalPageTitle(){
     if(!localReview||!localReview->package||!localReview->error.empty())return SettingsText(L"检查轻应用包",L"Check light app");
+    if(localReview->repair)return SettingsText(L"修复轻应用",L"Repair light app");
     if(localReview->reinstall)return SettingsText(L"重装轻应用",L"Reinstall light app");
     if(localReview->rollback)return SettingsText(L"恢复上一版本",L"Restore previous version");
     return AppInstalled(localReview->package->Manifest().id)?SettingsText(L"更新轻应用",L"Update light app"):SettingsText(L"导入轻应用",L"Import light app");
@@ -87,7 +88,8 @@ void BuildLocalPage(int height){
     const auto* app=preview?(review&&review->package?&review->package->Manifest():nullptr):LocalManifest(localDetailID);
     const auto right=contentRight,footer=height-51;
     const auto t=SettingsText;
-    Add(localApp::Back,preview?L"":t(L"返回我的",L"Back to My apps").c_str(),PageInset,23,preview?30:164,32);
+    const auto back=detailOrigin==Discover?t(L"返回发现",L"Back to Discover"):detailOrigin==Home?t(L"返回首页",L"Back to Home"):t(L"返回我的",L"Back to My apps");
+    Add(localApp::Back,preview?L"":back.c_str(),PageInset,23,preview?30:164,32);
     StartMarketPane(preview?LocalPageTitle():t(L"轻应用详情",L"Light app details"),PageInset,76,right-PageInset,height-143);
     const int w=paneWidth;
     if(preview&&review){
@@ -98,7 +100,7 @@ void BuildLocalPage(int height){
             FinishMarketPane(paneHeight);
             return;
         }
-        const auto next=failed?t(L"重新选择",L"Choose again"):review->rollback?t(L"继续恢复",L"Restore"):
+        const auto next=failed?t(L"重新选择",L"Choose again"):review->repair?t(L"继续修复",L"Repair"):review->rollback?t(L"继续恢复",L"Restore"):
             review->reinstall?t(L"继续重装",L"Reinstall"):app&&AppInstalled(app->id)?t(L"继续更新",L"Continue update"):t(L"继续导入",L"Continue import");
         if(!failed&&!review->rollback)Add(localApp::Choose,t(L"重新选择",L"Choose again").c_str(),right-144,24,144,34);
         if(!failed||!review->rollback)Add(failed?localApp::Choose:localApp::Continue,next.c_str(),right-158,footer,158,36);
@@ -118,7 +120,7 @@ void BuildLocalPage(int height){
     }
     const auto& m=*app;
     const auto* old=preview?LocalManifest(m.id):nullptr;
-    const bool updating=preview&&AppInstalled(m.id);
+    const bool updating=preview&&!review->repair&&AppInstalled(m.id);
     const bool enabled=AppInstalled(m.id)&&registeredApps.at(m.id).enabled;
     const auto name=Wide(localApp::Name(m,context.english));
     int y=0;
@@ -180,19 +182,29 @@ void BuildLocalPage(int height){
         y+=h+6;
     };
     if(!preview&&!localReceipt.empty())banner(localReceipt,false);
-    if(preview&&review->reinstall)
+    if(preview&&review->repair)
+        banner(t(L"轻应用文件缺失或损坏。将使用同版本原包修复，保留本机数据、启停状态和已有授权。",L"Some files are missing or damaged. Repair with the original archive to keep your data, enabled status and existing permissions."),true);
+    else if(preview&&review->reinstall)
         banner(t(L"本机保留了同一 ID 的轻应用数据。重装后可沿用这些数据和设置，请先核对来源。",L"Reinstalling allows access to retained data and settings for this ID. Verify the source first."),true);
     if(updating){
         if(!review->rollback)banner(t(L"无法确认此文件是否来自原作者。更新前请核对文件来源。",L"The original publisher cannot be verified. Check the source before updating."),true);
         if(old&&old->publisher!=m.publisher)
             banner(t(L"开发者名称已更改 · ",L"Publisher name changed · ")+Wide(old->publisher)+L" → "+Wide(m.publisher),true);
         heading(t(L"权限变化",L"Permission changes"));
-        auto changes=localApp::Compare(old?*old:PluginManifest{},m);
-        auto diff=[&](const std::wstring& category,const std::vector<std::string>& list,const PluginManifest& manifest){
+        const PluginManifest empty;
+        const auto& original=old?*old:empty;
+        const auto changes=localApp::Compare(original,m);
+        const auto folders=localApp::CompareFolders(original,m);
+        auto diff=[&](const std::wstring& category,const std::vector<std::string>& list,
+                      const std::vector<std::string>& directories,const PluginManifest& manifest){
             std::wstring permissions;
             for(auto& key:list){
                 if(!permissions.empty())permissions+=L" · ";
                 permissions+=DescribeLocalPermission(manifest,key).title;
+            }
+            for(const auto& dir:directories){
+                if(!permissions.empty())permissions+=L" · ";
+                permissions+=t(L"数据目录 ",L"Data folder ")+Wide(dir);
             }
             if(permissions.empty())permissions=t(L"无",L"None");
             const auto h=std::max(42,SettingsTextHeight(permissions,w-155,13)+14);
@@ -201,13 +213,18 @@ void BuildLocalPage(int height){
             CopyAt(permissions,130,y+8,w-20,h-12,13,palette.ink,false,DT_WORDBREAK);
             y+=h;
         };
-        diff(t(L"新增",L"Added"),changes.added,m);
-        diff(t(L"保留",L"Kept"),changes.kept,m);
-        diff(t(L"移除",L"Removed"),changes.removed,old?*old:m);
+        diff(t(L"新增",L"Added"),changes.added,folders.added,m);
+        diff(t(L"保留",L"Kept"),changes.kept,folders.kept,m);
+        diff(t(L"移除",L"Removed"),changes.removed,folders.removed,original);
         y+=16;
         heading(t(L"保留的内容",L"What stays"));
-        row(L"undo",t(L"草稿、设置与快捷键",L"Drafts, settings and shortcuts"),
-            t(L"保留当前启停状态。新增权限默认关闭，可在设置中开启。",L"Enabled status is kept. New permissions start off. You can allow them in settings."));
+        auto info=enabled?t(L"保留启用状态。",L"The app will stay enabled. "):t(L"保留停用状态。",L"The app will stay disabled. ");
+        info+=t(L"新增权限默认关闭。",L"New permissions start off. ");
+        if(!folders.added.empty()||!folders.removed.empty())
+            info+=t(L"数据目录已变更，需重新授权读写。",L"Data folders changed. Allow access again in Settings. ");
+        if(localApp::Contains(m.capabilities,"file.export"))
+            info+=t(L"文件导出需重新授权。",L"File export requires your permission again.");
+        row(L"undo",t(L"草稿、设置与快捷键",L"Drafts, settings and shortcuts"),info);
         y+=8;
     }
     // Allow long IDs and publisher names to wrap, so untrusted labels never hide the warning.
@@ -244,12 +261,15 @@ void BuildLocalPage(int height){
         CopyAt(t(L"仅在本机运行",L"Offline only"),w-174,y,w,28,12,CatalogColors().link,true,LabelFlags|DT_RIGHT);
         heading(t(L"权限与用途",L"Permissions and purposes"));
     }
-    const auto grants=preview?PluginInstaller::OfflineGrants(m,updating?&registeredApps.at(m.id):nullptr):
+    const auto grants=preview&&review->repair?review->repairGrants:
+        preview?PluginInstaller::OfflineGrants(m,updating?&registeredApps.at(m.id):nullptr):
         registeredApps.at(m.id).grants;
     for(const auto& key:m.capabilities){
         auto item=DescribeLocalPermission(m,key);
         const bool allowed=localApp::Contains(grants,key);
-        if(!allowed)item.scope+=preview?t(L" · 默认关闭",L" · Off by default"):t(L" · 已关闭",L" · Off");
+        if(allowed)item.scope=t(L"允许 · ",L"Allowed · ")+item.scope;
+        else if(updating)item.scope+=review->rollback?t(L" · 恢复后关闭",L" · Off after restore"):t(L" · 更新后关闭",L" · Off after update");
+        else item.scope+=preview&&!review->repair?t(L" · 默认关闭",L" · Off by default"):t(L" · 已关闭",L" · Off");
         row(item.icon,item.title,item.reason,item.scope);
     }
     if(preview){
@@ -258,6 +278,13 @@ void BuildLocalPage(int height){
         CopyAt(t(L"无法联网、读取剪贴板或在后台运行。导入后可在设置中管理权限。",L"No network, clipboard reads or background runs. Manage permissions in settings after import."),
                24,y+5,w,28,12,palette.secondary);
         y+=45;
+    }else if(!m.actions.empty()){
+        y+=12;
+        heading(t(L"支持的操作",L"Available actions"));
+        for(const auto& action:m.actions){
+            const auto label=Wide(localApp::ActionTitle(m,action,context.english));
+            row(L"play",label,Wide(action.id),action.requiresUI?t(L"需要操作界面",L"Requires a window"):t(L"无需操作界面",L"No window required"));
+        }
     }
     FinishMarketPane(y+12);
 }

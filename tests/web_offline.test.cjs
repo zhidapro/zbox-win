@@ -2,10 +2,10 @@
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
 const vm=require('node:vm');
-const {readFileSync,existsSync}=require('node:fs');
+const {readFileSync}=require('node:fs');
 const {join}=require('node:path');
 const {setImmediate:flush}=require('node:timers/promises');
-const examples=process.env.ZBOX_SDK_EXAMPLES||join(__dirname,'../../zbox-mac/SDK/Examples');
+const examples=process.env.ZBOX_SDK_EXAMPLES||join(__dirname,'../SDK/Examples');
 const sdk=readFileSync(join(__dirname,'../src/web_offline_bridge.hpp'),'utf8').split('LR"JS(')[1].split(')JS"')[0];
 
 // Run the production document-start script in a fresh realm. Only the DOM and
@@ -22,6 +22,7 @@ function page(){
   const host={grants:['settings.read','settings.open','storage.readText','storage.writeText','file.export'],
               preferences:{size:16,count:true,font:'System'},denied:new Set()};
   const world=vm.createContext({
+    location:{origin:'https://zbox.localhost'},
     document:{documentElement:{dataset:{}},querySelector:node},
     addEventListener:(name,listener)=>(listeners[name]??=[]).push(listener),
     setTimeout,clearTimeout,queueMicrotask,TextEncoder,btoa,
@@ -76,6 +77,17 @@ test('v3 exposes only the offline SDK, not official services',async()=>{
   host.denied.add('settings.open');
   await assert.rejects(api.settings.open(),{code:'permission_denied'});
 });
+test('only a failed package script or stylesheet invalidates the offline bootstrap',()=>{
+  const {world,emit}=page();
+  emit('error',{isTrusted:true,target:{tagName:'SCRIPT',src:'https://example.invalid/script.js'}});
+  emit('error',{isTrusted:false,target:{tagName:'SCRIPT',src:'https://zbox.localhost/app.js'}});
+  assert.equal(world.__zboxStartupFailed,false);
+  emit('error',{isTrusted:true,target:{tagName:'SCRIPT',src:'https://zbox.localhost/app.js'}});
+  assert.equal(world.__zboxStartupFailed,true);
+  const stylesheet=page();
+  stylesheet.emit('error',{isTrusted:true,target:{tagName:'LINK',rel:'stylesheet',href:'https://zbox.localhost/s.css'}});
+  assert.equal(stylesheet.world.__zboxStartupFailed,true);
+});
 test('synthetic events, repeats and keyboard-generated duplicate clicks grant nothing',()=>{
   const {sent,emit}=page();
   emit('click',{type:'click',button:0,isTrusted:false});
@@ -105,8 +117,7 @@ test('open replay, resume, revocation and registered action responses',async()=>
   unregister();world.__zboxInvoke({action:'echo',id:'r4',arguments:{}});
   await flush();assert.equal(sent.at(-1).ok,false);
 });
-const sample={skip:!process.env.ZBOX_SDK_EXAMPLES&&!existsSync(examples)?'Provide ZBOX_SDK_EXAMPLES to exercise the two SDK samples':false};
-test('text-cleaner SDK sample formats, copies and handles a revoked clipboard grant',sample,async()=>{
+test('text-cleaner SDK sample formats, copies and handles a revoked clipboard grant',async()=>{
   const {node,world,sent,host,load}=page();
   await load('text-cleaner');
   node('#input').value='  原文 \n\n\n hello  ';node('#input').input();
@@ -118,7 +129,7 @@ test('text-cleaner SDK sample formats, copies and handles a revoked clipboard gr
   host.denied.add('clipboard.writeText');await node('#copy').onclick();
   assert.equal(node('#result').selected,true);
 });
-test('drafts SDK sample restores, saves, exports UTF-8 chunks and observes settings and grants',sample,async()=>{
+test('drafts SDK sample restores, saves, exports UTF-8 chunks and observes settings and grants',async()=>{
   const {node,world,sent,load,data,chunks}=page();
   data.set('drafts/current.txt','恢复草稿');
   await load('drafts');
@@ -135,8 +146,15 @@ test('drafts SDK sample restores, saves, exports UTF-8 chunks and observes setti
   assert.equal(Buffer.concat(chunks).toString(),text);
   assert.equal(sent.at(-1).method,'file.save');
   assert.equal(sent.at(-1).value.name,'draft.txt');
-  world.__zboxLifecycle('settings',{size:20,title:'Example',count:false});
+  world.__zboxContext({theme:'dark',language:'en'});
+  assert.equal(node('h1').textContent,'Local Draft');
+  assert.equal(node('#save').textContent,'Save');
+  assert.equal(world.document.documentElement.dataset.theme,'dark');
+  world.__zboxLifecycle('settings',{size:20,title:'Example',count:false,font:'Monospace'});
   assert.equal(node('#draft').style.fontSize,'20px');
+  assert.equal(node('#draft').style.fontFamily,'monospace');
+  assert.equal(node('#count').textContent,'');
+  assert.equal(node('#draft').value,text);
   assert.equal(node('h1').textContent,'Example');
   world.__zboxLifecycle('capabilities',[]);
   assert.equal(node('#export').disabled,true);

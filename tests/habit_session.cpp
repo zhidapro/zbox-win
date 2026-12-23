@@ -288,7 +288,7 @@ int wmain(int argc,wchar_t** argv){try{SetProcessDpiAwarenessContext(DPI_AWARENE
         std::wcout<<data.wstring()<<L'\n';return 0;
     }
     CheckScrollBarPaintDoesNotQueuePaint();
-    auto base=std::filesystem::temp_directory_path()/(L"zbox-habit-session-"+Wide(habit::NewID()));auto data=base/L"data",staging=base/L"staging";std::filesystem::create_directories(data);std::filesystem::create_directory(staging);auto package=PreparePluginPackage(ExeDirectory()/L"Bundled/official.daily-reminder.zhplugin",staging,WindowsHost,PackageSource::Bundled);
+    auto base=std::filesystem::temp_directory_path()/(L"zbox-habit-session-"+Wide(habit::NewID()));auto data=base/L"data",staging=base/L"staging";std::filesystem::create_directories(data);std::filesystem::create_directory(staging);auto package=PreparePluginPackage(ExeDirectory()/L"Bundled/official.daily-reminder.zbox",staging,WindowsHost,PackageSource::Bundled);
     const auto& manifest=package.Manifest();
     Require(ComparePluginVersions(manifest.version,"1.0.26")>=0,"habit package predates the 1.0.2 release");
     Require(manifest.id==habit::ID&&manifest.runtime=="native"&&manifest.preparesClose&&manifest.background&&

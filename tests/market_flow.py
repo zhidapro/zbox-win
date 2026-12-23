@@ -2,6 +2,7 @@
 
 python tests/market_flow.py build-market [--legacy-host build-sync/zbox-host-validation.exe --legacy-full dist/zbox-1.1.2-full.nupkg]
 python tests/market_flow.py build-market --home-only
+python tests/market_flow.py build-market --import-only
 """
 import argparse
 import ctypes as C
@@ -91,9 +92,14 @@ def button(h, number):
     return next((c for c in windows(h) if u.GetDlgCtrlID(c) == number and u.IsWindowEnabled(c)), None)
 
 
-def click(c):
+def click(c, standard=False):
     _, _, w, h = bounds(c, True)
     assert w > 0 and h > 0 and u.IsWindowEnabled(c)
+    if standard:
+        # Captured pointer moves can cancel a synthetic click between two
+        # separate messages. Let the button dispatch both events together.
+        send(c, 0xF5, 0, 0)  # BM_CLICK
+        return
     pt = w // 2 | ((h // 2) << 16)
     send(c, 513, 1, pt)
     send(c, 514, 0, pt)
@@ -101,8 +107,26 @@ def click(c):
 
 def press(h, number):
     c = wait(lambda: button(h, number))
-    click(c)
+    # Home cards use their own pointer and drag handling.
+    card = 10 <= number <= 28 or 700 <= number < 800
+    click(c, standard=cls(c) == "Button" and not card)
     time.sleep(.09)
+
+
+def pointer_idle():
+    # Avoid starting a captured drag during a physical mouse move.
+    # Never reposition the user's cursor.
+    start, end = W.POINT(), W.POINT()
+    if not u.GetCursorPos(C.byref(start)):
+        return False
+    time.sleep(.1)
+    return u.GetCursorPos(C.byref(end)) and (start.x, start.y) == (end.x, end.y)
+
+
+def drag_message(source, message, x, y):
+    # The captured button itself moves during the preview.
+    left, top, _, _ = bounds(source)
+    send(source, message, int(message != 514), ((x-left) & 65535) | (((y-top) & 65535) << 16))
 
 
 def query(h, text, enter=False):
@@ -189,14 +213,15 @@ def prepare_legacy(args, folder):
     with host(old / launcher.name, local, legacy=True) as (h, _):
         assert len(installed(root)) == len(ids)
         # Save a custom order via the old drag gesture.
+        wait(pointer_idle)
         src, dst = button(h, 11), button(h, 10)
         assert src and dst
         a, b, _, _ = bounds(src)
         x, y, right, bottom = bounds(dst)
-        x, y = (x+right)//2-a, (y+bottom)//2-b
-        send(src, 513, 1, 20 | (20 << 16))
-        send(src, 512, 1, (x & 0xffff) | ((y & 0xffff) << 16))
-        send(src, 514, 0, 20 | (20 << 16))
+        x, y = (x+right)//2, (y+bottom)//2
+        drag_message(src, 513, a+20, b+20)
+        drag_message(src, 512, x, y)
+        drag_message(src, 514, x, y)
         saved = read(root / "preferences.json")
         assert saved["order"] and saved["order"].index("official.pin") < saved["order"].index("official.screenshot"), saved["order"]
         print("Old order", saved["order"], flush=True)
@@ -216,7 +241,9 @@ def arguments():
     parser.add_argument("--legacy-host", type=Path)
     parser.add_argument("--legacy-full", type=Path)
     parser.add_argument("--check-import", action="store_true", help="exercise the Windows file picker")
-    parser.add_argument("--home-only", action="store_true", help="only exercise the seven-card Home grid")
+    subset = parser.add_mutually_exclusive_group()
+    subset.add_argument("--home-only", action="store_true", help="only exercise the seven-card Home grid")
+    subset.add_argument("--import-only", action="store_true", help="only exercise local imports, permissions and recovery")
     return parser.parse_args()
 
 
@@ -366,7 +393,7 @@ def grid_size(h, cards):
     frames = [bounds(c) for c in cards]
     first, top, right, bottom = frames[0]
     pitch = frames[4][1]-top
-    assert abs(first-origin.x-32*dpi/96) <= 1
+    assert abs(first-origin.x-32*dpi/96) <= 1, (origin.x, dpi, frames)
     assert abs(origin.x+width-frames[3][2]-32*dpi/96) <= 2
     assert abs(top-origin.y-150*dpi/96) <= 1
     assert abs(bottom-top-68*dpi/96) <= 1 and abs(pitch-78*dpi/96) <= 1
@@ -391,25 +418,31 @@ def drag_across_rows(h, preferences):
         left, top, right, bottom = frames[i]
         return (left+right)//2, (top+bottom)//2
 
-    def mouse(message, x, y):
-        # The captured button itself moves during the preview.
-        left, top, _, _ = bounds(source)
-        send(source, message, int(message != 514), ((x-left) & 65535) | (((y-top) & 65535) << 16))
+    def preview(x, y):
+        # Capture also delivers real pointer moves between synthetic messages.
+        # Only sample the layout while the dragged card is at the requested point.
+        for _ in range(5):
+            drag_message(source, 512, x, y)
+            peers = [bounds(c) for c in cards[1:]]
+            left, top, right, bottom = bounds(source)
+            if ((left+right)//2, (top+bottom)//2) == (x, y):
+                return peers
+        raise AssertionError(("Drag missed target", (x, y), bounds(source)))
 
     for release in ["empty", "escape", "commit"]:
-        mouse(513, *center(0))
-        mouse(512, *center(6))
-        assert [bounds(c)[:2] for c in cards[1:]] == [f[:2] for f in frames[:-1]]
+        wait(pointer_idle)
+        drag_message(source, 513, *center(0))
+        peers = preview(*center(6))
+        assert [f[:2] for f in peers] == [f[:2] for f in frames[:-1]], (release, peers, frames)
         assert read(preferences)["order"] == saved
         if release == "empty":
             empty = center(3)[0], center(6)[1]
-            mouse(512, *empty)
-            assert [bounds(c) for c in cards[1:]] == frames[1:]
-            mouse(514, *empty)
+            assert preview(*empty) == frames[1:]
+            drag_message(source, 514, *empty)
         elif release == "escape":
             send(source, 256, 27, 0)
         else:
-            mouse(514, *center(6))
+            drag_message(source, 514, *center(6))
             break
         assert [bounds(c) for c in cards] == frames and read(preferences)["order"] == saved
 
@@ -463,6 +496,18 @@ def check_home_grid():
     def order():
         return [apps[u.GetDlgCtrlID(c)] for c in home_cards(h)]
 
+    # Finishing the welcome batch navigates home, then refreshes the market
+    # layout. The first set of visible card windows can be destroyed mid-read.
+    previous = None
+
+    def settled_cards():
+        nonlocal previous
+        cards = home_cards(h)
+        current = [(c, bounds(c)) for c in cards]
+        stable = current == previous and len(cards) == len(apps) and all(u.IsWindowVisible(c) for c in cards)
+        previous = current
+        return cards if stable else None
+
     with host(exe, local, build / "Market") as (h, _):
         press(h, 30502)
         press(h, 30600)
@@ -471,9 +516,10 @@ def check_home_grid():
         press(h, 30501)
         wait(lambda: button(h, 200), 35)
         assert set(installed(root)) == set(apps.values())
-        original = order()
+        cards = wait(settled_cards)
+        original = [apps[u.GetDlgCtrlID(c)] for c in cards]
         assert len(original) == 7 and set(original) == set(apps.values())
-        measured = grid_size(h, home_cards(h))
+        measured = grid_size(h, cards)
         snapshot(h, folder / "grid.png")
         drag_across_rows(h, preferences)
         moved = original[1:] + original[:1]
@@ -618,9 +664,11 @@ def check_import():
     base.mkdir()
     local = base / "Local"
     root = local / "zBox"
-    source = next((build / "Market" / "packages" / "official.json").glob("*.zbox"))
-    for file, app in [("a.zbox", "sample.json1"), ("b.zhplugin", "sample.json2")]:
-        with zipfile.ZipFile(source) as data, zipfile.ZipFile(base / file, "w", compression=zipfile.ZIP_DEFLATED) as writer:
+    packages = build / "Market" / "packages"
+    source = next((packages / "official.json").glob("*.zbox"))
+    native = next((packages / "official.pin").glob("*.zbox"))
+    for file, app, archive in [("a.zbox", "sample.pin", native), ("b.zbox", "sample.json", source)]:
+        with zipfile.ZipFile(archive) as data, zipfile.ZipFile(base / file, "w", compression=zipfile.ZIP_DEFLATED) as writer:
             for entry in data.namelist():
                 item = data.read(entry)
                 if entry == "manifest.json":
@@ -629,6 +677,7 @@ def check_import():
                     item = json.dumps(meta).encode()
                 writer.writestr(entry, item)
     shutil.copy2(source, base / "reserved.zbox")
+    shutil.copy2(base / "b.zbox", base / "renamed.zhplugin")
     with host(exe, local, build / "Market") as (h, proc):
         press(h, 30500)
         press(h, 202)
@@ -638,13 +687,19 @@ def check_import():
             post(h, 273, command, 0)
             dialog = wait(lambda: next((w for w in windows(pid=proc.pid) if cls(w) == "#32770"), None))
             edit = wait(lambda: next((w for w in windows(dialog) if cls(w) == "Edit" and u.GetDlgCtrlID(w) == 1148), None))
+            types = wait(lambda: button(dialog, 1136))  # cmb1, file type selector
+            assert send(types, 0x146, 0, 0) == 1 and title(types) == "ZBox (*.zbox)", title(types)
             buf = C.create_unicode_buffer(name)
             send(edit, 12, 0, C.addressof(buf))
             post(dialog, 273, 1, 0)
             wait(lambda: not u.IsWindow(dialog))
 
+        def reminder():
+            return wait(lambda: next((w for w in windows(pid=proc.pid) if cls(w) == "zBox.RecoveryReminder"), None))
+
         def confirm_action(approve, cancel_key=27):
-            confirm = wait(lambda: next((w for w in windows(pid=proc.pid) if cls(w) == "zBox.RecoveryReminder"), None))
+            confirm = reminder()
+            assert button(confirm, 1), "expected a confirmation with an explicit action"
             if approve:
                 post(confirm, 273, 1, 0)
             else:
@@ -652,20 +707,36 @@ def check_import():
             wait(lambda: not u.IsWindow(confirm))
             wait(lambda: button(h, 200))
 
+        # Windows lets users type filenames that bypass the selected filter.
+        # A single invalid suffix rejects the entire batch before confirmation.
+        invalid = base / "renamed.zhplugin"
+        for selection in [str(invalid), f'"{base / "a.zbox"}" "{invalid}"']:
+            choose(selection)
+            notice = reminder()
+            assert not button(notice, 1) and ".zbox" in title(button(notice, 102))
+            post(notice, 256, 27, 0)
+            wait(lambda: not u.IsWindow(notice) and button(h, 30508))
+            assert not installed(root)
+
         choose(str(base / "a.zbox"))
+        warning = title(button(reminder(), 103))
+        assert "可信" in warning or "trusted" in warning, warning
         confirm_action(False)
         assert not installed(root)
         choose(str(base / "reserved.zbox"))
         press(h, 35003)  # Reserved IDs fail before the confirmation dialog.
         assert not installed(root)
-        choose(f'"{base / "a.zbox"}" "{base / "b.zhplugin"}"')
+        choose(f'"{base / "a.zbox"}" "{base / "b.zbox"}"')
         confirm_action(True)
-        wait(lambda: set(installed(root)) == {"sample.json1", "sample.json2"})
+        wait(lambda: set(installed(root)) == {"sample.pin", "sample.json"})
         wait(lambda: button(h, 30508))
-        print("PASS cancel, reserved ID rejection and multi-select .zbox and .zhplugin import", flush=True)
+        print("PASS .zbox-only filter, renamed and mixed-file rejection, native trust, cancel, reserved ID and two .zbox imports", flush=True)
 
         fixture = Path(__file__).parent / "fixtures" / "manifest" / "offline.json"
         meta = read(fixture)
+        meta["summary"] = "独立草稿编辑器"
+        meta["integration"]["locales"]["en"]["summary"] = "Continue writing offline"
+        meta["integration"]["locales"]["zh-CN"] = {"name": "离线编辑器"}
         app = meta["id"]
         business = root / "business" / app
         icon = Path(__file__).parents[1] / "resources" / "brand.png"
@@ -711,6 +782,29 @@ def check_import():
         reject(package("changed-data.zbox", {**meta, "version": "1.1.0", "dataVersion": 2}))
         assert installed(root)[app] == meta["version"]
 
+        # Metadata search spans both languages. Permission purposes are only indexed in My.
+        query(h, "storage.writeText")
+        assert button(h, 34000) and not button(h, 34001)
+        query(h, "Save drafts")
+        assert button(h, 34000) and not button(h, 34001)
+        query(h, "Local import")
+        assert button(h, 34000) and button(h, 34001)
+        query(h, "离线编辑器")
+        assert button(h, 34000) and not button(h, 34001)
+        press(h, 34000)
+        press(h, 35000)
+        assert button(h, 34000) and not button(h, 34001)
+        press(h, 201)
+        query(h, "Continue writing", enter=True)
+        press(h, 35005)
+        press(h, 204)
+        press(h, 35000)
+        assert button(h, 800) and not button(h, 801)
+        press(h, 200)
+        query(h, "独立草稿编辑器")
+        assert button(h, 700) and not button(h, 701)
+        snapshot(h, folder / "offline-home.png")
+        press(h, 202)
         press(h, 34000)  # example.offline sorts before both sample.* apps.
         press(h, 35008)
         snapshot(h, folder / "offline-rights.png")
@@ -753,21 +847,43 @@ def check_import():
         assert installed(root)[app] == meta["version"] and not record(root, app)["enabled"]
         assert expected.items() <= read(settings).items()
         press(h, 35000)
-        reject(update)  # Cannot replay a version after a rollback.
-        press(h, 34000)
+        reject(package("changed-update.zbox", {**later, "name": "Changed"}))
+        choose(update)  # Only the exact high-water version can be installed again.
+        consent(True)
+        wait(lambda: button(h, 35006))
+        assert installed(root)[app] == later["version"] and not record(root, app)["enabled"]
+        assert local_state()["grants"] == ["storage.writeText"]
         post(h, 273, 35007, 0)
         confirm_action(True)
         wait(lambda: app not in installed(root))
         assert read(settings)["web.count"] == "false" and not local_state()["grants"]
-        choose(current)
+        reject(current)
+        choose(update)
         wait(lambda: button(h, 35002))
         snapshot(h, folder / "offline-reinstall.png")
         consent(False)
         assert app not in installed(root) and read(settings)["web.count"] == "false"
         consent(True)
         wait(lambda: button(h, 35004))
-        assert set(local_state()["grants"]) == set(meta["capabilities"])
-        print("PASS offline import, safe confirmation, grants, settings, open, disable, update, restore, reinstall", flush=True)
+        assert set(local_state()["grants"]) == set(later["capabilities"])
+        press(h, 35008)
+        press(h, 35100)
+        wait(lambda: "settings.read" not in local_state().get("grants", ["settings.read"]))
+        press(h, 204)
+        press(h, 35000)
+        entry = root / "plugins" / app / "current" / "index.html"
+        content = entry.read_bytes()
+        entry.write_bytes(b"damaged page")
+        reject(package("changed-repair.zbox", {**later, "name": "Changed"}))
+        choose(update)
+        wait(lambda: button(h, 35002))
+        snapshot(h, folder / "offline-repair.png")
+        consent(True)
+        wait(lambda: button(h, 35004))
+        assert entry.read_bytes() == content
+        assert set(local_state()["grants"]) == set(later["capabilities"]) - {"settings.read"}
+        assert expected.items() <= read(settings).items()
+        print("PASS offline import, search, details, grants, settings, open, disable, update, restore, reinstall, repair", flush=True)
 
 
 if __name__ == "__main__":
@@ -779,6 +895,9 @@ if __name__ == "__main__":
     versions = {app["id"]:app["version"] for app in catalog}
     folder = Path(tempfile.mkdtemp(prefix="market-flow-", dir=build))
     print("Artifacts:", folder, flush=True)
+    if args.import_only:
+        check_import()
+        raise SystemExit(0)
     check_home_grid()
     if not args.home_only:
         fresh()

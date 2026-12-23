@@ -178,6 +178,7 @@ bool ReadLoginStartup(bool repair=false,bool firstUse=false){
 bool previewMode=false;
 #ifdef ZBOX_HOST_VALIDATION
 constexpr bool PortableHost=false;
+std::wstring sdkPreviewFile;
 #else
 constexpr bool PortableHost=ZBOX_PORTABLE_BUILD;
 #endif
@@ -195,7 +196,8 @@ struct LocalReview {
     Image icon;
     std::wstring error;
     size_t total=0,installed=0;
-    bool rollback=false,legacyConfirmed=false,reinstall=false;
+    bool rollback=false,sourceConfirmed=false,reinstall=false,repair=false;
+    std::vector<std::string> repairGrants;
 };
 std::shared_ptr<LocalReview> localReview;
 std::wstring localReceipt;
@@ -652,7 +654,14 @@ void Navigate(int destination){
     if(page==LocalPreview&&destination!=LocalPreview)localReview.reset();
     if(page==Discover)marketQuery=query;
     if(destination!=page&&marketCatalog.IsCurrent()&&!MarketActive())marketNotice.clear();
-    if(destination==Details)detailScroll=scrollY;
+    if(destination==Details||destination==LocalDetails){
+        // Preserve the originating list while switching between local details and settings.
+        if(page==My||page==Discover||page==Home){
+            detailOrigin=page;detailQuery=query;detailScroll=scrollY;
+        }else if(!(destination==LocalDetails&&page==ImportedSettings&&settingsReturnPage==LocalDetails)){
+            detailOrigin=My;detailQuery.clear();detailScroll=0;
+        }
+    }
     if(destination!=page){
         if(destination==CaptureSettings||destination==PinSettings||destination==CapturePinSettings||destination==ImportedSettings)
             settingsReturnPage=page==Home?Home:page==LocalDetails&&importedID==localDetailID?LocalDetails:My;
@@ -660,12 +669,9 @@ void Navigate(int destination){
         section=0;
     }
     if(destination==ImportedSettings&&importedID=="official.switch"&&!switchTargetsReady){try{switchTargets=appswitch::ReadTargets(dataRoot);switchTargetsReady=true;if(!previewMode){auto recovered=shortcuts->RecoverFrom([&]()->std::optional<std::map<std::string,WORD>>{return ShortcutKeys(preferences);});if(recovered.commit==HostHotkeyCommit::Unknown)switchTargetsReady=false;else switchRecoveryRequired=false;}}catch(...){switchTargetsReady=false;}}
-    if(destination==Details){
-        detailOrigin=page;detailQuery=query;
-        LoadDetailManifest();
-    }
+    if(destination==Details)LoadDetailManifest();
     if(destination==Discover||destination==My)RefreshMarket();
-    const bool returning=page==Details&&destination==detailOrigin;
+    const bool returning=(page==Details||page==LocalDetails)&&destination==detailOrigin;
     page=destination;
     query=returning?detailQuery:destination==Discover?marketQuery:L"";
     if(returning)scrollY=detailScroll;
@@ -922,7 +928,20 @@ LRESULT CALLBACK HostProc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
             if(lp==WM_LBUTTONUP) SendMessageW(hwnd,WakeMessage,0,0);
             if(lp==WM_RBUTTONUP||lp==WM_CONTEXTMENU||lp==NIN_KEYSELECT) {
                 std::vector<TrayApp> apps;std::vector<std::string> ids;
-                for(const auto& id:AppOrder()){auto state=registeredApps.find(id);if(state==registeredApps.end())continue;ids.push_back(id);apps.push_back({static_cast<UINT>(9000+ids.size()-1),UsageName(id),ShortcutTitle(id),state->second.enabled,id=="official.capture-pin"||id=="official.switch"||id=="official.layout"});}
+                for(const auto& id:AppOrder()){
+                    auto state=registeredApps.find(id);
+                    if(state==registeredApps.end())continue;
+                    auto label=UsageName(id);
+                    if(state->second.source==PackageSource::LocalImport){
+                        if(label.size()>26){
+                            label.resize(IS_HIGH_SURROGATE(label[24])?24:25);
+                            label+=L"…";
+                        }
+                        label+=SettingsText(L" · 本地",L" · Local");
+                    }
+                    ids.push_back(id);
+                    apps.push_back({static_cast<UINT>(9000+ids.size()-1),label,ShortcutTitle(id),state->second.enabled,id=="official.capture-pin"||id=="official.switch"||id=="official.layout"});
+                }
                 auto action=ui::PopupMenu(hwnd,HostTrayMenu(context.english,ShortcutTitle("host"),apps,busy),context);PostMessageW(hwnd,WM_NULL,0,0);
                 if(action>=9000&&action-9000<ids.size()){const auto& id=ids[action-9000];if(id=="official.capture-pin"){SendMessageW(hwnd,WakeMessage,0,0);Navigate(CapturePinSettings);}else if(id=="official.screenshot")Capture(CaptureMode::Region);else if(id=="official.pin")PinSource(Op::Ready);else OpenImported(id);}
                 else if(action)SendMessageW(hwnd,WM_COMMAND,action,0);
@@ -1227,6 +1246,11 @@ LRESULT CALLBACK HostProc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
         if(msg==RecordingSettingsRefresh){if(page==ImportedSettings&&importedID==recording::ID)RenderPage();return 0;}
         if(msg==WM_TIMER&&wp==79){TranslatorPoll();return 0;}
         if(msg==WM_CLOSE) {
+#ifdef ZBOX_HOST_VALIDATION
+            // A developer preview has no tray icon. Exit through normal close
+            // preparation so unsaved work can veto closing and the CLI can wait.
+            if(!sdkPreviewFile.empty()){Quit();return 0;}
+#endif
             SaveHostWindow();
             hiddenToTray=true;
             Tray(true);
@@ -1252,6 +1276,9 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int) {
         if(!PortableHost)vupdates::Startup();
         ComApartment com;
         previewMode=Argument(L"--preview")==L"1";
+#ifdef ZBOX_HOST_VALIDATION
+        if(previewMode)sdkPreviewFile=Argument(L"--validation-web-package");
+#endif
         const wchar_t* className=PortableHost?L"ZhidaHostCommunityPortable":
             (previewMode?L"ZboxHostPreview":L"ZhidaHost");
 #ifdef ZBOX_VALIDATION_WINDOW_CLASS
@@ -1259,6 +1286,11 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int) {
 #endif
         std::optional<HostInstanceGuard> guard;
         try{guard.emplace(PortableHost?L"Local\\zbox-community-portable":nullptr);}catch(const HostAlreadyRunning&){
+#ifdef ZBOX_HOST_VALIDATION
+            // A different validation host cannot consume this SDK session's
+            // temporary archive. Never signal successful preview in that case.
+            if(!sdkPreviewFile.empty())return ERROR_ALREADY_EXISTS;
+#endif
             auto existing=FindWindowW(className,nullptr);
 #ifndef ZBOX_HOST_VALIDATION
             if(!existing&&!PortableHost)existing=FindWindowW(previewMode?L"ZhidaHost":L"ZboxHostPreview",nullptr);
@@ -1325,6 +1357,15 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int) {
             bounds.left,bounds.top,bounds.right-bounds.left,bounds.bottom-bounds.top,nullptr,nullptr,instance,nullptr);
         Check(hwnd!=nullptr,"Host window");trackHostWindow=true;
         hiddenToTray=Argument(L"--background")==L"1";
+#ifdef ZBOX_HOST_VALIDATION
+        if(!sdkPreviewFile.empty()){
+            hiddenToTray=false;
+            page=LocalPreview;
+            localReview=std::make_shared<LocalReview>();
+            localReview->paths.emplace_back(sdkPreviewFile);
+            localReview->total=1;
+        }
+#endif
         font=Font(13,false,GetDpiForWindow(hwnd));ui::ThemeWindow(hwnd,context);
         shortcuts=std::make_unique<HostHotkeys>(hwnd);bool keys=RegisterShortcuts();
         if(!keys) status=shortcutIssue;
@@ -1334,8 +1375,14 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int) {
         if(!hiddenToTray)ShowWindow(hwnd,SW_SHOW);
         if(!updateFailure.empty())ShowUpdateNotice(L"上次升级未完成，可重新检查更新后再试。",L"The previous update did not finish. Check for updates to try again.",updateFailure);
         auto layoutHook=SetWinEventHook(EVENT_SYSTEM_FOREGROUND,EVENT_SYSTEM_FOREGROUND,nullptr,RememberLayoutWindow,0,0,WINEVENT_OUTOFCONTEXT);RememberLayoutWindow(nullptr,0,GetForegroundWindow(),0,0,0,0);
-        if(!installedIDs.empty())PostMessageW(hwnd,WM_APP+16,0,0);
-        if(!previewMode||marketStore->Local())RefreshMarket();
+#ifdef ZBOX_HOST_VALIDATION
+        if(!sdkPreviewFile.empty())ReviewNext(localReview);
+        else
+#endif
+        {
+            if(!installedIDs.empty())PostMessageW(hwnd,WM_APP+16,0,0);
+            if(!previewMode||marketStore->Local())RefreshMarket();
+        }
         if(!previewMode){CheckHostUpdate(false);SetTimer(hwnd,81,6*60*60*1000,nullptr);}auto result=HostMessageLoop();if(layoutHook)UnhookWinEvent(layoutHook); ui::ClearImages(); DeleteObject(font); return result;
     }catch(const FormalRootError& error){ui::ConfirmReminder(nullptr,{{L"启动未完成",L"当前数据目录无法打开，已有数据已保留。",Wide(error.what()),L"",L"退出"},{L"Startup incomplete",L"The current data folder could not be opened. Existing data is kept.",Wide(error.what()),L"",L"Exit"}},{});return 1;}
     catch(const std::exception& error) {ui::ConfirmReminder(nullptr,{{L"启动未完成",L"暂时无法打开 ZBox。",Wide(error.what()),L"",L"退出"},{L"Startup incomplete",L"ZBox could not be opened.",Wide(error.what()),L"",L"Exit"}},{});return 1;}

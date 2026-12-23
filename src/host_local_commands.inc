@@ -82,12 +82,42 @@ void LocalDataCommand(int command,const std::string& id){
         });
     }
 }
+int LocalMenu(const std::string& id,HWND button){
+    RECT bounds{};
+    if(!button||!GetWindowRect(button,&bounds))return 0;
+    const auto& state=registeredApps.at(id);
+    const auto menu=CreatePopupMenu();
+    if(!menu)return 0;
+    const auto t=SettingsText;
+    AppendMenuW(menu,MF_STRING,localApp::Versions,t(L"查看详情",L"Details").c_str());
+    AppendMenuW(menu,MF_STRING,state.enabled?localApp::Open:localApp::Toggle,
+                state.enabled?t(L"打开轻应用",L"Open").c_str():t(L"启用轻应用",L"Enable").c_str());
+    AppendMenuW(menu,MF_STRING,localApp::Permissions,t(L"管理权限",L"Permissions").c_str());
+    AppendMenuW(menu,MF_STRING,localApp::Update,t(L"本地更新",L"Local update").c_str());
+    if(!state.previousVersion.empty())AppendMenuW(menu,MF_STRING,localApp::Restore,t(L"恢复上一版本",L"Restore version").c_str());
+    AppendMenuW(menu,MF_SEPARATOR,0,nullptr);
+    AppendMenuW(menu,MF_STRING,localApp::Uninstall,t(L"卸载轻应用",L"Uninstall light app").c_str());
+    const int picked=TrackPopupMenu(menu,TPM_RETURNCMD|TPM_NONOTIFY|TPM_RIGHTALIGN|TPM_TOPALIGN,
+                                    bounds.right,bounds.bottom,0,mainWindow,nullptr);
+    DestroyMenu(menu);
+    return picked;
+}
 bool LocalCommand(int command,int notification,HWND source){
     if(command>=36000&&command<37000){
         auto index=static_cast<size_t>(command-36000);
         if(!busy&&page==My&&notification==BN_CLICKED&&index<importedApps.size()&&localApp::Offline(importedApps[index]))
             ImportMarketFile(importedApps[index].id);
         return true;
+    }
+    std::string menuID;
+    if(page==My&&command>=31000&&command<32000){
+        const auto index=static_cast<size_t>(command-31000);
+        if(index>=importedApps.size()||!localApp::Offline(importedApps[index]))return false;
+        if(busy||rendering||notification!=BN_CLICKED)return true;
+        menuID=importedApps[index].id;
+        command=LocalMenu(menuID,source);
+        if(!command||page!=My||!LocalManifest(menuID))return true;
+        source=nullptr; // The menu can outlive a refresh of the installed list.
     }
     if(command<localApp::Back||command>=localApp::Save+32)return false;
     if(busy||rendering||(source&&(!IsWindow(source)||!IsWindowEnabled(source))))return true;
@@ -103,8 +133,8 @@ bool LocalCommand(int command,int notification,HWND source){
         }
         return true;
     }
-    const auto id=page==LocalDetails?localDetailID:page==ImportedSettings?importedID:"";
-    if(page==LocalDetails&&command==localApp::Back){Navigate(My);return true;}
+    const auto id=page==LocalDetails?localDetailID:page==ImportedSettings?importedID:menuID;
+    if(page==LocalDetails&&command==localApp::Back){Navigate(detailOrigin);return true;}
     const auto* app=LocalManifest(id);
     if(!app)return true;
     if(command==localApp::Restore&&registeredApps.at(id).previousVersion.empty())return true;

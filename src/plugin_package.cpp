@@ -18,6 +18,10 @@
 namespace zbox {
 PackageError::PackageError(std::string reason,std::filesystem::path residual)
     :std::runtime_error(reason),code(std::move(reason)),residualRoot(std::move(residual)) {}
+bool IsPluginPackagePath(const std::filesystem::path& path) {
+    return path.filename().native().find(L':')==std::wstring::npos &&
+           _wcsicmp(path.extension().c_str(),L".zbox")==0;
+}
 namespace {
 [[noreturn]] void Fail(const char* code) { throw PackageError(code); }
 #ifdef ZBOX_PACKAGE_TESTING
@@ -456,6 +460,7 @@ std::string PluginArchiveSha256(const std::filesystem::path& archive) {
 }
 PreparedPlugin PreparePluginPackage(const std::filesystem::path& archive,const std::filesystem::path& stagingRoot,
     const HostCompatibility& host,PackageSource source) {
+    if(!IsPluginPackagePath(archive)) Fail("invalid_package_extension");
     auto bytes=Snapshot(archive);
     Hook("snapshot",archive,bytes.size());
     mz_zip_archive zip{};

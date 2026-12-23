@@ -1,7 +1,7 @@
 # Synthetic test input only. Never reads or packages product binaries/user data.
 $ErrorActionPreference='Stop'
 Add-Type -AssemblyName System.IO.Compression
-$target=Join-Path $PSScriptRoot 'valid-deflate.zip'
+$target=Join-Path $PSScriptRoot 'valid-deflate.zbox'
 $file=[IO.File]::Open($target,[IO.FileMode]::Create,[IO.FileAccess]::Write)
 $zip=[IO.Compression.ZipArchive]::new($file,[IO.Compression.ZipArchiveMode]::Create,$false,[Text.Encoding]::UTF8)
 try {

@@ -47,7 +47,7 @@ int wmain(int argc,wchar_t** argv) {
         fs::path fixtures=argv[1]; const auto sandbox=fs::temp_directory_path()/(L"zbox-package-"+std::to_wstring(GetCurrentProcessId())+L"-"+std::to_wstring(GetTickCount64()));
         Require(fs::create_directory(sandbox));
         struct Cleanup { fs::path root; ~Cleanup(){ RemoveDirectoryW((root/L"junction").c_str()); std::error_code error; fs::remove_all(root,error); } } cleanup{sandbox};
-        const auto staging=sandbox/L"staging",archive=sandbox/L"input.zhplugin"; fs::create_directory(staging);
+        const auto staging=sandbox/L"staging",archive=sandbox/L"input.zbox"; fs::create_directory(staging);
         Write(staging/L"keep.txt","existing staging content");
         auto manifest=Read(fixtures/L"../manifest/legacy.json");
         std::vector<Item> valid={{"manifest.json",manifest},{"bin/tool.exe","payload"}};
@@ -60,6 +60,24 @@ int wmain(int argc,wchar_t** argv) {
             catch(const ManifestError&) { Require(code.empty()||code=="manifest"); rejected=true; }
             Require(rejected); clean();
         };
+        test("only .zbox files enter package preparation",[&]{
+            const auto bytes=Zip(valid);
+            for(const auto* name:{L"app.zhplugin",L"app.zip",L"app",L"app.zbox.zip",L"app.zbox.bak"}){
+                const auto file=sandbox/name;
+                Write(file,bytes);
+                for(auto source:{PackageSource::LocalImport,PackageSource::Bundled}){
+                    bool rejected=false;
+                    try{auto package=PreparePluginPackage(file,staging,host,source);}
+                    catch(const PackageError& error){rejected=error.code=="invalid_package_extension";}
+                    Require(rejected);clean();
+                }
+            }
+            Require(!IsPluginPackagePath(L"app.zbox:alternate"));
+            const auto upper=sandbox/L"app.ZBOX";
+            Write(upper,bytes);
+            auto package=PreparePluginPackage(upper,staging,host,PackageSource::LocalImport);
+            package.Discard();clean();
+        });
         test("offline v3 checks every resource and the case of entry paths",[&]{
             const auto json=Read(fixtures/L"../manifest/offline.json");
             const auto icon=Read(fixtures/L"../../../resources/brand.png");
@@ -90,7 +108,7 @@ int wmain(int argc,wchar_t** argv) {
             auto changed=items;changed[1].name="Index.html";check(changed,false);
         });
         test("stored ZIP prepare and explicit cleanup",[&]{ Write(archive,Zip(valid)); auto package=prepare(); Require(package.Manifest().id=="example.legacy"&&Read(package.Root()/L"bin/tool.exe")=="payload"&&package.Sha256().size()==64); auto root=package.Root(); package.Discard(); package.Discard(); Require(!fs::exists(root)); clean(); });
-        test("independent .NET deflate UTF-8 fixture and SHA-256",[&]{ fs::copy_file(fixtures/L"valid-deflate.zip",archive,fs::copy_options::overwrite_existing); fs::path root; { auto package=prepare(); root=package.Root(); Require(Read(root/L"bin/tool.exe")=="synthetic payload, never executed"&&Read(root/L"资料.txt").size()==1200&&package.Sha256()=="3abd201a12541392581f2a571d83e186ecb1aa3f32f434f77a2cd47e7fd7d8d5"); } Require(!fs::exists(root)); clean(); });
+        test("independent .NET deflate UTF-8 fixture and SHA-256",[&]{ fs::copy_file(fixtures/L"valid-deflate.zbox",archive,fs::copy_options::overwrite_existing); fs::path root; { auto package=prepare(); root=package.Root(); Require(Read(root/L"bin/tool.exe")=="synthetic payload, never executed"&&Read(root/L"资料.txt").size()==1200&&package.Sha256()=="3abd201a12541392581f2a571d83e186ecb1aa3f32f434f77a2cd47e7fd7d8d5"); } Require(!fs::exists(root)); clean(); });
         test("explicit directory after implicit parent",[&]{ auto entries=valid; entries.push_back({"bin/","",0040755U<<16|16}); Write(archive,Zip(entries)); auto package=prepare(); Require(fs::exists(package.Root()/L"bin/tool.exe")); package.Discard(); clean(); });
         test("invalid and truncated ZIP",[&]{reject("not a zip"); auto bytes=Zip(valid); bytes.resize(bytes.size()-10); reject(bytes);});
         test("empty ZIP",[&]{reject(Zip({}),"entry_count");});
@@ -119,7 +137,7 @@ int wmain(int argc,wchar_t** argv) {
             bytes[local+30+entries.back().name.size()]=static_cast<char>(0xff); reject(bytes,"crc_or_decompression");
         });
         test("actual deflate output cannot exceed declared size",[&]{
-            auto bytes=Read(fixtures/L"valid-deflate.zip"); auto central=Get(bytes,bytes.size()-6,4); auto local=Get(bytes,central+42,4);
+            auto bytes=Read(fixtures/L"valid-deflate.zbox"); auto central=Get(bytes,bytes.size()-6,4); auto local=Get(bytes,central+42,4);
             Put(bytes,central+16,0,4); Put(bytes,local+14,0,4); Put(bytes,central+24,0,4); Put(bytes,local+22,0,4);
             reject(bytes,"output_size");
         });

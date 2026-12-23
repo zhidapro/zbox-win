@@ -126,7 +126,7 @@ if ($MarketDirectory) {
                     throw "Invalid manifest or entry point: $($app.id)"
                 }
                 foreach ($name in $files.Keys) {
-                    if ($name -match '(?i)(^|/)(Data|business|WebView2|webview2-profile|\.git|\.tools|\.artifacts|__pycache__|node_modules)(/|$)|\.(db|sqlite3?|log|pfx|p12|key|msi|nupkg|zip|zhplugin)$') {
+                    if ($name -match '(?i)(^|/)(Data|business|WebView2|webview2-profile|\.git|\.tools|\.artifacts|__pycache__|node_modules)(/|$)|\.(db|sqlite3?|log|pfx|p12|key|msi|nupkg|zip|zbox|zhplugin)$') {
                         throw "Unexpected light-app payload: $($app.id)/$name"
                     }
                     if ($name -match '\.(exe|dll)$') { Assert-X64 $files[$name] }

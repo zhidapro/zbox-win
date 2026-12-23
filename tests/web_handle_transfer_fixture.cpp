@@ -47,7 +47,7 @@ int wmain(){
         if(!Argument(L"--zbox-control-pipe").empty())return Child();
         auto directory=ExeDirectory(),exe=directory/L"web-handle-transfer.exe",root=directory/(L"transfer-run-"+std::to_wstring(GetCurrentProcessId())+L"-"+std::to_wstring(GetTickCount64()));Require(fs::create_directory(root),"root");
         auto data=root/L"data",staging=root/L"staging";Require(fs::create_directory(data)&&fs::create_directory(staging),"dirs");HostCompatibility host{"0.1.0","windows-x86_64",1};
-        auto prepared=PreparePluginPackage(directory/L"fixture-payload"/L"synthetic.zhplugin",staging,host,PackageSource::LocalImport);PluginInstaller::Install(prepared,data,host,InstallIntent::Install);PluginInstaller::SetEnabled(data,"example.synthetic-web",true);
+        auto prepared=PreparePluginPackage(directory/L"fixture-payload"/L"synthetic.zbox",staging,host,PackageSource::LocalImport);PluginInstaller::Install(prepared,data,host,InstallIntent::Install);PluginInstaller::SetEnabled(data,"example.synthetic-web",true);
         auto lease=std::make_unique<InstalledPluginLease>(PluginInstaller::AcquireForRun(data,"example.synthetic-web",host));
         auto path=data/L"plugins"/L"example.synthetic-web"/L"current"/L"index.html";Handle original(CreateFileW(path.c_str(),GENERIC_READ,FILE_SHARE_READ,nullptr,OPEN_EXISTING,FILE_FLAG_OPEN_REPARSE_POINT,nullptr));Require(bool(original),"original");auto expected=Identity(original.get());
         auto blocked=[&]{try{PluginInstaller::SetEnabled(data,"example.synthetic-web",false);}catch(const InstallError& e){return e.code=="running_state_requires_close";}return false;};

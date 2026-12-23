@@ -11,7 +11,7 @@ function Same($label,[byte[]]$actual,[byte[]]$expected){
 $catalog=Get-Content -LiteralPath (Join-Path $BuildDirectory 'generated/product-catalog.json') -Raw|ConvertFrom-Json
 if ($catalog.id -contains 'official.notes-export' -or
     (Get-ChildItem -LiteralPath (Join-Path $BuildDirectory 'generated/CatalogIcons') -Recurse -File -Filter 'official.notes-export*.png') -or
-    (Test-Path -LiteralPath (Join-Path $BuildDirectory 'Bundled/official.notes-export.zhplugin'))) {
+    (Test-Path -LiteralPath (Join-Path $BuildDirectory 'Bundled/official.notes-export.zbox'))) {
     throw 'Export Notes must be absent from Windows catalog and assets'
 }
 foreach($app in $catalog){
@@ -21,7 +21,7 @@ foreach($app in $catalog){
         Same "catalog/$($app.id)/$skin$suffix" ([IO.File]::ReadAllBytes((Join-Path $BuildDirectory "generated/CatalogIcons/$skin/$($app.id)$suffix.png"))) ([IO.File]::ReadAllBytes((Join-Path $root "assets/visual-identity/$source")))
     }}
     if($app.available){
-        $zip=[IO.Compression.ZipFile]::OpenRead((Join-Path $BuildDirectory "Bundled/$($app.id).zhplugin"))
+        $zip=[IO.Compression.ZipFile]::OpenRead((Join-Path $BuildDirectory "Bundled/$($app.id).zbox"))
         try{$manifestStream=$zip.GetEntry('manifest.json').Open();$reader=[IO.StreamReader]::new($manifestStream);try{$manifest=$reader.ReadToEnd()|ConvertFrom-Json}finally{$reader.Dispose()};if(!$zip.GetEntry($manifest.entry)){throw "Bundle entry missing: $($app.id)"}
         foreach($key in @('id','runtime','version','minimumHostVersion','maximumHostVersion','hostProtocol')){
             if([string]$app.$key -ne [string]$manifest.$key){throw "Catalog $key differs from bundle: $($app.id)"}

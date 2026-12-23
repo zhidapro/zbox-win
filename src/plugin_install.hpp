@@ -2,7 +2,7 @@
 #include "plugin_package.hpp"
 #include <functional>
 namespace zbox {
-enum class InstallIntent { Install, Update, AutomaticUpdate, InstallEnabled, Rollback };
+enum class InstallIntent { Install, Update, AutomaticUpdate, InstallEnabled, Rollback, Repair };
 struct InstalledPlugin {
     std::string id,version,sha256;
     PackageSource source=PackageSource::LocalImport;
@@ -15,6 +15,8 @@ struct InstalledPlugin {
     // Derived from the verified manifest, not separate persisted authorities.
     std::string runtime;
     std::vector<std::string> storageDirectories;
+    std::string highestSha256;
+    bool needsRepair=false; // Only set for review of the matching original archive.
 };
 struct InstallError : std::runtime_error {
     std::string code;
@@ -46,6 +48,7 @@ public:
 class PluginInstaller {
 public:
     static std::vector<std::string> OfflineGrants(const PluginManifest& candidate,const InstalledPlugin* previous);
+    static std::optional<InstalledPlugin> ReviewLocal(const std::filesystem::path& root,const PreparedPlugin&,bool rollback=false);
     static InstalledPlugin Install(const PreparedPlugin&,const std::filesystem::path& root,
         const HostCompatibility&,InstallIntent,bool running=false);
     static PreparedPlugin PrepareRollback(const std::filesystem::path& root,const std::string& id,

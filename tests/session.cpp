@@ -36,7 +36,7 @@ struct Fixture {
     ~Fixture(){try{fs::remove_all(root);}catch(...){std::cerr<<"test directory retained: "<<root<<'\n';}}
     fs::path Record(const std::string& app=id)const{return data/L"plugins"/app/L"record.json";}
     fs::path Current()const{return data/L"plugins"/id/L"current";}
-    PreparedPlugin Prepare(const std::string& version="1.0.0",const std::string& app=id){auto archive=root/L"input.zhplugin";auto manifest=Manifest(version,app);if(preparesClose)manifest.insert(1,"\"preparesClose\":true,");Write(archive,Zip({{"manifest.json",manifest},{"bin/tool.exe",peer}}));return PreparePluginPackage(archive,staging,host,PackageSource::LocalImport);}
+    PreparedPlugin Prepare(const std::string& version="1.0.0",const std::string& app=id){auto archive=root/L"input.zbox";auto manifest=Manifest(version,app);if(preparesClose)manifest.insert(1,"\"preparesClose\":true,");Write(archive,Zip({{"manifest.json",manifest},{"bin/tool.exe",peer}}));return PreparePluginPackage(archive,staging,host,PackageSource::LocalImport);}
     void Enable(const std::string& app=id){PluginInstaller::SetEnabled(data,app,true);}
     void Install(bool enabled=true,const std::string& app=id){auto p=Prepare("1.0.0",app);PluginInstaller::Install(p,data,host,InstallIntent::Install);if(enabled)Enable(app);}
     std::unique_ptr<InstalledNativeSession> Start(const std::string& app=id){return InstalledNativeSession::Start(data,app,host,{{"language","zh-CN"}});}
@@ -59,7 +59,7 @@ int wmain(int argc,wchar_t** argv){
     test("bundled update replaces a running close-protected peer once",[](Fixture& f){
         f.preparesClose=true;
         f.Prepare();
-        auto archive=f.root/L"input.zhplugin";
+        auto archive=f.root/L"input.zbox";
         auto old=PreparePluginPackage(archive,f.staging,host,PackageSource::Bundled);
         PluginInstaller::Install(old,f.data,host,InstallIntent::Install);f.Enable();
         InstalledNativeSupervisor supervisor(f.data,host);

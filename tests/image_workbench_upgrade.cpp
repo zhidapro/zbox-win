@@ -9,17 +9,17 @@ int wmain(int argc,wchar_t** argv){try{
     auto root=fs::temp_directory_path()/(L"zbox-image-upgrade-"+std::to_wstring(GetCurrentProcessId())+L"-"+std::to_wstring(GetTickCount64())),data=root/L"data",staging=root/L"staging";
     fs::create_directories(data);fs::create_directories(staging);
     for(const auto* id:{"official.json","official.diff"}){
-        auto old=PreparePluginPackage(fs::path(argv[1])/(Wide(id)+L".zhplugin"),staging,WindowsHost,PackageSource::Bundled);
+        auto old=PreparePluginPackage(fs::path(argv[1])/(Wide(id)+L".zbox"),staging,WindowsHost,PackageSource::Bundled);
         PluginInstaller::Install(old,data,WindowsHost,InstallIntent::Install);PluginInstaller::SetEnabled(data,id,std::string_view(id)=="official.json");
         fs::create_directories(data/L"business"/Wide(id));std::ofstream(data/L"business"/Wide(id)/L"sentinel.txt")<<"keep";
     }
-    auto image=PreparePluginPackage(ExeDirectory()/L"Bundled/official.image-workbench.zhplugin",staging,WindowsHost,PackageSource::Bundled);
+    auto image=PreparePluginPackage(ExeDirectory()/L"Bundled/official.image-workbench.zbox",staging,WindowsHost,PackageSource::Bundled);
     PluginInstaller::Install(image,data,WindowsHost,InstallIntent::Install);PluginInstaller::Uninstall(data,"official.image-workbench");
     auto results=UpdateInstalledBundles(data,staging,WindowsHost,WindowsBundles());
     for(const auto& result:results)Require(result.status!=BundledUpdateStatus::Failed&&result.status!=BundledUpdateStatus::CleanupPending,"automatic update failed");
     for(const auto* id:{"official.json","official.diff"}){
         auto state=PluginInstaller::Read(data,id);Require(state&&state->installed,"lost installed app");Require(state->enabled==(std::string_view(id)=="official.json"),"enabled state changed");
-        auto current=PreparePluginPackage(ExeDirectory()/L"Bundled"/(Wide(id)+L".zhplugin"),staging,WindowsHost,PackageSource::Bundled);
+        auto current=PreparePluginPackage(ExeDirectory()/L"Bundled"/(Wide(id)+L".zbox"),staging,WindowsHost,PackageSource::Bundled);
         Require(state->version==current.Manifest().version,"bundle did not update");Require(fs::exists(data/L"business"/Wide(id)/L"sentinel.txt"),"business data lost");
     }
     Require(!PluginInstaller::Read(data,"official.image-workbench")->installed,"restored uninstalled app");

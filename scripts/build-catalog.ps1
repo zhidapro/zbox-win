@@ -27,7 +27,7 @@ $header="#pragma once`n#include <array>`n#include <span>`nnamespace zbox {`nstru
 $catalogRows=''
 $escape={param([string]$value) $value.Replace('\','\\').Replace('"','\"').Replace("`r",'\r').Replace("`n",'\n').Replace("`t",'\t')}
 foreach($row in $rows){
-    $zip=[IO.Compression.ZipFile]::OpenRead((Join-Path $BundleDirectory "$($row.id).zhplugin"))
+    $zip=[IO.Compression.ZipFile]::OpenRead((Join-Path $BundleDirectory "$($row.id).zbox"))
     try {
         $reader=[IO.StreamReader]::new($zip.GetEntry('manifest.json').Open())
         try {$manifest=$reader.ReadToEnd()|ConvertFrom-Json} finally {$reader.Dispose()}

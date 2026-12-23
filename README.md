@@ -37,6 +37,8 @@ ZBox 是一款专为程序员、设计师、自媒体从业者等办公人士开
 
 ## 轻应用列表
 
+「我的 → 本地导入」只接受 `.zbox` 轻应用包，支持第三方离线 Web 轻应用。使用 [Web 轻应用开发包](SDK/README.md)可以在 Windows 上创建、校验和打包。支持双端的 v3 应用只需分发一个 `.zbox`，Windows x64 和 macOS 都能直接导入原件。两端均需具备 v3 支持的宿主。
+
 Windows 目录提供 23 款按需安装的轻应用，其中 12 款为原生应用，11 款使用 WebView2。宿主零预装。点击下方截图可查看大图。[Windows 使用手册](docs/light-apps.md) · [macOS 版轻应用说明](https://gitee.com/zhidapro/zbox-mac/blob/master/README.md)
 
 |轻应用|功能|使用场景|实际界面|

@@ -1,7 +1,7 @@
 $ErrorActionPreference='Stop'
 Add-Type -AssemblyName System.IO.Compression
 foreach($id in @('official.screenshot','official.pin','official.capture-pin')) {
-    $path=Join-Path $PSScriptRoot ($id+'.zip')
+    $path=Join-Path $PSScriptRoot ($id+'.zbox')
     $file=[IO.File]::Open($path,[IO.FileMode]::Create)
     $zip=[IO.Compression.ZipArchive]::new($file,[IO.Compression.ZipArchiveMode]::Create)
     try {

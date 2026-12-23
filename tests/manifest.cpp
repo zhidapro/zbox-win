@@ -89,6 +89,8 @@ int wmain(int argc,wchar_t** argv) {
             auto app=localWeb(offline);
             Require(app.schemaVersion==3&&app.publisher=="Example"&&app.dataVersion==1&&app.web->bridgeVersion==1);
             Require(app.minimumHostVersion=="1.1.2"&&!app.maximumHostVersion&&app.actions.at(0).id=="open");
+            auto mac=ReadPluginManifest(offline,{"2.0.5","macos",1},PackageSource::LocalImport,root);
+            Require(mac.minimumHostVersion=="2.0.5"&&mac.maximumHostVersion=="2.9.0");
             Require(app.locales.at("en").name=="Draft"&&app.locales.at("en").actions.at("open")=="Open");
             Require(app.purposes.at("storage.writeText")=="Save drafts"&&app.web->storageDirectories.at(0)=="drafts");
             localWeb(offline,"3.0.0");
@@ -101,6 +103,11 @@ int wmain(int argc,wchar_t** argv) {
             auto defaults=Replace(win,R"("platformVersions": {"windows-x86_64":{"minimumHostVersion":"1.1.2"}},)","");
             Reject("$.minimumHostVersion",[&]{localWeb(defaults);},"host_too_old");
             localWeb(Replace(defaults,"2.0.5","1.1.2"));
+        });
+        test("offline v3 rejects invalid Windows components before install",[&]{
+            Reject("$.id",[&]{localWeb(Replace(offline,"example.offline","con.offline"));},"unsafe_path");
+            localWeb(Replace(offline,"drafts\"]",std::string(255,'a')+"\"]"));
+            Reject("$.web.storageDirectories",[&]{localWeb(Replace(offline,"drafts\"]",std::string(256,'a')+"\"]"));},"unsafe_path");
         });
         test("offline v3 typed preferences",[&]{
             auto fields=localWeb(offline).settings;

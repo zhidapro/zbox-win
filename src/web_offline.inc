@@ -4,7 +4,7 @@ constexpr UINT SaveOfflineFile=WM_APP+83;
 constexpr UINT_PTR OfflineActionTimer=6;
 offline::Policy policy;
 std::set<std::string> installedGrants;
-std::map<std::string,size_t> inventory;
+offline::ResourceIndex inventory;
 std::string activationToken,settingsJSON;
 struct PendingAction {ControlMessage request;ULONGLONG deadline;};
 std::map<std::string,PendingAction> actions;
@@ -92,10 +92,10 @@ void IndexOfflinePackage(){
         if(!yyjson_is_false(yyjson_obj_get(file,"directory")))continue;
         auto name=Field(file,"path");
         auto length=yyjson_obj_get(file,"size");
-        if(!yyjson_is_uint(length)||!inventory.emplace(name,static_cast<size_t>(yyjson_get_uint(length))).second)
-            throw std::runtime_error("package_changed");
+        if(!yyjson_is_uint(length))throw std::runtime_error("package_changed");
+        inventory.Add(name,static_cast<size_t>(yyjson_get_uint(length)));
     }
-    if(!inventory.contains(manifest.entry))throw std::runtime_error("package_changed");
+    if(inventory.Get(manifest.entry).name!=manifest.entry)throw std::runtime_error("package_changed");
     activationToken=Utf8(RandomPipeName());
 }
 HRESULT OfflineResource(ICoreWebView2WebResourceRequest* request,
@@ -107,11 +107,11 @@ HRESULT OfflineResource(ICoreWebView2WebResourceRequest* request,
         const bool get=SUCCEEDED(hr)&&raw&&std::wstring_view(raw)==L"GET";CoTaskMemFree(raw);
         if(!get||!policy.Active()||!address.starts_with(LocalOrigin))throw std::runtime_error("origin");
         auto name=offline::DecodePath(Utf8(address.substr(LocalOrigin.size())));
-        const auto type=OfflineWebMimeType(name);
-        auto it=inventory.find(name);
-        if(it==inventory.end()||type.empty()||(type=="text/html"&&name!=manifest.entry))throw std::runtime_error("type");
-        const auto path=IoPath(root/ValidatePluginRelativePath(name,"resource"));
-        auto length=it->second;
+        const auto& resource=inventory.Get(name);
+        const auto type=OfflineWebMimeType(resource.name);
+        if(type.empty()||(type=="text/html"&&name!=manifest.entry))throw std::runtime_error("type");
+        const auto path=IoPath(root/ValidatePluginRelativePath(resource.name,"resource"));
+        auto length=resource.length;
         if(length>PluginExpandedLimit||length!=std::filesystem::file_size(path))throw std::runtime_error("size");
         std::vector<unsigned char> bytes(length);
         std::ifstream file(path,std::ios::binary);

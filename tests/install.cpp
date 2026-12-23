@@ -1,4 +1,5 @@
 #include "plugin_install.hpp"
+#include "io_path.hpp"
 #include "plugin_updates.hpp"
 #include "common.hpp"
 #include "miniz.h"
@@ -50,7 +51,7 @@ struct Fixture {
     explicit Fixture(fs::path existing={}) {
         static unsigned counter=0;
         root=existing.empty()?fs::temp_directory_path()/(L"zbox-install-"+std::to_wstring(GetCurrentProcessId())+L"-"+std::to_wstring(GetTickCount64())+L"-"+std::to_wstring(++counter)):existing;
-        owns=existing.empty(); staging=root/L"staging"; data=root/L"data"; archive=root/L"input.zhplugin";
+        owns=existing.empty(); staging=root/L"staging"; data=root/L"data"; archive=root/L"input.zbox";
         current=data/L"plugins"/appID/L"current";record=current.parent_path()/L"record.json";tx=data/L"plugins"/L".transactions"/appID;
         if(owns) {
             Require(fs::create_directory(root));fs::create_directory(staging);fs::create_directory(data);
@@ -112,6 +113,33 @@ int wmain(int argc,wchar_t** argv) {
         SetInstallTestHook({});
 #endif
     };
+    if(argc==2)test("offline Web inventory keeps the full 1024-byte package path budget", [&]{
+        Fixture f;
+        const auto source=fs::path(argv[1]);
+        const auto icon=Read(source/L"resources/brand.png");
+        const auto manifest=Read(source/L"tests/fixtures/manifest/offline.json");
+        const HostCompatibility target{"1.1.2","windows-x86_64",1};
+        const std::string id="example.offline";
+        std::string name="current/"; // Authored directory, distinct from the host's own prefix.
+        for(int i=0;i<4;++i)name+=std::string(250,'a')+"/";
+        name+="boundary.txt";
+        Require(name.size()==1024);
+        auto stage=[&](const std::string& asset){
+            Write(f.archive,Zip({{"manifest.json",manifest},{"icon.png",icon},{"index.html","<html></html>"},{asset,"asset"}}));
+            return PreparePluginPackage(f.archive,f.staging,target,PackageSource::LocalImport);
+        };
+        try { stage("x"+name); throw std::runtime_error("oversized package path admitted"); }
+        catch(const ManifestError& error){ Require(error.code=="unsafe_path"); }
+        auto package=stage(name);
+        PluginInstaller::Install(package,f.data,target,InstallIntent::InstallEnabled);
+        Require(Read(IoPath(f.data/L"plugins"/id/L"current"/name))=="asset");
+        {auto lease=PluginInstaller::AcquireForRun(f.data,id,target);Require(lease.Manifest().id==id);}
+        PluginInstaller::SetEnabled(f.data,id,false);
+        Require(!PluginInstaller::Read(f.data,id)->enabled);
+        PluginInstaller::Uninstall(f.data,id);
+        Require(!fs::exists(f.data/L"plugins"/L".transactions"/id));
+        f.Intact();
+    });
     if(argc==2)test("offline Web transactions pin the reviewed ZIP and preserve grants and rollback", [&]{
         Fixture f;
         const auto source=fs::path(argv[1]);
@@ -164,6 +192,25 @@ int wmain(int argc,wchar_t** argv) {
         Require(state.opened&&PluginInstaller::Read(f.data,id)->opened);
         Reject([&]{PluginInstaller::Install(second,f.data,target,InstallIntent::Update);},"version_not_newer");
         Require(!fs::exists(installed/L"previous.zbox"));
+        Require(state.highestSha256==third.Sha256());
+        Require(PluginInstaller::Read(f.data,id)->highestSha256==third.Sha256());
+        Reject([&]{PluginInstaller::ReviewLocal(f.data,first);},"same_package");
+        auto conflict=prepare("1.2.0",R"(["drafts","different"])");
+        Reject([&]{PluginInstaller::ReviewLocal(f.data,conflict);},"version_conflict");
+        Reject([&]{PluginInstaller::Install(conflict,f.data,target,InstallIntent::Update);},"version_conflict");
+        // Old rollback receipts lack evidence for the higher version; do not
+        // infer it from the low version's digest or an incoming archive.
+        const auto receipt=installed/L"record.json";
+        const auto bytes=Read(receipt);
+        const std::string hashField=",\"highestSha256\":\""+third.Sha256()+"\"";
+        auto legacy=bytes;
+        legacy.erase(legacy.find(hashField),hashField.size());
+        Write(receipt,legacy);
+        Reject([&]{PluginInstaller::ReviewLocal(f.data,third);},"version_conflict");
+        Write(receipt,bytes);
+        Require(PluginInstaller::ReviewLocal(f.data,third)->highestSha256==third.Sha256());
+        state=PluginInstaller::Install(third,f.data,target,InstallIntent::Update);
+        Require(!state.enabled&&state.version=="1.2.0"&&state.previousVersion=="1.0.0");
         auto next=prepare("1.3.0",R"(["drafts","notes"])");
         state=PluginInstaller::Install(next,f.data,target,InstallIntent::Update);
         Require(state.previousVersion=="1.0.0"&&state.previousSha256==first.Sha256()&&state.grants.empty());
@@ -182,6 +229,20 @@ int wmain(int argc,wchar_t** argv) {
         auto backup=PluginInstaller::PrepareRollback(f.data,id,f.staging,target);
         state=PluginInstaller::Install(backup,f.data,target,InstallIntent::Rollback);
         Require(state.grants==preview&&state.version=="1.3.0");
+        // Only the original archive can repair an installed generation.
+        Write(installed/L"current/index.html","damaged");
+        Reject([&]{PluginInstaller::Read(f.data,id);},"tree_changed");
+        Reject([&]{PluginInstaller::ReviewLocal(f.data,changed);},"tree_changed");
+        auto repair=PluginInstaller::ReviewLocal(f.data,next);
+        Require(repair&&repair->needsRepair&&repair->grants==preview);
+        Write(installed/L"current/foreign.txt","preserve");
+        Reject([&]{PluginInstaller::Install(next,f.data,target,InstallIntent::Repair);},"unknown_content");
+        Require(Read(installed/L"current/foreign.txt")=="preserve");
+        fs::remove(installed/L"current/foreign.txt");
+        state=PluginInstaller::Install(next,f.data,target,InstallIntent::Repair);
+        Require(state.opened&&!state.enabled&&state.grants==preview&&state.highestSha256==changed.Sha256());
+        Require(Read(installed/L"current/index.html")=="<html></html>");
+        Reject([&]{PluginInstaller::Install(next,f.data,target,InstallIntent::Repair);},"repair_unavailable");
         state=PluginInstaller::Install(prepare("1.6.0"),f.data,target,InstallIntent::Update);
         Require(state.previousVersion=="1.3.0");
         for(auto name:{L"previous.zbox",L"active.zbox"}){
@@ -194,11 +255,23 @@ int wmain(int argc,wchar_t** argv) {
             fs::remove(path/L"unknown.txt");fs::remove(path);
             fs::rename(f.root/name,path);
         }
+        fs::remove(installed/L"current/manifest.json");
+        auto latest=prepare("1.6.0");
+        state=PluginInstaller::Install(latest,f.data,target,InstallIntent::Repair);
+        Require(state.previousVersion=="1.3.0"&&PluginInstaller::PrepareRollback(f.data,id,f.staging,target).Sha256()==next.Sha256());
         fs::remove(installed/L"previous.zbox");
         Require(PluginInstaller::Read(f.data,id)->previousVersion.empty());
         Reject([&]{PluginInstaller::PrepareRollback(f.data,id,f.staging,target);},"rollback_unavailable");
         PluginInstaller::Uninstall(f.data,id);
         Require(!fs::exists(installed/L"active.zbox")&&PluginInstaller::Read(f.data,id)->grants.empty());
+        PluginInstaller::Install(latest,f.data,target,InstallIntent::InstallEnabled);
+        Write(installed/L"opened","");
+        PluginInstaller::Install(prepare("1.7.0"),f.data,target,InstallIntent::Update);
+        PluginInstaller::Install(latest,f.data,target,InstallIntent::Rollback);
+        PluginInstaller::Uninstall(f.data,id);
+        Reject([&]{PluginInstaller::Install(latest,f.data,target,InstallIntent::InstallEnabled);},"version_not_newer");
+        state=PluginInstaller::Install(prepare("1.7.0"),f.data,target,InstallIntent::InstallEnabled);
+        Require(state.version=="1.7.0"&&state.enabled);
         f.Intact();
     });
     test("first install is disabled and keeps original prepared ownership",[]{Fixture f;auto p=f.Prepare();auto original=p.Root();auto r=PluginInstaller::Install(p,f.data,host,InstallIntent::Install);Require(!r.enabled&&fs::exists(original));f.Version("1.0.0");p.Discard();Require(!fs::exists(original));f.Version("1.0.0");});
@@ -247,7 +320,15 @@ int wmain(int argc,wchar_t** argv) {
     test("uninstall refuses foreign payload content and keeps it",[]{Fixture f;f.Initial();Write(f.current/L"foreign.txt","keep");Reject([&]{PluginInstaller::Uninstall(f.data,appID);},"tree_changed");Require(Read(f.current/L"foreign.txt")=="keep");f.Intact();});
     test("uninstall missing item does not fabricate a tombstone",[]{Fixture f;Reject([&]{PluginInstaller::Uninstall(f.data,appID);},"not_installed");Require(!fs::exists(f.record));f.Intact();});
     for(bool enabled:{false,true})test("bundle coordinator preserves enabled state and is idempotent",[=]{Fixture f;f.Initial(enabled,PackageSource::Bundled);auto p=f.Prepare("2.0.0",PackageSource::Bundled);auto results=UpdateInstalledBundles(f.data,f.staging,host,{{appID,f.archive}});Require(results.size()==1&&results[0].status==BundledUpdateStatus::Updated);f.Version("2.0.0",enabled);results=UpdateInstalledBundles(f.data,f.staging,host,{{appID,f.archive}});Require(results[0].status==BundledUpdateStatus::Current);f.Version("2.0.0",enabled);});
-    test("bundle coordinator skips absent and third-party without opening archive",[]{Fixture f;f.Initial();auto results=UpdateInstalledBundles(f.data,f.staging,host,{{"example.absent",f.root/L"missing.zip"},{appID,f.root/L"missing.zip"}});Require(results[0].status==BundledUpdateStatus::NotInstalled&&results[1].status==BundledUpdateStatus::ThirdParty);f.Version("1.0.0");});
+    test("bundle coordinator skips absent and third-party without opening archive",[]{Fixture f;f.Initial();auto results=UpdateInstalledBundles(f.data,f.staging,host,{{"example.absent",f.root/L"missing.zbox"},{appID,f.root/L"missing.zbox"}});Require(results[0].status==BundledUpdateStatus::NotInstalled&&results[1].status==BundledUpdateStatus::ThirdParty);f.Version("1.0.0");});
+    test("matching hash cannot admit a different package extension",[]{
+        Fixture f;f.Initial(false,PackageSource::Bundled);
+        const auto renamed=f.root/L"matching.zip";
+        fs::copy_file(f.archive,renamed);
+        const auto result=UpdateInstalledBundles(f.data,f.staging,host,{{appID,renamed}}).front();
+        Require(result.status==BundledUpdateStatus::Failed&&result.error=="invalid_package_extension");
+        f.Version("1.0.0",false);
+    });
     test("matching bundled archive does not create or require staging",[]{
         Fixture f;f.Initial(false,PackageSource::Bundled);
         const auto unavailable=f.root/L"unused-staging";
@@ -258,7 +339,7 @@ int wmain(int argc,wchar_t** argv) {
     test("bundle coordinator rejects different content at same version",[]{Fixture f;f.Initial(false,PackageSource::Bundled);Write(f.archive,Zip({{"manifest.json",Manifest("1.0.0")},{"bin/tool.exe","different"}}));auto results=UpdateInstalledBundles(f.data,f.staging,host,{{appID,f.archive}});Require(results[0].status==BundledUpdateStatus::Failed&&results[0].error=="same_version_payload_changed");f.Version("1.0.0");});
     test("bundle coordinator does not close active app",[]{Fixture f;f.Initial(true,PackageSource::Bundled);auto p=f.Prepare("2.0.0",PackageSource::Bundled);auto lease=PluginInstaller::AcquireForRun(f.data,appID,host);auto results=UpdateInstalledBundles(f.data,f.staging,host,{{appID,f.archive}});Require(results[0].status==BundledUpdateStatus::Failed&&results[0].error=="running_update_requires_close");f.Version("1.0.0",true);});
     test("bundle coordinator rejects duplicate identities before mutation",[]{Fixture f;f.Initial(false,PackageSource::Bundled);auto p=f.Prepare("2.0.0",PackageSource::Bundled);try{UpdateInstalledBundles(f.data,f.staging,host,{{appID,f.archive},{appID,f.archive}});}catch(const std::invalid_argument&){f.Version("1.0.0");return;}throw std::runtime_error("accepted duplicates");});
-    test("bundle failure does not prevent another item update",[]{Fixture f;f.Initial(false,PackageSource::Bundled);auto second=f.Prepare("1.0.0",PackageSource::Bundled,"example.other");PluginInstaller::Install(second,f.data,host,InstallIntent::Install);auto p=f.Prepare("2.0.0",PackageSource::Bundled);auto results=UpdateInstalledBundles(f.data,f.staging,host,{{"example.other",f.root/L"missing.zip"},{appID,f.archive}});Require(results[0].status==BundledUpdateStatus::Failed&&results[1].status==BundledUpdateStatus::Updated);f.Version("2.0.0");Require(PluginInstaller::Read(f.data,"example.other")->version=="1.0.0");});
+    test("bundle failure does not prevent another item update",[]{Fixture f;f.Initial(false,PackageSource::Bundled);auto second=f.Prepare("1.0.0",PackageSource::Bundled,"example.other");PluginInstaller::Install(second,f.data,host,InstallIntent::Install);auto p=f.Prepare("2.0.0",PackageSource::Bundled);auto results=UpdateInstalledBundles(f.data,f.staging,host,{{"example.other",f.root/L"missing.zbox"},{appID,f.archive}});Require(results[0].status==BundledUpdateStatus::Failed&&results[1].status==BundledUpdateStatus::Updated);f.Version("2.0.0");Require(PluginInstaller::Read(f.data,"example.other")->version=="1.0.0");});
     test("bundle archive identity must match catalog item",[]{Fixture f;f.Initial(false,PackageSource::Bundled);auto p=f.Prepare("2.0.0",PackageSource::Bundled,"example.other");auto results=UpdateInstalledBundles(f.data,f.staging,host,{{appID,f.archive}});Require(results[0].status==BundledUpdateStatus::Failed&&results[0].error=="bundle_identity_mismatch");f.Version("1.0.0");});
     for(auto intent:{InstallIntent::Update,InstallIntent::AutomaticUpdate}) test("update cannot restore absent item",[=]{Fixture f;auto p=f.Prepare();Reject([&]{PluginInstaller::Install(p,f.data,host,intent);},"not_installed");Require(!PluginInstaller::Read(f.data,appID));f.Intact();});
     test("bundled cannot replace local import",[]{Fixture f;f.Initial();auto p=f.Prepare("2.0.0",PackageSource::Bundled);Reject([&]{PluginInstaller::Install(p,f.data,host,InstallIntent::AutomaticUpdate);},"source_mismatch");f.Version("1.0.0");});
@@ -299,7 +380,7 @@ int wmain(int argc,wchar_t** argv) {
     if(temporaryVolume!=buildVolume) test("real cross-volume prepared package is refused",[]{
         Fixture f;auto other=fs::current_path()/(L"install-volume-"+std::to_wstring(GetCurrentProcessId())+L"-"+std::to_wstring(GetTickCount64()));Require(fs::create_directory(other));
         struct Cleanup{fs::path path;~Cleanup(){try{RemoveTestTree(path);}catch(...){}}} cleanup{other};
-        auto archive=other/L"input.zhplugin";Write(archive,Zip({{"manifest.json",Manifest("1.0.0")},{"bin/tool.exe","fixture"}}));
+        auto archive=other/L"input.zbox";Write(archive,Zip({{"manifest.json",Manifest("1.0.0")},{"bin/tool.exe","fixture"}}));
         auto prepared=PreparePluginPackage(archive,other,host,PackageSource::LocalImport);
         try{PluginInstaller::Install(prepared,f.data,host,InstallIntent::Install);throw std::runtime_error("accepted cross volume");}catch(const PackageError& e){Require(e.code=="cross_volume");}
         Require(!fs::exists(f.tx)&&!fs::exists(f.current)&&fs::exists(prepared.Root()));f.Intact();

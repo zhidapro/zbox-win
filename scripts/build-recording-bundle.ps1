@@ -12,7 +12,7 @@ foreach($file in (Get-ChildItem -LiteralPath (Join-Path $BuildDirectory 'recordi
 }
 Add-Type -AssemblyName System.IO.Compression
 $out=Join-Path $BuildDirectory 'Bundled';[IO.Directory]::CreateDirectory($out)|Out-Null
-$file=[IO.File]::Open((Join-Path $out 'official.recording.zhplugin'),[IO.FileMode]::Create)
+$file=[IO.File]::Open((Join-Path $out 'official.recording.zbox'),[IO.FileMode]::Create)
 $zip=[IO.Compression.ZipArchive]::new($file,[IO.Compression.ZipArchiveMode]::Create)
 try{
     $entry=$zip.CreateEntry('manifest.json');$entry.LastWriteTime=[DateTimeOffset]::new(2020,1,1,0,0,0,[TimeSpan]::Zero);$stream=$entry.Open();$bytes=[Text.UTF8Encoding]::new($false).GetBytes(($manifest|ConvertTo-Json -Depth 12 -Compress));$stream.Write($bytes,0,$bytes.Length);$stream.Dispose()

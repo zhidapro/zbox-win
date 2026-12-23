@@ -53,7 +53,7 @@ with the recording light app in the signed Windows market.
         foreach ($file in $files) {
             $relative = [IO.Path]::GetRelativePath($stage, $file.FullName).Replace('\', '/')
             if ($relative -in @('zbox-host.exe','zbox-updater.exe')) { continue }
-            $compression = if ($relative -match '\.(zhplugin|tar\.gz)$') { 'NoCompression' } else { 'Optimal' }
+            $compression = if ($relative -match '\.(zbox|tar\.gz)$') { 'NoCompression' } else { 'Optimal' }
             [IO.Compression.ZipFileExtensions]::CreateEntryFromFile(
                 $zip, $file.FullName, "$baseName/$relative", $compression
             ) | Out-Null

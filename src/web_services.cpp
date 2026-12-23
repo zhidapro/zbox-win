@@ -54,6 +54,39 @@ std::string ReadOfflineText(const fs::path& path,size_t limit){
     if(Utf8(Wide(bytes))!=bytes)Fail("invalid_text");
     return Quote(bytes);
 }
+// Project the post-write inventory before creating anything. Declared roots
+// are free, nested folders and the destination itself each cost one item.
+void CheckStorageQuota(const fs::path& base,const std::vector<std::string>& directories,
+                       const fs::path& relative,size_t bytes,bool offline){
+    constexpr size_t byteLimit=32*1024*1024;
+    if(bytes>byteLimit)Fail("quota_exceeded");
+    size_t count=0;
+    const auto target=base/relative;
+    if(offline){
+        Safe(target);
+        auto current=base;
+        for(const auto& part:relative){
+            current/=part;
+            if(current.parent_path()!=base&&!fs::exists(IoPath(current)))++count;
+        }
+    }
+    for(const auto& dir:directories){
+        const auto folder=base/Wide(dir);
+        Safe(folder);
+        const auto tree=IoPath(folder,true);
+        if(!fs::exists(tree))continue;
+        for(const auto& file:fs::recursive_directory_iterator(tree)){
+            const auto path=folder/file.path().lexically_relative(tree);
+            Safe(path);
+            if(++count>4096)Fail("quota_exceeded");
+            if(file.is_regular_file()&&path!=target){
+                auto size=file.file_size();
+                if(size>byteLimit-bytes)Fail("quota_exceeded");
+                bytes+=size;
+            }
+        }
+    }
+}
 void Write(const fs::path& path,std::span<const unsigned char> bytes){Safe(path);fs::create_directories(IoPath(path.parent_path()));Safe(path.parent_path());auto temp=path.parent_path()/(L".writing-"+Wide(UUID()));HANDLE file=CreateFileW(IoPath(temp).c_str(),GENERIC_WRITE,0,nullptr,CREATE_NEW,FILE_ATTRIBUTE_NORMAL,nullptr);if(file==INVALID_HANDLE_VALUE)Fail("archive_failed");DWORD written{};bool ok=WriteFile(file,bytes.data(),static_cast<DWORD>(bytes.size()),&written,nullptr)&&written==bytes.size()&&FlushFileBuffers(file);CloseHandle(file);if(!ok||!MoveFileExW(IoPath(temp).c_str(),IoPath(path).c_str(),MOVEFILE_REPLACE_EXISTING|MOVEFILE_WRITE_THROUGH)){DeleteFileW(IoPath(temp).c_str());Fail("archive_failed");}}
 void WriteText(const fs::path& path,std::string_view text){Write(path,{reinterpret_cast<const unsigned char*>(text.data()),text.size()});}
 std::string SaveTextFile(HWND owner,const std::string& suggested,const Bytes& bytes,std::function<void()>* cancel){
@@ -317,7 +350,13 @@ std::string Services::Call(const std::string& method,yyjson_val* value){
         auto id=Get(value,"id");if(method=="transfer.discard"){discard(id);return "true";}auto& entry=token(id);auto offset=Number(value,"offset");if(method=="transfer.append"){auto bytes=Decode(Get(value,"data"));if(bytes.empty()||offset!=entry.bytes.size()||offset+bytes.size()>entry.expected)Fail("transfer_failed");entry.bytes.insert(entry.bytes.end(),bytes.begin(),bytes.end());return "true";}if(method=="transfer.chunk"){if(entry.expected!=entry.bytes.size()||offset>entry.bytes.size())Fail("transfer_failed");auto end=std::min(offset+ChunkLimit,entry.bytes.size());return "{\"data\":"+Quote(Base64(std::span(entry.bytes).subspan(offset,end-offset)))+",\"next\":"+std::to_string(end)+",\"size\":"+std::to_string(entry.bytes.size())+"}";}Fail("unknown_method");
     }
     if(method.starts_with("storage.")){
-        auto key=Get(value,"path");auto relative=Relative(key);auto directory=Utf8(relative.begin()->wstring());
+        auto key=Get(value,"path");
+        // Offline storage has its own root. The shorter archive key limit
+        // and reserved archive metadata names only apply to legacy services.
+        fs::path relative;
+        try{relative=offline?ValidatePluginRelativePath(key,"storage.path"):Relative(key);}
+        catch(const ManifestError&){if(!offline)throw;Fail("permission_denied");}
+        auto directory=Utf8(relative.begin()->wstring());
         if(!manifest.web||std::find(manifest.web->storageDirectories.begin(),manifest.web->storageDirectories.end(),directory)==manifest.web->storageDirectories.end()||std::distance(relative.begin(),relative.end())<2)Fail("permission_denied");
         auto base=!offline&&manifest.web->storageRoot=="business"?business:business/L"web-storage",path=base/relative;
         const size_t limit=documentLimit;
@@ -338,7 +377,7 @@ std::string Services::Call(const std::string& method,yyjson_val* value){
             auto transfer=yyjson_obj_get(value,"transfer");std::string content,token;
             if(offline&&transfer)Fail("invalid_arguments");
             if(transfer){token=Text(transfer);auto found=transfers.find(token);if(found==transfers.end()||found->second.expected!=found->second.bytes.size())Fail("transfer_failed");content.assign(found->second.bytes.begin(),found->second.bytes.end());}else content=Get(value,"text");
-            if(content.size()>limit)Fail(offline?"too_large":"transfer_failed");Wide(content);size_t total=content.size(),count=0;
+            if(content.size()>limit)Fail(offline?"too_large":"transfer_failed");Wide(content);
             if(manifest.id=="official.prompt-library")promptsettings::Validate(content);
             std::optional<websettings::NewsCacheLock> cacheLock;
             if(manifest.id=="official.hot-news"){
@@ -348,7 +387,7 @@ std::string Services::Call(const std::string& method,yyjson_val* value){
                 if(Get(yyjson_doc_get_root(doc.get()),"cacheRevision")!=settings["cacheRevision"])
                     Fail("configuration_changed");
             }
-            for(const auto& dir:manifest.web->storageDirectories){auto folder=base/Wide(dir);Safe(folder);if(fs::exists(IoPath(folder)))for(const auto& file:fs::recursive_directory_iterator(IoPath(folder))){Safe(file.path());if(++count>4096)Fail("quota_exceeded");if(file.is_regular_file()&&file.path()!=path)total+=file.file_size();if(total>32*1024*1024)Fail("quota_exceeded");}}
+            CheckStorageQuota(base,manifest.web->storageDirectories,relative,content.size(),offline);
             WriteText(path,content);if(!token.empty()){reserved-=transfers.at(token).expected;transfers.erase(token);}return "true";
         }Fail("unknown_method");
     }

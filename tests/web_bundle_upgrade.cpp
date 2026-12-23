@@ -30,10 +30,10 @@ void TestUpgrade(const fs::path& root,const fs::path& oldDir,const fs::path& new
     auto updates=WindowsBundles();
     const std::set<std::string> additions{"official.hot-news","official.timestamp","official.network-assistant","official.prompt-library"};
     std::set<std::string> missing=additions;
-    if(!fs::exists(oldDir/L"official.sql.zhplugin"))missing.insert("official.sql");
+    if(!fs::exists(oldDir/L"official.sql.zbox"))missing.insert("official.sql");
     Require(updates.size()==23,"expected 23 Windows bundles");
     size_t previousCount=0;
-    for(const auto& entry:fs::directory_iterator(oldDir))if(entry.path().extension()==L".zhplugin")++previousCount;
+    for(const auto& entry:fs::directory_iterator(oldDir))if(entry.path().extension()==L".zbox")++previousCount;
     Require(previousCount+missing.size()==updates.size(),"previous inventory must be 18 or 19 apps");
 
     std::vector<BundledUpdate> previous;

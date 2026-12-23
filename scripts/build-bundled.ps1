@@ -94,7 +94,7 @@ foreach($resource in $resources){
     $items+=,@($relative,$bytes)
 }
 $items+=,@('manifest.json',[Text.UTF8Encoding]::new($false).GetBytes(($manifest|ConvertTo-Json -Depth 12 -Compress)))
-$file=[IO.File]::Open((Join-Path $out ($id+'.zhplugin')),[IO.FileMode]::Create)
+$file=[IO.File]::Open((Join-Path $out ($id+'.zbox')),[IO.FileMode]::Create)
 $zip=[IO.Compression.ZipArchive]::new($file,[IO.Compression.ZipArchiveMode]::Create)
 try{foreach($item in $items){$entry=$zip.CreateEntry($item[0],[IO.Compression.CompressionLevel]::Optimal);$entry.LastWriteTime=[DateTimeOffset]::new(2020,1,1,0,0,0,[TimeSpan]::Zero);$stream=$entry.Open();try{$stream.Write($item[1],0,$item[1].Length)}finally{$stream.Dispose()}}}finally{$zip.Dispose();$file.Dispose()}
 }
@@ -114,7 +114,7 @@ foreach($id in @('official.screenshot','official.pin','official.capture-pin')){
         $actions+=Action 'image.ack' ([ordered]@{}) ([ordered]@{}) $false
     }
     $manifest=[ordered]@{schemaVersion=2;id=$id;name=$(if($pin){'贴图展示'}elseif($id -eq 'official.capture-pin'){'截屏贴图'}else{'屏幕截图'});version=$version;hostProtocol=1;minimumHostVersion='0.1.0';platforms=@('windows-x86_64');runtime='native';entry=('zbox-'+$id.Substring(9)+'.exe');icon='icon.png';hoverIcon='icon-hover.png';capabilities=@(if($pin){'clipboard.readImage'}else{'screen.capture';'clipboard.writeImage';if($id -eq 'official.screenshot'){'clipboard.writeText';'network.request'}});preparesClose=$true;actions=$actions}
-    $target=Join-Path $out ($id+'.zhplugin')
+    $target=Join-Path $out ($id+'.zbox')
     $file=[IO.File]::Open($target,[IO.FileMode]::Create)
     $zip=[IO.Compression.ZipArchive]::new($file,[IO.Compression.ZipArchiveMode]::Create)
     try{
@@ -135,7 +135,7 @@ $manifest=[ordered]@{schemaVersion=2;id=$id;name='应用快切';version='1.0.15'
 $items=@();$items+=,@($manifest.entry,[IO.File]::ReadAllBytes((Join-Path $BuildDirectory $manifest.entry)))
 foreach($suffix in @('','-hover')){$items+=,@(('icon'+$suffix+'.png'),[IO.File]::ReadAllBytes((Join-Path $root ('assets/visual-identity/tools/png/switch'+$suffix+'-120.png'))))}
 $items+=,@('manifest.json',[Text.UTF8Encoding]::new($false).GetBytes(($manifest|ConvertTo-Json -Depth 12 -Compress)))
-$file=[IO.File]::Open((Join-Path $out ($id+'.zhplugin')),[IO.FileMode]::Create);$zip=[IO.Compression.ZipArchive]::new($file,[IO.Compression.ZipArchiveMode]::Create)
+$file=[IO.File]::Open((Join-Path $out ($id+'.zbox')),[IO.FileMode]::Create);$zip=[IO.Compression.ZipArchive]::new($file,[IO.Compression.ZipArchiveMode]::Create)
 try{foreach($item in $items){$entry=$zip.CreateEntry($item[0],[IO.Compression.CompressionLevel]::Optimal);$entry.LastWriteTime=[DateTimeOffset]::new(2020,1,1,0,0,0,[TimeSpan]::Zero);$stream=$entry.Open();try{$stream.Write($item[1],0,$item[1].Length)}finally{$stream.Dispose()}}}finally{$zip.Dispose();$file.Dispose()}
 
 # Desktop layout uses the same installer, endpoint and independently versioned manifest.
@@ -144,7 +144,7 @@ $manifest=[ordered]@{schemaVersion=2;id=$id;name='桌面排列';version='1.0.25'
 $items=@();$items+=,@($manifest.entry,[IO.File]::ReadAllBytes((Join-Path $BuildDirectory $manifest.entry)))
 foreach($suffix in @('','-hover')){$items+=,@(('icon'+$suffix+'.png'),[IO.File]::ReadAllBytes((Join-Path $root ('assets/visual-identity/tools/png/layout'+$suffix+'-120.png'))))}
 $items+=,@('manifest.json',[Text.UTF8Encoding]::new($false).GetBytes(($manifest|ConvertTo-Json -Depth 12 -Compress)))
-$file=[IO.File]::Open((Join-Path $out ($id+'.zhplugin')),[IO.FileMode]::Create);$zip=[IO.Compression.ZipArchive]::new($file,[IO.Compression.ZipArchiveMode]::Create)
+$file=[IO.File]::Open((Join-Path $out ($id+'.zbox')),[IO.FileMode]::Create);$zip=[IO.Compression.ZipArchive]::new($file,[IO.Compression.ZipArchiveMode]::Create)
 try{foreach($item in $items){$entry=$zip.CreateEntry($item[0],[IO.Compression.CompressionLevel]::Optimal);$entry.LastWriteTime=[DateTimeOffset]::new(2020,1,1,0,0,0,[TimeSpan]::Zero);$stream=$entry.Open();try{$stream.Write($item[1],0,$item[1].Length)}finally{$stream.Dispose()}}}finally{$zip.Dispose();$file.Dispose()}
 
 # Clipboard history: collection starts only after explicit host enablement.
@@ -153,7 +153,7 @@ $manifest=[ordered]@{schemaVersion=2;id=$id;name='多剪切板';version='1.0.25'
 $items=@();$items+=,@($manifest.entry,[IO.File]::ReadAllBytes((Join-Path $BuildDirectory $manifest.entry)))
 foreach($suffix in @('','-hover')){$items+=,@(('icon'+$suffix+'.png'),[IO.File]::ReadAllBytes((Join-Path $root ('assets/visual-identity/tools/png/clipboard'+$suffix+'-120.png'))))}
 $items+=,@('manifest.json',[Text.UTF8Encoding]::new($false).GetBytes(($manifest|ConvertTo-Json -Depth 12 -Compress)))
-$file=[IO.File]::Open((Join-Path $out ($id+'.zhplugin')),[IO.FileMode]::Create);$zip=[IO.Compression.ZipArchive]::new($file,[IO.Compression.ZipArchiveMode]::Create)
+$file=[IO.File]::Open((Join-Path $out ($id+'.zbox')),[IO.FileMode]::Create);$zip=[IO.Compression.ZipArchive]::new($file,[IO.Compression.ZipArchiveMode]::Create)
 try{foreach($item in $items){$entry=$zip.CreateEntry($item[0],[IO.Compression.CompressionLevel]::Optimal);$entry.LastWriteTime=[DateTimeOffset]::new(2020,1,1,0,0,0,[TimeSpan]::Zero);$stream=$entry.Open();try{$stream.Write($item[1],0,$item[1].Length)}finally{$stream.Dispose()}}}finally{$zip.Dispose();$file.Dispose()}
 # Quick replies settings own phrase data; the native endpoint only reads the shared library.
 $id='official.reply'
@@ -161,7 +161,7 @@ $manifest=[ordered]@{schemaVersion=2;id=$id;name='快捷回复';version='1.1.14'
 $items=@();$items+=,@($manifest.entry,[IO.File]::ReadAllBytes((Join-Path $BuildDirectory $manifest.entry)))
 foreach($suffix in @('','-hover')){$items+=,@(('icon'+$suffix+'.png'),[IO.File]::ReadAllBytes((Join-Path $root ('assets/visual-identity/tools/png/reply'+$suffix+'-120.png'))))}
 $items+=,@('manifest.json',[Text.UTF8Encoding]::new($false).GetBytes(($manifest|ConvertTo-Json -Depth 12 -Compress)))
-$file=[IO.File]::Open((Join-Path $out ($id+'.zhplugin')),[IO.FileMode]::Create);$zip=[IO.Compression.ZipArchive]::new($file,[IO.Compression.ZipArchiveMode]::Create)
+$file=[IO.File]::Open((Join-Path $out ($id+'.zbox')),[IO.FileMode]::Create);$zip=[IO.Compression.ZipArchive]::new($file,[IO.Compression.ZipArchiveMode]::Create)
 try{foreach($item in $items){$entry=$zip.CreateEntry($item[0],[IO.Compression.CompressionLevel]::Optimal);$entry.LastWriteTime=[DateTimeOffset]::new(2020,1,1,0,0,0,[TimeSpan]::Zero);$stream=$entry.Open();try{$stream.Write($item[1],0,$item[1].Length)}finally{$stream.Dispose()}}}finally{$zip.Dispose();$file.Dispose()}
 
 # Habit reminders: one native process, shared endpoint and host-owned preferences.
@@ -174,7 +174,7 @@ $items=@();$items+=,@($manifest.entry,[IO.File]::ReadAllBytes((Join-Path $BuildD
 foreach($suffix in @('','-hover')){$items+=,@(('icon'+$suffix+'.png'),[IO.File]::ReadAllBytes((Join-Path $root ('assets/visual-identity/tools/png/daily-reminder'+$suffix+'-120.png'))))}
 foreach($kind in @('water','stand','run','meditate','book','words')){$items+=,@(('glyphs/'+$kind+'.png'),[IO.File]::ReadAllBytes((Join-Path $root ('resources/habit-reminder/'+$kind+'.png'))))}
 $items+=,@('manifest.json',[Text.UTF8Encoding]::new($false).GetBytes(($manifest|ConvertTo-Json -Depth 12 -Compress)))
-$file=[IO.File]::Open((Join-Path $out ($id+'.zhplugin')),[IO.FileMode]::Create);$zip=[IO.Compression.ZipArchive]::new($file,[IO.Compression.ZipArchiveMode]::Create)
+$file=[IO.File]::Open((Join-Path $out ($id+'.zbox')),[IO.FileMode]::Create);$zip=[IO.Compression.ZipArchive]::new($file,[IO.Compression.ZipArchiveMode]::Create)
 try{foreach($item in $items){$entry=$zip.CreateEntry($item[0],[IO.Compression.CompressionLevel]::Optimal);$entry.LastWriteTime=[DateTimeOffset]::new(2020,1,1,0,0,0,[TimeSpan]::Zero);$stream=$entry.Open();try{$stream.Write($item[1],0,$item[1].Length)}finally{$stream.Dispose()}}}finally{$zip.Dispose();$file.Dispose()}
 
 # Input Switch is a settings-entry native app; installing never starts its business.
@@ -186,7 +186,7 @@ $items=@();$items+=,@($manifest.entry,[IO.File]::ReadAllBytes((Join-Path $BuildD
 $items+=,@('input-source-thread.dll',[IO.File]::ReadAllBytes((Join-Path $BuildDirectory 'input-source-thread.dll')))
 foreach($suffix in @('','-hover')){$items+=,@(('icon'+$suffix+'.png'),[IO.File]::ReadAllBytes((Join-Path $root ('assets/visual-identity/tools/png/input-source'+$suffix+'-120.png'))))}
 $items+=,@('manifest.json',[Text.UTF8Encoding]::new($false).GetBytes(($manifest|ConvertTo-Json -Depth 12 -Compress)))
-$file=[IO.File]::Open((Join-Path $out ($id+'.zhplugin')),[IO.FileMode]::Create);$zip=[IO.Compression.ZipArchive]::new($file,[IO.Compression.ZipArchiveMode]::Create)
+$file=[IO.File]::Open((Join-Path $out ($id+'.zbox')),[IO.FileMode]::Create);$zip=[IO.Compression.ZipArchive]::new($file,[IO.Compression.ZipArchiveMode]::Create)
 try{foreach($item in $items){$entry=$zip.CreateEntry($item[0],[IO.Compression.CompressionLevel]::Optimal);$entry.LastWriteTime=[DateTimeOffset]::new(2020,1,1,0,0,0,[TimeSpan]::Zero);$stream=$entry.Open();try{$stream.Write($item[1],0,$item[1].Length)}finally{$stream.Dispose()}}}finally{$zip.Dispose();$file.Dispose()}
 
 # Voice Recorder is audio-only and has no external media payload.
@@ -198,7 +198,7 @@ $manifest=[ordered]@{schemaVersion=2;id=$id;name='录音机';version='1.0.15';ho
 $items=@();$items+=,@($manifest.entry,[IO.File]::ReadAllBytes((Join-Path $BuildDirectory $manifest.entry)))
 foreach($suffix in @('','-hover')){$items+=,@(('icon'+$suffix+'.png'),[IO.File]::ReadAllBytes((Join-Path $root ('assets/visual-identity/tools/png/recorder'+$suffix+'-120.png'))))}
 $items+=,@('manifest.json',[Text.UTF8Encoding]::new($false).GetBytes(($manifest|ConvertTo-Json -Depth 12 -Compress)))
-$file=[IO.File]::Open((Join-Path $out ($id+'.zhplugin')),[IO.FileMode]::Create);$zip=[IO.Compression.ZipArchive]::new($file,[IO.Compression.ZipArchiveMode]::Create)
+$file=[IO.File]::Open((Join-Path $out ($id+'.zbox')),[IO.FileMode]::Create);$zip=[IO.Compression.ZipArchive]::new($file,[IO.Compression.ZipArchiveMode]::Create)
 try{foreach($item in $items){$entry=$zip.CreateEntry($item[0],[IO.Compression.CompressionLevel]::Optimal);$entry.LastWriteTime=[DateTimeOffset]::new(2020,1,1,0,0,0,[TimeSpan]::Zero);$stream=$entry.Open();try{$stream.Write($item[1],0,$item[1].Length)}finally{$stream.Dispose()}}}finally{$zip.Dispose();$file.Dispose()}
 
 # Screen color picker uses the same installer and independent native endpoint.
@@ -207,7 +207,7 @@ $manifest=[ordered]@{schemaVersion=2;id=$id;name='屏幕取色';version='1.0.11'
 $items=@();$items+=,@($manifest.entry,[IO.File]::ReadAllBytes((Join-Path $BuildDirectory $manifest.entry)))
 foreach($suffix in @('','-hover')){$items+=,@(('icon'+$suffix+'.png'),[IO.File]::ReadAllBytes((Join-Path $root ('assets/visual-identity/tools/png/colorpicker'+$suffix+'-120.png'))))}
 $items+=,@('manifest.json',[Text.UTF8Encoding]::new($false).GetBytes(($manifest|ConvertTo-Json -Depth 12 -Compress)))
-$file=[IO.File]::Open((Join-Path $out ($id+'.zhplugin')),[IO.FileMode]::Create);$zip=[IO.Compression.ZipArchive]::new($file,[IO.Compression.ZipArchiveMode]::Create)
+$file=[IO.File]::Open((Join-Path $out ($id+'.zbox')),[IO.FileMode]::Create);$zip=[IO.Compression.ZipArchive]::new($file,[IO.Compression.ZipArchiveMode]::Create)
 try{foreach($item in $items){$entry=$zip.CreateEntry($item[0],[IO.Compression.CompressionLevel]::Optimal);$entry.LastWriteTime=[DateTimeOffset]::new(2020,1,1,0,0,0,[TimeSpan]::Zero);$stream=$entry.Open();try{$stream.Write($item[1],0,$item[1].Length)}finally{$stream.Dispose()}}}finally{$zip.Dispose();$file.Dispose()}
 
 & (Join-Path $PSScriptRoot 'build-recording-bundle.ps1') -BuildDirectory $BuildDirectory

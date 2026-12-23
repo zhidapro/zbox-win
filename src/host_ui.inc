@@ -18,17 +18,21 @@ int NavStart(int width){
     return std::max(128,std::min((width-span)/2,width-190-span));
 }
 int contentRight=1242,paneWidth=760,paneHeight=550;
+bool HasPageSearch(){
+    if(page==My)return std::any_of(importedApps.begin(),importedApps.end(),[](const auto& app){return localApp::Imported(app.id);});
+    return (page>=General&&page<=PinSettings)||page==CapturePinSettings||page==ImportedSettings||page==Discover||page==Home;
+}
 int SearchRight(){
-    return contentRight-(page==Home?149:0);
+    return contentRight-(page==Home?149:page==My?275:0);
 }
 int SearchTop(){
-    return page==Home||page==Discover?24:26;
+    return page==Home||page==Discover||page==My?24:26;
 }
 int SearchWidth(){
-    return page==Home||page==Discover?252:220;
+    return page==Home||page==Discover||page==My?252:220;
 }
 int SearchHeight(){
-    return page==Home||page==Discover?36:32;
+    return page==Home||page==Discover||page==My?36:32;
 }
 int CatalogSlot(std::string_view id){
     const auto app=std::find_if(Catalog.begin(),Catalog.end(),[&](const auto& item){return id==item.id;});
@@ -45,6 +49,7 @@ bool AppInstalled(const std::string& id){
 
 int settingsHeight=0,section=0,marketFilter=0,matchCount=0,marketResults=0;
 std::vector<size_t> catalogMatches;
+int firstLocalMatch=0;
 bool rendering=false;
 #ifdef ZBOX_HOST_VALIDATION
 unsigned incompletePagePaints=0;
@@ -537,8 +542,11 @@ HWND Add(int id,const wchar_t* label,int x,int y,int w,int h,DWORD style=BS_OWNE
     SetWindowSubclass(hwnd,IconButtonProc,2,0);
     if(parent && parent==settingsPane) paneControls.push_back({hwnd,y});
     const auto* homeApp=HomeTileAppID(id);
+    const int localIndex=page==My?id-34000:page==Discover?id-800:-1;
+    const auto* localItem=localIndex>=0&&static_cast<size_t>(localIndex)<importedApps.size()&&
+        localApp::Imported(importedApps[localIndex].id)?&importedApps[localIndex]:nullptr;
     if(id==207||id==208||id==404||id==FollowWechatButton||id==GiteeRepositoryButton||id==GitHubRepositoryButton||
-       id==MinimizeWindowButton||id==CloseWindowButton||homeApp){
+       id==MinimizeWindowButton||id==CloseWindowButton||homeApp||localItem){
         if(!tooltips){
             tooltips=CreateWindowExW(WS_EX_TOPMOST,TOOLTIPS_CLASSW,nullptr,WS_POPUP|TTS_ALWAYSTIP|TTS_NOPREFIX,
                 CW_USEDEFAULT,CW_USEDEFAULT,CW_USEDEFAULT,CW_USEDEFAULT,mainWindow,nullptr,GetModuleHandleW(nullptr),nullptr);
@@ -546,7 +554,9 @@ HWND Add(int id,const wchar_t* label,int x,int y,int w,int h,DWORD style=BS_OWNE
         }
         auto& tip=tooltipText[hwnd];
         tip=id==FollowWechatButton?(context.english?L"Show the WeChat QR code":L"显示公众号二维码"):translated;
+        if(localItem)tip+=L"\r\n"+Wide(localItem->id)+L"\r\n"+Wide(localApp::Summary(*localItem,context.english));
         if(homeApp){
+            if(localApp::Imported(homeApp))tip+=L"\r\n"+Wide(homeApp);
             if(auto summary=AppCaption(homeApp);!summary.empty())tip+=L"\r\n"+summary;
             if(preferences.showHomeShortcuts)tip+=L"\r\n"+HomeShortcut(homeApp).help;
         }
@@ -573,7 +583,7 @@ void BuildHomeEntries(){
         if(!id&&imported==importedApps.end())continue;
         auto catalog=std::find_if(Catalog.begin(),Catalog.end(),[&](const auto& item){return app==item.id;});
         auto name=catalog!=Catalog.end()?std::wstring(catalog->name):Wide(localApp::Name(*imported,context.english));
-        homeEntries.push_back({id?id:700+static_cast<int>(imported-importedApps.begin()),name,HostLabel(name,true),Wide(app),catalog!=Catalog.end()?catalog->keywords:Wide(imported->name)+L" "+Wide(localApp::Name(*imported,true))});
+        homeEntries.push_back({id?id:700+static_cast<int>(imported-importedApps.begin()),name,HostLabel(name,true),Wide(app),catalog!=Catalog.end()?catalog->keywords:Wide(localApp::SearchTerms(*imported))});
     }
 }
 bool MatchesCatalog(const CatalogApp& app){
@@ -729,8 +739,9 @@ void ApplyHomeQuery(){
         SWP_NOMOVE|SWP_NOZORDER|SWP_NOACTIVATE);
 }
 void ActivateMarketQuery(){
-    if(query.empty()||catalogMatches.empty()||busy)return;
-    SendMessageW(mainWindow,WM_COMMAND,MAKEWPARAM(1000+catalogMatches.front(),BN_CLICKED),0);
+    if(query.empty()||busy)return;
+    if(!catalogMatches.empty())SendMessageW(mainWindow,WM_COMMAND,MAKEWPARAM(1000+catalogMatches.front(),BN_CLICKED),0);
+    else if(page==Discover&&firstLocalMatch)SendMessageW(mainWindow,WM_COMMAND,MAKEWPARAM(firstLocalMatch,BN_CLICKED),0);
 }
 void ActivateHomeQuery(){
     if(query.empty())return;
@@ -947,14 +958,16 @@ void RenderPage() {
         auto active=std::find(sectionNames.begin(),sectionNames.end(),previousSection);
         ScrollSettings(scrollY,active==sectionNames.end()?-1:static_cast<int>(active-sectionNames.begin()));
     }
-    if((page>=3&&page<=5)||page==CapturePinSettings||page==ImportedSettings||page==Discover||page==Home) {
-        const bool settingsHeader=page!=Discover&&page!=Home;
+    if(HasPageSearch()) {
+        const bool settingsHeader=page!=Discover&&page!=Home&&page!=My;
         const int sx=SearchRight()-SearchWidth(),sy=SearchTop(),inset=32;
         auto dc=GetDC(mainWindow);auto oldFont=SelectObject(dc,font);TEXTMETRICW metrics{};GetTextMetricsW(dc,&metrics);SelectObject(dc,oldFont);ReleaseDC(mainWindow,dc);
         int editHeight=metrics.tmHeight;
         search=CreateWindowExW(0,L"EDIT",query.c_str(),WS_CHILD|WS_VISIBLE|WS_TABSTOP|ES_AUTOHSCROLL,Scale(mainWindow,sx+inset),Scale(mainWindow,sy+HeaderHeight())+(Scale(mainWindow,SearchHeight())-editHeight)/2,Scale(mainWindow,SearchWidth()-(query.empty()?44:76)),editHeight,mainWindow,nullptr,GetModuleHandleW(nullptr),nullptr);
         ImmAssociateContextEx(search,nullptr,IACE_DEFAULT); SendMessageW(search,WM_SETFONT,reinterpret_cast<WPARAM>(font),TRUE);
-        SendMessageW(search,EM_SETCUEBANNER,TRUE,reinterpret_cast<LPARAM>(ui::Localize(settingsHeader?L"搜索本页设置":L"搜索轻应用",context.english).c_str()));
+        auto hint=page==My?SettingsText(L"搜索轻应用、来源和权限",L"Search apps and permissions"):
+            ui::Localize(settingsHeader?L"搜索本页设置":L"搜索轻应用",context.english);
+        SendMessageW(search,EM_SETCUEBANNER,TRUE,reinterpret_cast<LPARAM>(hint.c_str()));
         SetWindowSubclass(search,SettingsSearchCueProc,1,0);
         controls.push_back(search);
         SetWindowSubclass(search,SearchProc,2,0);
@@ -1017,7 +1030,7 @@ void DrawControl(const DRAWITEMSTRUCT& item) {
     wchar_t label[160]{}; GetWindowTextW(item.hwndItem,label,ARRAYSIZE(label));
     const auto* homeApp=HomeAppID(id);
     const auto* importedHomeApp=ImportedHomeApp(id);
-    const int activePage=page==Details?detailOrigin:page==LocalPreview||page==LocalDetails||page==CaptureSettings||page==PinSettings||page==CapturePinSettings||page==ImportedSettings?My:page;
+    const int activePage=page==Details||page==LocalDetails?detailOrigin:page==LocalPreview||page==CaptureSettings||page==PinSettings||page==CapturePinSettings||page==ImportedSettings?My:page;
     const bool nav=(id>=200&&id<=202)||id==206;
     const bool active=nav&&(id==206?activePage==Statistics:id-200==activePage);
     hostBackdrop.Draw(dc,mainWindow,item.hwndItem,context);if(GetParent(item.hwndItem)==settingsPane&&page!=Discover&&page!=Details&&page!=My)Fill(dc,item.rcItem,palette.surface);
@@ -1129,7 +1142,7 @@ void Paint(HWND hwnd) {
     if(page==Feedback) {
         int end=std::min(contentRight,1046);Box(buffer,{246,174,end,620});T(buffer,L"一起让 ZBox 更好用",{272,188,end-26,216},18,palette.ink,true);T(buffer,L"反馈类型",{272,220,end-26,244},13);T(buffer,L"问题描述 · 必填",{272,276,end-26,302},13);Box(buffer,{266,302,end-20,464},palette.surface,palette.line,7);T(buffer,L"联系方式 · 选填",{272,470,end-26,496},13);Box(buffer,{266,500,end-20,542},palette.surface,palette.line,7);T(buffer,L"反馈渠道尚未接入，草稿仅保存到本机。",{272,560,end-190,606},12,palette.secondary,false,DT_WORDBREAK);
     }
-    if((page>=3&&page<=5)||page==CapturePinSettings||page==ImportedSettings||page==Discover||page==Home) {
+    if(HasPageSearch()) {
         int sy=SearchTop(),sx=SearchRight()-SearchWidth();
         Box(buffer,{sx,sy,SearchRight(),sy+SearchHeight()},palette.surface,palette.line,7);
         Glyph(buffer,L"search",sx+8,sy+(SearchHeight()-16)/2,16);

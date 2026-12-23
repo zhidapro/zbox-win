@@ -229,14 +229,14 @@ void CheckDirectory(const fs::path& root) {
 struct Temporary {
     fs::path path;
     HANDLE file;
-    explicit Temporary(const fs::path& root) {
+    explicit Temporary(const fs::path& root,const wchar_t* extension=L".tmp") {
         CheckDirectory(root);
         std::array<unsigned char,16> nonce{};
         if(BCryptGenRandom(nullptr,nonce.data(),16,BCRYPT_USE_SYSTEM_PREFERRED_RNG)<0) Fail("random_name");
         std::wstring name=L"market-";
         constexpr wchar_t hex[]=L"0123456789abcdef";
         for(unsigned char c:nonce) { name+=hex[c>>4]; name+=hex[c&15]; }
-        path=IoPath(root/(name+L".tmp"));
+        path=IoPath(root/(name+extension));
         file=CreateFileW(path.c_str(),GENERIC_WRITE,0,nullptr,CREATE_NEW,
                          FILE_ATTRIBUTE_NORMAL|FILE_FLAG_OPEN_REPARSE_POINT,nullptr);
         if(file==INVALID_HANDLE_VALUE) Fail("market_write");
@@ -417,7 +417,7 @@ PreparedPlugin Store::Prepare(const std::string& id,const fs::path& staging,
         return found->second;
     };
     auto release=authorized();
-    Temporary download(staging);
+    Temporary download(staging,L".zbox");
     uint64_t received=0;
     unsigned lastPercent=0;
     if(progress) progress(0);

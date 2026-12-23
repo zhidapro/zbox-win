@@ -1,20 +1,25 @@
-// Keep at most one extracted package alive. Multi-select walks the same review
-// path for each v3 file, even when it follows an approved batch of old packages.
+// Keep at most one extracted package alive. Offline web apps always get
+// their own review, even after the user trusts the source of a batch.
 void ShowLocalDetails(std::string id,std::wstring receipt={}){
     localDetailID=std::move(id);
     localReceipt=std::move(receipt);
     Navigate(LocalDetails);
+}
+std::wstring LocalExtensionError(){
+    return SettingsText(L"仅支持 .zbox 文件。请重新选择，未导入任何文件。",L"Only .zbox files are supported. No files were imported. Select the packages again.");
 }
 std::wstring LocalFailure(const std::exception& error){
     auto manifest=dynamic_cast<const ManifestError*>(&error);
     auto install=dynamic_cast<const InstallError*>(&error);
     const std::string code=manifest?manifest->code:install?install->code:error.what();
     const auto t=SettingsText;
+    if(code=="invalid_package_extension")return LocalExtensionError();
     if(code=="incompatible_platform")return t(L"此文件不支持当前平台。请选择支持 Windows x64 的轻应用包。",L"Choose a package that supports Windows x64.");
     if(code=="reserved_or_unqualified_id")return t(L"轻应用 ID 无效。官方和开发保留 ID 不能用于本地导入。",L"Invalid ID. Reserved official and dev IDs cannot be imported.");
     if(code=="host_too_old")return t(L"此包需要更高版本的 ZBox，请先更新宿主。",L"Update ZBox before importing this package.");
     if(code=="host_too_new"||code=="incompatible_host"||code=="incompatible_protocol"||code=="incompatible_bridge"||code=="unsupported_schema")
         return t(L"此包与当前 ZBox 版本不兼容，请向开发者索取兼容的文件。",L"This package is incompatible with ZBox. Ask the developer for a compatible file.");
+    if(code=="repair_unavailable"||code=="tree_changed")return t(L"安装文件已发生变化。请选择当初导入的同一份原包进行修复。",L"Installed files changed. Select the original archive to repair the app.");
     if(code=="wrong_app")return t(L"所选文件的轻应用 ID 与当前应用不符。",L"The selected package has a different light app ID.");
     if(code=="same_package")return t(L"此版本已经安装，无需重复导入。",L"This version is already installed.");
     if(code=="version_conflict")return t(L"相同版本的文件内容不同，无法覆盖。请向开发者索取新版。",L"Different files have the same version. Ask the developer for a newer release.");
@@ -33,6 +38,9 @@ void AdvanceLocal(const std::shared_ptr<LocalReview>& review,const std::string& 
     if(localReview!=review)return;
     review->package.reset();
     review->reinstall=false;
+    const bool repaired=review->repair;
+    review->repair=false;
+    review->repairGrants.clear();
     review->icon={};
     review->error.clear();
     review->paths.pop_front();
@@ -47,7 +55,7 @@ void AdvanceLocal(const std::shared_ptr<LocalReview>& review,const std::string& 
     installedFilter=0;
     if(review->total==1&&!installed.empty()&&LocalManifest(installed)){
         const auto& state=registeredApps.at(installed);
-        const auto prefix=review->rollback?SettingsText(L"已恢复 ",L"Restored "):SettingsText(L"已安装 ",L"Installed ");
+        const auto prefix=repaired?SettingsText(L"已修复 ",L"Repaired "):review->rollback?SettingsText(L"已恢复 ",L"Restored "):SettingsText(L"已安装 ",L"Installed ");
         const auto suffix=state.enabled?SettingsText(L"。点击「打开」开始使用。",L". Click Open to start."):
             SettingsText(L"。已保留停用状态。",L". The app remains disabled.");
         ShowLocalDetails(installed,prefix+UsageName(installed)+L" "+Wide(state.version)+suffix);
@@ -71,12 +79,15 @@ void CommitLocal(const std::shared_ptr<LocalReview>& review){
     const auto package=review->package;
     const auto& app=package->Manifest();
     const bool updating=AppInstalled(app.id);
-    const auto oldSHA=updating?registeredApps.at(app.id).sha256:std::string{};
-    const auto intent=review->rollback?InstallIntent::Rollback:updating?InstallIntent::Update:InstallIntent::InstallEnabled;
+    const auto oldSHA=review->repair?package->Sha256():updating?registeredApps.at(app.id).sha256:std::string{};
+    const auto intent=review->repair?InstallIntent::Repair:review->rollback?InstallIntent::Rollback:
+        updating?InstallIntent::Update:InstallIntent::InstallEnabled;
     Begin([review,package,oldSHA,intent](Result& result){
         const auto id=package->Manifest().id;
         try{
-            const auto current=PluginInstaller::Read(dataRoot,id);
+            const auto current=PluginInstaller::ReviewLocal(dataRoot,*package,review->rollback);
+            if((current&&current->needsRepair)!=review->repair||
+               (review->repair&&current->grants!=review->repairGrants))throw std::runtime_error("data_changed");
             if((current&&current->installed?current->sha256:std::string{})!=oldSHA)throw std::runtime_error("source_mismatch");
             if(intent==InstallIntent::InstallEnabled&&localApp::Offline(package->Manifest())&&
                RetainedLocalData(id,current)!=review->reinstall)throw std::runtime_error("data_changed");
@@ -86,7 +97,8 @@ void CommitLocal(const std::shared_ptr<LocalReview>& review){
             PluginInstaller::Install(*package,dataRoot,WindowsHost,intent);
             result.completed=[review,id]{AdvanceLocal(review,id);};
         }catch(const std::exception& error){
-            result.completed=[review,text=LocalFailure(error)]{
+            const auto text=LocalFailure(error);
+            result.completed=[review,text]{
                 if(localReview!=review)return;
                 review->error=text;
                 review->package.reset();
@@ -104,9 +116,11 @@ void ConfirmLocalReview(){
     const bool update=AppInstalled(app.id);
     const auto name=Wide(localApp::Name(app,context.english));
     const auto detail=Wide(app.id);
-    const std::wstring zh=review->rollback?L"恢复":update?L"更新":review->reinstall?L"重装并沿用":L"导入";
-    const std::wstring en=review->rollback?L"Restore":update?L"Update":review->reinstall?L"Reinstall":L"Import";
-    const auto message=review->rollback?
+    const std::wstring zh=review->repair?L"修复":review->rollback?L"恢复":update?L"更新":review->reinstall?L"重装并沿用":L"导入";
+    const std::wstring en=review->repair?L"Repair":review->rollback?L"Restore":update?L"Update":review->reinstall?L"Reinstall":L"Import";
+    const auto message=review->repair?
+        SettingsText(L"将用原始安装包替换受损文件，保留已有数据、设置、授权和启停状态。",L"Restore damaged files from the original package and keep data, settings, permissions and enabled state."):
+        review->rollback?
         SettingsText(L"恢复上一版本会关闭当前窗口。保留现有数据、设置和启停状态。",L"Restoring closes the app. Your data, settings and enabled state are kept."):
         update?SettingsText(L"无法确认此包来自原作者。更新会关闭当前窗口，请先保存工作并核对来源。",L"The publisher is unverified. Updating closes the app. Save your work and verify the source."):
         review->reinstall?SettingsText(L"开发者身份未经验证。重装后，此轻应用可以沿用本机保留的设置和数据。请确认文件来源可信。",L"The publisher is unverified. Reinstalling gives this app access to its retained settings and data. Verify the source before continuing."):
@@ -122,18 +136,18 @@ void ShowLocalReview(const std::shared_ptr<LocalReview>& review,std::shared_ptr<
     scrollY=0;
     if(review->package&&review->error.empty()){
         if(!localApp::Offline(review->package->Manifest())){
-            if(!review->legacyConfirmed){
+            if(!review->sourceConfirmed){
                 std::wstring names;
                 for(const auto& file:review->paths){
                     if(names.size()>130){names+=L"…";break;}
                     names+=(names.empty()?L"":L"、")+file.filename().wstring();
                 }
-                review->legacyConfirmed=ui::ConfirmReminder(mainWindow,
-                    {{L"导入本地轻应用",names,L"旧版轻应用可能运行本机程序，请确认来源可信。新版离线包将逐一预览。",L"导入",L"取消"},
-                     {L"Import light apps",names,L"Legacy apps may run native code. Only import trusted files. Offline packages will be reviewed separately.",L"Import",L"Cancel"}},context);
+                review->sourceConfirmed=ui::ConfirmReminder(mainWindow,
+                    {{L"导入本地轻应用",names,L"轻应用可能运行本机程序。请确认所有文件来源可信。离线 Web 轻应用将逐一预览。",L"导入",L"取消"},
+                     {L"Import light apps",names,L"Light apps may run native code. Only import files from trusted sources. Offline web apps will be reviewed individually.",L"Import",L"Cancel"}},context);
             }
             if(localReview!=review)return;
-            if(review->legacyConfirmed)CommitLocal(review);
+            if(review->sourceConfirmed)CommitLocal(review);
             else{localReview.reset();Navigate(My);}
             return;
         }
@@ -145,39 +159,26 @@ void ReviewNext(const std::shared_ptr<LocalReview>& review){
     Begin([review](Result& result){
         std::shared_ptr<PreparedPlugin> package;
         std::wstring failure;
-        bool reinstall=false;
+        bool reinstall=false,repair=false;
+        std::vector<std::string> repairGrants;
         try{
             package=std::make_shared<PreparedPlugin>(review->rollback?
                 PluginInstaller::PrepareRollback(dataRoot,review->expectedID,staging,WindowsHost):
                 PreparePluginPackage(review->paths.front(),staging,WindowsHost,PackageSource::LocalImport));
             const auto& app=package->Manifest();
             if(!review->expectedID.empty()&&app.id!=review->expectedID)throw std::runtime_error("wrong_app");
-            const auto old=PluginInstaller::Read(dataRoot,app.id);
+            const auto old=PluginInstaller::ReviewLocal(dataRoot,*package,review->rollback);
             reinstall=localApp::Offline(app)&&RetainedLocalData(app.id,old);
-            if(old){
-                if(old->source!=PackageSource::LocalImport)throw std::runtime_error("source_mismatch");
-                if(old->installed&&localApp::Offline(app)){
-                    if(old->runtime!="web")throw std::runtime_error("source_mismatch");
-                    if(!old->dataVersion&&app.dataVersion!=1)throw std::runtime_error("incompatible_data_version");
-                }
-                if(old->dataVersion){
-                    if(!localApp::Offline(app))throw std::runtime_error("source_mismatch");
-                    if(old->dataVersion!=app.dataVersion)throw std::runtime_error("incompatible_data_version");
-                }
-                if(!review->rollback&&(old->installed||old->dataVersion)){
-                    const bool identical=old->sha256==package->Sha256();
-                    if(old->installed&&identical)throw std::runtime_error("same_package");
-                    if(!identical&&app.version==old->version)throw std::runtime_error("version_conflict");
-                    if(!identical&&ComparePluginVersions(app.version,old->highestVersion.empty()?old->version:old->highestVersion)<=0)
-                        throw std::runtime_error("version_not_newer");
-                }
-            }
+            repair=old&&old->needsRepair;
+            if(repair)repairGrants=old->grants;
         }catch(const std::exception& error){
             failure=LocalFailure(error);
             package.reset();
         }
-        result.completed=[review,package,failure,reinstall]{
+        result.completed=[review,package,failure,reinstall,repair,repairGrants]{
             review->reinstall=reinstall;
+            review->repair=repair;
+            review->repairGrants=repairGrants;
             ShowLocalReview(review,package,failure);
         };
     });
@@ -192,7 +193,7 @@ void ImportMarketFile(std::string target={},bool rollback=false){
         std::array<wchar_t,32768> file{};
         OPENFILENAMEW picker{};picker.lStructSize=sizeof(picker);
         picker.hwndOwner=mainWindow;
-        picker.lpstrFilter=L"ZBox (*.zbox, *.zhplugin)\0*.zbox;*.zhplugin\0\0";
+        picker.lpstrFilter=L"ZBox (*.zbox)\0*.zbox\0\0";
         picker.lpstrFile=file.data();
         picker.nMaxFile=static_cast<DWORD>(file.size());
         picker.Flags=OFN_FILEMUSTEXIST|OFN_PATHMUSTEXIST|OFN_NOCHANGEDIR|OFN_DONTADDTORECENT|OFN_EXPLORER;
@@ -202,11 +203,10 @@ void ImportMarketFile(std::string target={},bool rollback=false){
         const auto* next=file.data()+wcslen(file.data())+1;
         if(!*next)review->paths.push_back(first);
         else for(;*next;next+=wcslen(next)+1)review->paths.push_back(first/next);
-        for(const auto& path:review->paths){
-            if(_wcsicmp(path.extension().c_str(),L".zbox")&&_wcsicmp(path.extension().c_str(),L".zhplugin")){
-                Notice(context.english?L"Select .zbox or .zhplugin files.":L"请选择 .zbox 或 .zhplugin 文件。");return;
-            }
-        }
+        // Typed paths can bypass the file filter. Reject the entire selection
+        // before preparing or confirming the first package.
+        for(const auto& path:review->paths)
+            if(!IsPluginPackagePath(path)){Notice(LocalExtensionError().c_str());return;}
     }
     review->total=review->paths.size();
     localReview=review;

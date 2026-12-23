@@ -11,7 +11,7 @@
 
 ## 双端离线 Web 轻应用
 
-支持 v3 的 app_plugin 宿主可以直接导入同一个 `.zbox`。Windows x64 需要 WebView2。使用 zbox-mac 仓库中的 `SDK/Examples/text-cleaner` 或 `SDK/Examples/drafts` 作为项目起点。Mac 开发工具只打包一次。将原文件复制到 Windows，核对 SHA-256 后从「我的 → 本地导入」安装。单平台声明仍然生效。旧发行版即使版本号相同也需要更新到包含此功能的构建。
+支持 v3 的 app_plugin 宿主可以直接导入同一个 `.zbox`。Windows x64 需要 WebView2。可使用[文本整理](../SDK/Examples/text-cleaner)或[本地草稿](../SDK/Examples/drafts)作为起点。按[开发包指南](../SDK/README.md)在任意一端打包一次，将原文件复制到另一端，核对 SHA-256 后从「我的 → 本地导入」安装。单平台声明仍然生效。旧发行版即使版本号相同也需要更新到包含此功能的构建。
 
 以下是需要对齐的清单字段片段。平台覆盖替换完整的默认版本区间，省略上限表示该平台无上限。
 
@@ -31,10 +31,11 @@
 - `web.bridgeVersion` 为 1。包内仅使用静态资源和独立脚本，相对路径精确匹配大小写。入口由宿主提供，使用注入的 `window.toolbox`。禁止远程页面、外部依赖、任意文件访问和原生载荷。
 - 声明 `publisher.name`、两张 PNG 图标及每项能力的 `purposes`。作者信息为自述。权限范围为 `settings.read`、`settings.open`、`storage.readText`、`storage.writeText`、`clipboard.writeText`、`file.export`。设置通过 `integration.settings` 声明，存储只能使用 `web.storageDirectories` 中的目录。应用应处理授权拒绝，保留编辑内容。
 - 两端的授权、配置和数据分别保存。Windows 更改授权时先关闭正在运行的应用，取消未保存提醒会保留原状态。文件导出需要用户授权并通过系统面板确认目标。升级或恢复后重新授权导出，存储目录变化时重新授权读写。支持恢复最近成功打开的版本。验收命令见[开发指南](development.md#验证双端离线-web-包)。
+- 回退后允许重新导入已安装过的最高版本原包。相同版本的不同归档会被拒绝。安装记录可用时，可用原包修复丢失或损坏的文件，保留业务数据和权限。若原记录无法核对或出现额外文件，修复会停止。
 
 ## 归档与清单
 
-分发包 `.zbox` 使用 ZIP，根目录放置 `manifest.json`，其余路径相对于包根。`Bundled/*.zhplugin` 是内部构建产物。旧版第三方 `.zhplugin` 仍可本地导入。以下示例取自官方 JSON 助手。
+分发包 `.zbox` 使用 ZIP，根目录放置 `manifest.json`，其余路径相对于包根。内部构建产物为 `Bundled/*.zbox`。Windows 本地导入和更新仅接受 `.zbox`，并检查包内清单、资源和来源。以下示例取自官方 JSON 助手。
 
 ```json
 {

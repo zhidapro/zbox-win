@@ -188,7 +188,9 @@ HRESULT Configure(ICoreWebView2Controller* value){
     }).Get(),&token);
     if(FAILED(handler))return handler;
     setup=web->add_WebMessageReceived(Callback<ICoreWebView2WebMessageReceivedEventHandler>([](ICoreWebView2*,ICoreWebView2WebMessageReceivedEventArgs* args){
-        LPWSTR source{};args->get_Source(&source);bool trusted=source&&entryURL==source;CoTaskMemFree(source);if(!trusted)return S_OK;
+        LPWSTR source{};args->get_Source(&source);
+        const bool trusted=source&&(Offline()?offline::IsEntrySource(source,entryURL):entryURL==source);
+        CoTaskMemFree(source);if(!trusted)return S_OK;
         LPWSTR json{};args->get_WebMessageAsJson(&json);if(!json)return S_OK;auto bytes=Utf8(json);CoTaskMemFree(json);if(bytes.size()>24001000)return S_OK;
         auto doc=yyjson_read(bytes.data(),bytes.size(),0);if(!doc)return S_OK;auto obj=yyjson_doc_get_root(doc);
         if(Offline()){

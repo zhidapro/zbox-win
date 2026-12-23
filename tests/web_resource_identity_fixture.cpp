@@ -54,7 +54,7 @@ int wmain(){
         auto directory=ExeDirectory(),exe=directory/L"web-resource-identity.exe",root=directory/(L"resource-run-"+std::to_wstring(GetCurrentProcessId())+L"-"+std::to_wstring(GetTickCount64()));
         Require(fs::create_directory(root),"root");auto data=root/L"data",staging=root/L"staging",decoy=root/L"decoy",alias=root/L"alias";
         Require(fs::create_directory(data)&&fs::create_directory(staging)&&fs::create_directory(decoy)&&fs::create_directory(alias),"directories");
-        HostCompatibility host{"0.1.0","windows-x86_64",1};auto package=PreparePluginPackage(directory/L"synthetic.zhplugin",staging,host,PackageSource::LocalImport);
+        HostCompatibility host{"0.1.0","windows-x86_64",1};auto package=PreparePluginPackage(directory/L"synthetic.zbox",staging,host,PackageSource::LocalImport);
         PluginInstaller::Install(package,data,host,InstallIntent::Install);PluginInstaller::SetEnabled(data,"example.synthetic-web",true);
         auto pageRelative=fs::path(L"data/plugins/example.synthetic-web/current/index.html");auto decoyPage=decoy/pageRelative;fs::create_directories(decoyPage.parent_path());{std::ofstream output(decoyPage,std::ios::binary);output<<"synthetic decoy";Require(bool(output),"decoy");}
         if(!Junction(alias,root)){auto error=GetLastError();Check(RemoveDirectoryW(alias.c_str()),"remove unused alias");std::cout<<"SKIP junction setup Win32 "<<error<<'\n';return 0;}

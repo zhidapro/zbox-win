@@ -111,7 +111,7 @@ try {
         if ($id -cnotmatch '^official\.([a-z0-9-]+)$') { throw "Invalid ID: $id" }
         $slug = $Matches[1]
         if (!$permissions[$slug]) { throw "Add a permission description for $id." }
-        $source = Join-Path $build "Bundled/$id.zhplugin"
+        $source = Join-Path $build "Bundled/$id.zbox"
         $zip = [IO.Compression.ZipFile]::OpenRead($source)
         try {
             $reader = [IO.StreamReader]::new($zip.GetEntry('manifest.json').Open())

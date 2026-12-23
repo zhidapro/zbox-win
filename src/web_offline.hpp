@@ -1,5 +1,6 @@
 #pragma once
 #include "plugin_manifest.hpp"
+#include <windows.h>
 #include <algorithm>
 #include <set>
 
@@ -64,6 +65,44 @@ public:
                 throw std::runtime_error("permission_denied");
         }
         if(!(method=="transfer.append"?chunks.Take(now,1024):requests.Take(now,160)))throw std::runtime_error("busy");
+    }
+};
+
+// A hash route or history.replaceState can change the URL of the existing
+// document without a navigation. The full origin and entry path stay pinned.
+inline bool IsEntrySource(std::wstring_view source,std::wstring_view entry){
+    return !entry.empty()&&source.substr(0,source.find_first_of(L"?#"))==entry;
+}
+
+// Mac archives can store a decomposed filename while HTML refers to its
+// composed spelling. Normalize only the lookup key, never the path on disk.
+class ResourceIndex {
+public:
+    struct Resource {std::string name;size_t length;};
+private:
+    std::map<std::wstring,Resource> entries;
+    static std::wstring Key(const std::string& name){
+        const auto path=ValidatePluginRelativePath(name,"resource");
+        const auto& text=path.native();
+        if(std::all_of(text.begin(),text.end(),[](wchar_t c){return c<128;}))return text;
+        const auto size=static_cast<int>(text.size());
+        const int capacity=NormalizeString(NormalizationC,text.data(),size,nullptr,0);
+        if(capacity<=0)throw std::runtime_error("invalid_path");
+        std::wstring key(capacity,L'\0');
+        const int count=NormalizeString(NormalizationC,text.data(),size,key.data(),capacity);
+        if(count<=0)throw std::runtime_error("invalid_path");
+        key.resize(count);
+        return key;
+    }
+public:
+    void Add(const std::string& name,size_t length){
+        if(!entries.emplace(Key(name),Resource{name,length}).second)
+            throw std::runtime_error("package_changed");
+    }
+    const Resource& Get(const std::string& name)const{
+        auto it=entries.find(Key(name));
+        if(it==entries.end())throw std::runtime_error("invalid_path");
+        return it->second;
     }
 };
 

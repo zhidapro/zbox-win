@@ -148,6 +148,7 @@ void BuildDiscover(int height){
     StartMarketPane(SettingsText(L"轻应用目录",L"Light app catalog"),PageInset,136,contentRight-PageInset,height-136-PageFooterHeight);
     int y=MarketNotice(0,marketNotice,!marketCatalog.IsCurrent());
     catalogMatches.clear();
+    firstLocalMatch=0;
     for(int index:MarketIndices()){
         const auto& app=Catalog[index];
         if((marketFilter&&app.category!=marketFilter)||!MatchesCatalog(app))continue;
@@ -176,14 +177,34 @@ void BuildDiscover(int height){
     for(auto index:catalogMatches)place(static_cast<int>(index),Catalog[index].id,Catalog[index].name,false);
     if(!marketFilter)for(int i=0;i<static_cast<int>(importedApps.size());++i){
         const auto& app=importedApps[i];
-        if(CatalogSlot(app.id)<0&&(ContainsText(Wide(app.name),query)||ContainsText(Wide(app.id),query)||
-            ContainsText(Wide(localApp::Name(app,true)),query)))place(i,app.id,UsageName(app.id),true);
+        if(CatalogSlot(app.id)<0&&ContainsText(Wide(localApp::SearchTerms(app)),query)){
+            if(!firstLocalMatch)firstLocalMatch=800+i;
+            place(i,app.id,UsageName(app.id),true);
+        }
     }
     marketResults=slot;
     if(!slot)CopyAt(SettingsText(L"没有找到相关轻应用。",L"No matching light apps."),0,y,paneWidth,60,14,palette.secondary,false,LabelFlags|DT_CENTER);
     FinishMarketPane(y+((slot+1)/2)*itemHeight+1);
 }
+bool MatchesInstalled(const std::string& id){
+    if(query.empty())return true;
+    if(auto index=CatalogSlot(id);index>=0)
+        return MatchesCatalog(Catalog[index])||ContainsText(L"官方\nOfficial",query)||ContainsText(MarketError(id),query);
+    const auto index=ImportedSlot(id);
+    if(index<0)return false;
+    const auto& app=importedApps[index];
+    if(ContainsText(Wide(localApp::SearchTerms(app)),query))return true;
+    for(const auto& key:app.capabilities){
+        if(ContainsText(Wide(key),query))return true;
+        if(!localApp::Offline(app))continue;
+        const auto description=DescribeLocalPermission(app,key);
+        if(ContainsText(description.title,query)||ContainsText(description.reason,query)||
+           ContainsText(Wide(localApp::Purpose(app,key,!context.english)),query))return true;
+    }
+    return false;
+}
 void BuildInstalled(int height){
+    if(!HasPageSearch())query.clear();
     std::array<std::vector<std::string>,3> groups;
     for(const auto& id:AppOrder()){
         if(!AppInstalled(id))continue;
@@ -211,7 +232,8 @@ void BuildInstalled(int height){
     Add(203,SettingsText(L"通用设置",L"General settings").c_str(),contentRight-254,height-46,140,34);
     Add(212,SettingsText(L"关于我们",L"About us").c_str(),contentRight-108,height-46,108,34);
 
-    const auto& list=groups[installedFilter];
+    auto& list=groups[installedFilter];
+    std::erase_if(list,[](const auto& id){return !MatchesInstalled(id);});
     std::vector<int> pending;
     for(int index:MarketIndices()){
         auto id=Catalog[index].id;
@@ -229,7 +251,9 @@ void BuildInstalled(int height){
         y+=48;
     }
     if(list.empty()){
-        if(!groups[0].empty()){
+        if(!query.empty()){
+            CopyAt(SettingsText(L"没有找到相关轻应用。",L"No matching light apps."),0,y,paneWidth,60,14,palette.secondary);
+        }else if(!groups[0].empty()){
             CopyAt(installedFilter==1?SettingsText(L"暂无可用更新。",L"No updates available."):SettingsText(L"没有已停用的轻应用。",L"No disabled light apps."),
                    0,y,paneWidth,60,14,palette.secondary);
         }else if(pending.empty()){
@@ -274,7 +298,7 @@ void BuildInstalled(int height){
         Add(toggle,(SettingsText(L"启用",L"Enable ")+UsageName(id)).c_str(),col.state,y+13,39,24,BS_OWNERDRAW,settingsPane);
         CopyAt(state.enabled?SettingsText(L"已启用",L"Enabled"):SettingsText(L"已停用",L"Disabled"),col.state+48,y,col.actions,row,13,palette.secondary,false,LabelFlags);
         Add(settings,SettingsText(L"设置",L"Settings").c_str(),paneWidth-137,y+10,80,31,BS_OWNERDRAW,settingsPane);
-        Add(more,index>=0?SettingsText(L"更多操作",L"More actions").c_str():SettingsText(L"卸载",L"Uninstall").c_str(),paneWidth-45,y+10,33,31,BS_OWNERDRAW,settingsPane);
+        Add(more,index>=0||LocalManifest(id)?SettingsText(L"更多操作",L"More actions").c_str():SettingsText(L"卸载",L"Uninstall").c_str(),paneWidth-45,y+10,33,31,BS_OWNERDRAW,settingsPane);
         if(downloading)settingUnavailable.insert(toggle);
         y+=row;
         if(MarketFailed(id)){

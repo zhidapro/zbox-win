@@ -8,9 +8,15 @@ const post=chrome.webview.postMessage.bind(chrome.webview);
 const define=Object.defineProperty,freeze=Object.freeze;
 const expose=(key,value)=>define(window,key,{value});
 let failed=false, keyboard=false;
+const origin=window.location.origin+'/';
 window.addEventListener('error',event=>{
+  if(!event.isTrusted)return;
   const node=event.target;
-  if(event.isTrusted&&(node?.tagName==='SCRIPT'||(node?.tagName==='LINK'&&node.rel==='stylesheet')||event instanceof ErrorEvent))failed=true;
+  // Fail on broken package resources. A blocked external request is still
+  // denied by the browser policy, but must not close a functional offline UI.
+  if((node?.tagName==='SCRIPT'&&node.src.startsWith(origin))||
+     (node?.tagName==='LINK'&&node.rel==='stylesheet'&&node.href.startsWith(origin))||
+     (event instanceof ErrorEvent&&event.filename?.startsWith(origin)))failed=true;
 },true);
 define(window,'__zboxStartupFailed',{get:()=>failed});
 // Record trusted activation before page handlers. The native side matches an

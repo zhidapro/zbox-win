@@ -72,7 +72,7 @@ int wmain(){
         Require(std::filesystem::create_directory(root),"fixture root");auto data=root/L"data",staging=root/L"staging";
         Require(std::filesystem::create_directory(data)&&std::filesystem::create_directory(staging),"fixture dirs");
         HostCompatibility host{"0.1.0","windows-x86_64",1};
-        auto package=PreparePluginPackage(directory/L"synthetic.zhplugin",staging,host,PackageSource::LocalImport);
+        auto package=PreparePluginPackage(directory/L"synthetic.zbox",staging,host,PackageSource::LocalImport);
         PluginInstaller::Install(package,data,host,InstallIntent::Install);PluginInstaller::SetEnabled(data,"example.synthetic-web",true);
         auto lease=std::make_unique<InstalledPluginLease>(PluginInstaller::AcquireForRun(data,"example.synthetic-web",host));
         Require(lease->Manifest().id=="example.synthetic-web"&&lease->Manifest().runtime=="native","native fixture lease identity");

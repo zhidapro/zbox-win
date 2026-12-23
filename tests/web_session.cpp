@@ -48,13 +48,19 @@ void OfflineSession(const fs::path& root,const fs::path& file){
         {"closeReminder","true"},{"skin","classic"},{"localWebGrants",grants}});
     Require(supervisor.Call(app.id,"open",{},false,30000).result.ok,"offline WebView2 open");
     CheckTitleBar(pid);
+    if(app.id=="test.route-probe"){
+        auto reply=supervisor.Call(app.id,"roundtrip",{{"text","跨平台草稿😀"}}).result;
+        Require(reply.ok&&reply.values.at("text")=="跨平台草稿😀","WebView2 SDK round trip after a route change");
+        std::ifstream saved(data/L"business"/Wide(app.id)/L"web-storage"/L"drafts"/L"current.txt",std::ios::binary);
+        Require(std::string(std::istreambuf_iterator<char>(saved),{})=="跨平台草稿😀","UTF-8 file persisted on disk");
+    }
     Require(supervisor.Call(app.id,"open").result.ok&&supervisor.Pid(app.id)==pid,"reuse session");
     Require(PluginInstaller::Read(data,app.id)->opened,"mark working checkpoint only after successful open");
     supervisor.BeginPrepareClose(app.id);
     Require(supervisor.WaitPrepareClose(app.id)==ClosePreparation::Allowed,"close clean session");
     Require(!supervisor.Disable(app.id).state.enabled,"disable");
     PluginInstaller::Uninstall(data,app.id);
-    std::cout<<"PASS "<<app.id<<" sha256="<<installed.sha256<<"\n";
+    std::cout<<"PASS "<<app.id<<" sha256="<<installed.sha256<<std::endl;
 }
 int wmain(int argc,wchar_t** argv){try{
     SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
@@ -66,7 +72,7 @@ int wmain(int argc,wchar_t** argv){try{
     }
     for(const auto* id:{"official.json","official.sql","official.diff","official.image-workbench","official.wechat-editor","official.calendar","official.translator",
                         "official.timestamp","official.network-assistant","official.hot-news","official.prompt-library"}){
-    HostCompatibility host{ZBOX_HOST_VERSION,"windows-x86_64",1};auto package=PreparePluginPackage(ExeDirectory()/L"Bundled"/(Wide(id)+L".zhplugin"),root/L"staging",host,PackageSource::Bundled);
+    HostCompatibility host{ZBOX_HOST_VERSION,"windows-x86_64",1};auto package=PreparePluginPackage(ExeDirectory()/L"Bundled"/(Wide(id)+L".zbox"),root/L"staging",host,PackageSource::Bundled);
     auto installed=PluginInstaller::Install(package,root/L"data",host,InstallIntent::Install);Require(!installed.enabled,"install must remain disabled");
     bool denied=false;try{InstalledNativeSession::Start(root/L"data",id,host);}catch(const InstallError& e){denied=e.code=="disabled";}Require(denied,"disabled launch denied");
     PluginInstaller::SetEnabled(root/L"data",id,true);

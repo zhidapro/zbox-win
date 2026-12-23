@@ -40,7 +40,7 @@ std::wstring AppCaption(const std::string& id,bool welcome){
     if(welcome)for(auto& item:shortTitles)if(item.id==id)return SettingsText(item.zh,item.en);
     for(auto& item:captions)if(item.id==id)return SettingsText(item.zh,item.en);
     if(int slot=CatalogSlot(id);slot>=0)return CatalogSummary(Catalog[slot]);
-    if(int slot=ImportedSlot(id);slot>=0&&importedApps[slot].summary)return Wide(localApp::Summary(importedApps[slot],context.english));
+    if(int slot=ImportedSlot(id);slot>=0)return Wide(localApp::Summary(importedApps[slot],context.english));
     return {};
 }
 void CatalogIcon(HDC dc,const std::string& id,bool hover,RECT rect){
@@ -107,7 +107,7 @@ void PaintMarketPage(HDC dc,int height){
     const int l=PageInset,r=contentRight,footer=height-PageFooterHeight;
     const bool home=page==Home,discover=page==Discover;
     auto title=home?SettingsText(L"轻应用",L"Light apps"):discover?SettingsText(L"发现",L"Discover"):SettingsText(L"我的轻应用",L"My light apps");
-    T(dc,title,{l,24,r-410,60},24,palette.ink,true);
+    T(dc,title,{l,24,page==My&&HasPageSearch()?SearchRight()-SearchWidth()-12:r-410,60},24,palette.ink,true,LabelFlags);
     Rule(dc,l,footer,r);
     if(home){
         int countX=l+CatalogLabel(title,24).cx+13;
@@ -181,12 +181,20 @@ void DrawHomeCard(HDC dc,const std::string& id,const std::wstring& label,RECT bo
     const int icon=std::clamp(width-padding-gap-trailing-nameWidth,24,46);
     const int left=padding+icon+gap,right=w-trailing,mid=h/2;
     CatalogIcon(dc,id,hover,R(padding,mid-icon/2,padding+icon,mid-icon/2+icon));
-    const int nameY=preferences.showHomeShortcuts?mid-11:mid;
+    const bool local=localApp::Imported(id);
+    const int nameY=preferences.showHomeShortcuts||local?mid-11:mid;
     const int nameSize=compact?14:context.english?15:16;
     T(dc,label,{left,nameY-12,right,nameY+12},nameSize,palette.ink,true,LabelFlags);
+    int shortcutLeft=left;
+    if(local){
+        auto origin=SettingsText(L"本地",L"Local");
+        if(preferences.showHomeShortcuts)origin+=L" · ";
+        shortcutLeft+=CatalogLabel(origin,13).cx+2;
+        T(dc,origin,{left,mid+2,shortcutLeft,mid+22},13,CatalogColors().link);
+    }
     if(preferences.showHomeShortcuts){
         const auto key=HomeShortcut(id);
-        DrawShortcut(dc,key.label,{left,mid+2,right,mid+22},compact?13:14,key.unavailable);
+        DrawShortcut(dc,key.label,{shortcutLeft,mid+2,right,mid+22},compact?13:14,key.unavailable);
     }
 }
 
@@ -221,7 +229,15 @@ bool DrawMarketControl(const DRAWITEMSTRUCT& item,const std::wstring& label,int 
         if(hover||down)Box(dc,{0,0,w,h},palette.soft,palette.soft,7);
         CatalogIcon(dc,app,hover,R(7,(h-size)/2,7+size,(h+size)/2));
         if(title){
-            T(dc,label,{50,0,w-8,h},14,palette.ink,true,LabelFlags);
+            int end=w-8;
+            if(localApp::Imported(app)){
+                const auto badge=SettingsText(L"本地",L"Local");
+                const int x=end-static_cast<int>(CatalogLabel(badge,12).cx)-18;
+                Box(dc,{x,h/2-11,end,h/2+11},palette.soft,palette.soft,5);
+                T(dc,badge,{x,0,end,h},12,link,false,LabelFlags|DT_CENTER);
+                end=x-6;
+            }
+            T(dc,label,{50,0,end,h},14,palette.ink,true,LabelFlags);
             return true;
         }
         const int left=7+size+13;
@@ -239,7 +255,8 @@ bool DrawMarketControl(const DRAWITEMSTRUCT& item,const std::wstring& label,int 
           page==Home?LabelFlags:DT_WORDBREAK|DT_END_ELLIPSIS);
     }else if((id>=30800&&id<30900)||(id>=31000&&id<32000)){
         if(hover||down)Box(dc,{0,0,w,h},palette.soft,palette.soft,6);
-        Glyph(dc,id<30900?L"more":L"trash",(w-18)/2,(h-18)/2,18);
+        const bool more=id<30900||(static_cast<size_t>(id-31000)<importedApps.size()&&localApp::Offline(importedApps[id-31000]));
+        Glyph(dc,more?L"more":L"trash",(w-18)/2,(h-18)/2,18);
     }else if((id>=260&&id<=264)||(id>=30601&&id<=30605)||(id>=30610&&id<=30612)){
         const bool chosen=id<300?marketFilter==id-260:id<30610?welcomeCategory==id-30601:installedFilter==id-30610;
         auto fill=chosen?palette.soft:hover?palette.line:palette.canvas;

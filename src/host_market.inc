@@ -199,8 +199,11 @@ void PollMarket(){
 void UninstallApp(std::string id){
     if(!registeredApps.contains(id)||MarketPending(id)||busy)return;
     const auto name=UsageName(id);
-    if(!ui::ConfirmReminder(mainWindow,{{L"卸载轻应用",L"确定卸载「"+name+L"」吗？",L"仅移除运行文件，保留设置、快捷键和个人数据。",L"卸载",L"取消"},
-        {L"Uninstall light app",L"Uninstall "+name+L"?",L"Settings, shortcuts and personal data will be kept.",L"Uninstall",L"Cancel"}},context))return;
+    const bool local=LocalManifest(id)!=nullptr;
+    if(!ui::ConfirmReminder(mainWindow,{{L"卸载轻应用",L"确定卸载「"+name+L"」吗？",
+        local?L"将移除轻应用和版本备份，释放快捷键并撤销授权。保留设置和个人数据。":L"仅移除运行文件，保留设置、快捷键和个人数据。",L"卸载",L"取消"},
+        {L"Uninstall light app",L"Uninstall "+name+L"?",
+        local?L"The app and its backup will be removed. Shortcuts will be released and permissions revoked. Settings and personal data will be kept.":L"Settings, shortcuts and personal data will be kept.",L"Uninstall",L"Cancel"}},context))return;
     if(busy||MarketPending(id))return;
     marketErrors.erase(id);
     marketNotice.clear();

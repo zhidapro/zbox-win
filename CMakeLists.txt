@@ -93,6 +93,8 @@ target_compile_definitions(zbox-zip PUBLIC MINIZ_NO_STDIO MINIZ_NO_TIME MINIZ_NO
   MINIZ_NO_ZLIB_APIS MINIZ_NO_ZLIB_COMPATIBLE_NAMES)
 add_library(zbox-package STATIC src/plugin_package.cpp)
 target_link_libraries(zbox-package PUBLIC zbox-manifest PRIVATE zbox-zip zbox-json bcrypt advapi32 normaliz windowscodecs ole32)
+add_executable(zbox-web-check src/web_sdk_check.cpp)
+target_link_libraries(zbox-web-check PRIVATE zbox-package)
 # Test faults are absent from the production library and all product executables.
 add_library(zbox-package-test-support STATIC src/plugin_package.cpp)
 target_compile_definitions(zbox-package-test-support PUBLIC ZBOX_PACKAGE_TESTING)
@@ -231,29 +233,29 @@ file(GLOB_RECURSE ZBOX_WEB_RESOURCES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_D
     "${CMAKE_CURRENT_SOURCE_DIR}/resources/web/hot-news/*" "${CMAKE_CURRENT_SOURCE_DIR}/resources/web/network-assistant/*"
     "${CMAKE_CURRENT_SOURCE_DIR}/resources/web/prompt-library/*")
 set(ZBOX_BUNDLED_PACKAGES
-  ${CMAKE_CURRENT_BINARY_DIR}/Bundled/official.hot-news.zhplugin
-  ${CMAKE_CURRENT_BINARY_DIR}/Bundled/official.timestamp.zhplugin
-  ${CMAKE_CURRENT_BINARY_DIR}/Bundled/official.network-assistant.zhplugin
-  ${CMAKE_CURRENT_BINARY_DIR}/Bundled/official.prompt-library.zhplugin
-  ${CMAKE_CURRENT_BINARY_DIR}/Bundled/official.colorpicker.zhplugin
-  ${CMAKE_CURRENT_BINARY_DIR}/Bundled/official.recording.zhplugin
-  ${CMAKE_CURRENT_BINARY_DIR}/Bundled/official.recorder.zhplugin
-  ${CMAKE_CURRENT_BINARY_DIR}/Bundled/official.screenshot.zhplugin
-  ${CMAKE_CURRENT_BINARY_DIR}/Bundled/official.pin.zhplugin
-  ${CMAKE_CURRENT_BINARY_DIR}/Bundled/official.capture-pin.zhplugin
-  ${CMAKE_CURRENT_BINARY_DIR}/Bundled/official.sql.zhplugin
-  ${CMAKE_CURRENT_BINARY_DIR}/Bundled/official.json.zhplugin
-  ${CMAKE_CURRENT_BINARY_DIR}/Bundled/official.diff.zhplugin
-  ${CMAKE_CURRENT_BINARY_DIR}/Bundled/official.switch.zhplugin
-  ${CMAKE_CURRENT_BINARY_DIR}/Bundled/official.layout.zhplugin
-  ${CMAKE_CURRENT_BINARY_DIR}/Bundled/official.clipboard.zhplugin
-  ${CMAKE_CURRENT_BINARY_DIR}/Bundled/official.reply.zhplugin
-  ${CMAKE_CURRENT_BINARY_DIR}/Bundled/official.daily-reminder.zhplugin
-  ${CMAKE_CURRENT_BINARY_DIR}/Bundled/official.input-source.zhplugin
-  ${CMAKE_CURRENT_BINARY_DIR}/Bundled/official.wechat-editor.zhplugin
-  ${CMAKE_CURRENT_BINARY_DIR}/Bundled/official.calendar.zhplugin
-  ${CMAKE_CURRENT_BINARY_DIR}/Bundled/official.translator.zhplugin
-  ${CMAKE_CURRENT_BINARY_DIR}/Bundled/official.image-workbench.zhplugin
+  ${CMAKE_CURRENT_BINARY_DIR}/Bundled/official.hot-news.zbox
+  ${CMAKE_CURRENT_BINARY_DIR}/Bundled/official.timestamp.zbox
+  ${CMAKE_CURRENT_BINARY_DIR}/Bundled/official.network-assistant.zbox
+  ${CMAKE_CURRENT_BINARY_DIR}/Bundled/official.prompt-library.zbox
+  ${CMAKE_CURRENT_BINARY_DIR}/Bundled/official.colorpicker.zbox
+  ${CMAKE_CURRENT_BINARY_DIR}/Bundled/official.recording.zbox
+  ${CMAKE_CURRENT_BINARY_DIR}/Bundled/official.recorder.zbox
+  ${CMAKE_CURRENT_BINARY_DIR}/Bundled/official.screenshot.zbox
+  ${CMAKE_CURRENT_BINARY_DIR}/Bundled/official.pin.zbox
+  ${CMAKE_CURRENT_BINARY_DIR}/Bundled/official.capture-pin.zbox
+  ${CMAKE_CURRENT_BINARY_DIR}/Bundled/official.sql.zbox
+  ${CMAKE_CURRENT_BINARY_DIR}/Bundled/official.json.zbox
+  ${CMAKE_CURRENT_BINARY_DIR}/Bundled/official.diff.zbox
+  ${CMAKE_CURRENT_BINARY_DIR}/Bundled/official.switch.zbox
+  ${CMAKE_CURRENT_BINARY_DIR}/Bundled/official.layout.zbox
+  ${CMAKE_CURRENT_BINARY_DIR}/Bundled/official.clipboard.zbox
+  ${CMAKE_CURRENT_BINARY_DIR}/Bundled/official.reply.zbox
+  ${CMAKE_CURRENT_BINARY_DIR}/Bundled/official.daily-reminder.zbox
+  ${CMAKE_CURRENT_BINARY_DIR}/Bundled/official.input-source.zbox
+  ${CMAKE_CURRENT_BINARY_DIR}/Bundled/official.wechat-editor.zbox
+  ${CMAKE_CURRENT_BINARY_DIR}/Bundled/official.calendar.zbox
+  ${CMAKE_CURRENT_BINARY_DIR}/Bundled/official.translator.zbox
+  ${CMAKE_CURRENT_BINARY_DIR}/Bundled/official.image-workbench.zbox
 )
 add_custom_command(OUTPUT ${ZBOX_BUNDLED_PACKAGES}
   COMMAND ${ZBOX_PWSH} -NoProfile -File ${CMAKE_CURRENT_SOURCE_DIR}/scripts/build-bundled.ps1 -BuildDirectory ${CMAKE_CURRENT_BINARY_DIR}
@@ -472,7 +474,7 @@ add_test(NAME layout COMMAND zbox-layout-tests)
 add_executable(zbox-layout-package-tests tests/layout_package.cpp)
 target_link_libraries(zbox-layout-package-tests PRIVATE zbox-package)
 add_dependencies(zbox-layout-package-tests zbox-bundled)
-add_test(NAME layout-package COMMAND zbox-layout-package-tests ${CMAKE_CURRENT_BINARY_DIR}/Bundled/official.layout.zhplugin)
+add_test(NAME layout-package COMMAND zbox-layout-package-tests ${CMAKE_CURRENT_BINARY_DIR}/Bundled/official.layout.zbox)
 
 add_library(zbox-reply-core STATIC src/reply_core.cpp)
 target_link_libraries(zbox-reply-core PUBLIC zbox-preferences PRIVATE zbox-json)
@@ -652,7 +654,9 @@ add_executable(zbox-web-request-tests tests/web_request.cpp)
 target_link_libraries(zbox-web-request-tests PRIVATE zbox-user-models)
 find_program(ZBOX_PYTHON python)
 if(ZBOX_PYTHON)
+  add_test(NAME web-sdk COMMAND ${ZBOX_PYTHON} ${CMAKE_CURRENT_SOURCE_DIR}/tests/web_sdk.py $<TARGET_FILE_DIR:zbox-web-check>)
   add_test(NAME web-offline-session COMMAND ${ZBOX_PYTHON} ${CMAKE_CURRENT_SOURCE_DIR}/tests/web_offline_session.py $<TARGET_FILE:zbox-web-session-tests>)
+  add_dependencies(zbox-web-session-tests zbox-web-check zbox-web-container)
   set_tests_properties(web-offline-session PROPERTIES TIMEOUT 150 RUN_SERIAL TRUE)
   add_test(NAME translator-transport COMMAND ${ZBOX_PYTHON} ${CMAKE_CURRENT_SOURCE_DIR}/tests/web_request_fixture.py $<TARGET_FILE:zbox-web-request-tests>)
 endif()

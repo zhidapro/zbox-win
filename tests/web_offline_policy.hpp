@@ -59,8 +59,24 @@ inline void CheckOfflinePolicy(){
     installed.erase("file.export");
     check(!refresh("file.export")&&!session.Active());
     app.id="official.json";check(!refresh("storage.readText")&&!session.Active());
+    const std::wstring entry=L"https://zbox.localhost/pages/index%23main.html";
+    for(auto suffix:{L"",L"#section",L"?draft=1#section",L"#/edit?item=2"})
+        check(offline::IsEntrySource(entry+suffix,entry));
+    for(auto source:{entry+L".js#section",entry+L"/other#section",std::wstring(L"https://zbox.localhost.invalid/pages/index%23main.html"),
+                     std::wstring(L"https://zbox.localhost/other.html?next=")+entry})
+        check(!offline::IsEntrySource(source,entry));
     auto encoded=offline::EncodePath("资源/hello world%1.mjs");
     check(offline::DecodePath(encoded+"?v=2#part")=="资源/hello world%1.mjs");
+    offline::ResourceIndex index;
+    const std::string decomposed="scripts/cafe\u0301.js",composed="scripts/caf\u00e9.js";
+    index.Add(decomposed,42);
+    const auto& script=index.Get(offline::DecodePath("scripts/caf%C3%A9.js?v=2"));
+    check(script.name==decomposed&&script.length==42);
+    reject([&]{index.Add(composed,17);},"package_changed");
+    reject([&]{index.Get("Scripts/caf\u00e9.js");},"invalid_path");
+    reject([&]{index.Get("scripts/cafe.js");},"invalid_path");
+    index.Add("caf\u00e9/style.css",27);
+    check(index.Get("cafe\u0301/style.css").name=="caf\u00e9/style.css");
     for(auto invalid:{"%","%FF%","a%2Fb.css","a%5cb.css","a%00b","%zz"})
         reject([&]{offline::DecodePath(invalid);},"invalid_path");
 }

@@ -1,6 +1,6 @@
 # 归档准备测试
 
-`valid-deflate.zip` 是独立 .NET ZipArchive 生成的固定合成夹具，SHA-256 `3ABD201A12541392581F2A571D83E186ECB1AA3F32F434F77A2CD47E7FD7D8D5`，包含 schema 1 测试清单、纯文本 `.exe` 占位和 UTF-8 文件名；从不执行。`generate.ps1` 仅用于开发时重新生成，测试/产品运行不调用 PowerShell/.NET。
+`valid-deflate.zbox` 是独立 .NET ZipArchive 生成的固定合成夹具，SHA-256 `3ABD201A12541392581F2A571D83E186ECB1AA3F32F434F77A2CD47E7FD7D8D5`，包含 schema 1 测试清单、纯文本 `.exe` 占位和 UTF-8 文件名；从不执行。`generate.ps1` 仅用于开发时重新生成，测试/产品运行不调用 PowerShell/.NET。
 
 其余 ZIP 由 C++ 测试的简单 stored-ZIP 构造器在独立临时目录生成，并对具体字段进行确定性变异。支持空 raw-deflate 及 data descriptor 的手写字节样本；不使用 miniz writer 产生其自身的全部输入。每轮保留 staging/keep.txt 作为不能删除的哨兵。
 
