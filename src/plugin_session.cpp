@@ -8,11 +8,20 @@ std::unique_ptr<InstalledNativeSession> InstalledNativeSession::Start(const std:
     const HostCompatibility& host,const std::map<std::string,std::string>& context,DWORD timeout,const NativeEventHandler& onUsage) {
     auto lease=std::make_unique<InstalledPluginLease>(PluginInstaller::AcquireForRun(root,id,host));
     const bool web=lease->Manifest().runtime=="web";
-    auto channel=NativeSession::Start(lease->Manifest(),web?ExeDirectory()/L"zbox-web-container.exe":lease->Executable(),context,timeout,web?std::vector<std::wstring>{L"--zbox-web-root",(root/L"plugins"/Wide(id)/L"current").wstring()}:std::vector<std::wstring>{},onUsage);
+    std::vector<std::wstring> arguments;
+    if(web){
+        arguments={L"--zbox-web-root",(root/L"plugins"/Wide(id)/L"current").wstring()};
+        if(lease->Manifest().schemaVersion==3)
+            arguments.insert(arguments.end(),{L"--zbox-web-source",L"local"});
+    }
+    auto channel=NativeSession::Start(lease->Manifest(),web?ExeDirectory()/L"zbox-web-container.exe":lease->Executable(),
+                                      context,timeout,arguments,onUsage);
     return std::unique_ptr<InstalledNativeSession>(new InstalledNativeSession(std::move(lease),std::move(channel)));
 }
 NativeCallResult InstalledNativeSession::Call(const std::string& action,const std::map<std::string,std::string>& arguments,bool forAgent,DWORD timeout,const NativeEventHandler& onEvent,bool userForeground) {
-    return channel_->Call(action,arguments,forAgent,timeout,onEvent,userForeground);
+    auto reply=channel_->Call(action,arguments,forAgent,timeout,onEvent,userForeground);
+    if(action=="open"&&reply.result.ok&&lease_)lease_->MarkOpened();
+    return reply;
 }
 NativeExit InstalledNativeSession::Stop(DWORD timeout) {
     try {auto result=channel_->Stop(timeout);lease_.reset();return result;}

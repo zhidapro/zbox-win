@@ -112,6 +112,95 @@ int wmain(int argc,wchar_t** argv) {
         SetInstallTestHook({});
 #endif
     };
+    if(argc==2)test("offline Web transactions pin the reviewed ZIP and preserve grants and rollback", [&]{
+        Fixture f;
+        const auto source=fs::path(argv[1]);
+        const auto icon=Read(source/L"resources/brand.png");
+        const std::string id="example.offline";
+        const auto installed=f.data/L"plugins"/id;
+        const HostCompatibility target{"1.1.2","windows-x86_64",1};
+        auto prepare=[&](std::string version,std::string directories=""){
+            auto json=Read(source/L"tests/fixtures/manifest/offline.json");
+            json.replace(json.find("1.0.0"),5,version);
+            if(!directories.empty()){
+                json.replace(json.find(R"(["drafts"])"),10,directories);
+                json.insert(json.find(R"("settings.read")"),R"("file.export","storage.readText",)");
+                json.insert(json.find(R"("settings.read":)"),R"("file.export":"Save","storage.readText":"Read",)");
+            }
+            Write(f.archive,Zip({{"manifest.json",json},{"icon.png",icon},{"index.html","<html></html>"}}));
+            return PreparePluginPackage(f.archive,f.staging,target,PackageSource::LocalImport);
+        };
+        auto first=prepare("1.0.0");
+        auto second=prepare("1.1.0"); // Replaces the source before the user confirms.
+        {
+            Fixture legacy;
+            auto native=legacy.Prepare("0.9.0",PackageSource::LocalImport,id);
+            PluginInstaller::Install(native,legacy.data,target,InstallIntent::InstallEnabled);
+            Reject([&]{PluginInstaller::Install(first,legacy.data,target,InstallIntent::Update);},"source_mismatch");
+            Require(PluginInstaller::Read(legacy.data,id)->runtime=="native");
+        }
+        auto state=PluginInstaller::Install(first,f.data,target,InstallIntent::InstallEnabled);
+        Require(state.grants.size()==2&&state.previousVersion.empty());
+        Require(PluginArchiveSha256(installed/L"active.zbox")==first.Sha256());
+        Reject([&]{PluginInstaller::SetGrants(f.data,id,{"file.export"});},"invalid_grants");
+        Reject([&]{PluginInstaller::SetGrants(f.data,id,{"settings.read","settings.read"});},"invalid_grants");
+        PluginInstaller::SetGrants(f.data,id,{"settings.read"});
+        {auto lease=PluginInstaller::AcquireForRun(f.data,id,target);
+         Reject([&]{PluginInstaller::SetGrants(f.data,id,{});},"running_state_requires_close");}
+        Require(!PluginInstaller::Read(f.data,id)->opened);
+        Write(installed/L"opened",""); // The real open signal is tested in web-session.
+        PluginInstaller::SetEnabled(f.data,id,false);
+        state=PluginInstaller::Install(second,f.data,target,InstallIntent::Update);
+        Require(!state.enabled&&state.grants==std::vector<std::string>{"settings.read"});
+        Require(state.previousVersion=="1.0.0"&&!state.opened);
+        auto third=prepare("1.2.0");
+        PluginInstaller::Install(third,f.data,target,InstallIntent::Update);
+        Reject([&]{PluginInstaller::Install(second,f.data,target,InstallIntent::Rollback);},"rollback_unavailable");
+        auto restore=PluginInstaller::PrepareRollback(f.data,id,f.staging,target);
+        Require(restore.Sha256()==first.Sha256());
+        PluginInstaller::SetGrants(f.data,id,{});
+        state=PluginInstaller::Install(restore,f.data,target,InstallIntent::Rollback);
+        Require(!state.enabled&&state.grants.empty()&&state.previousVersion.empty()&&state.version=="1.0.0");
+        Require(state.opened&&PluginInstaller::Read(f.data,id)->opened);
+        Reject([&]{PluginInstaller::Install(second,f.data,target,InstallIntent::Update);},"version_not_newer");
+        Require(!fs::exists(installed/L"previous.zbox"));
+        auto next=prepare("1.3.0",R"(["drafts","notes"])");
+        state=PluginInstaller::Install(next,f.data,target,InstallIntent::Update);
+        Require(state.previousVersion=="1.0.0"&&state.previousSha256==first.Sha256()&&state.grants.empty());
+        const auto all=next.Manifest().capabilities;
+        PluginInstaller::SetGrants(f.data,id,all);
+        Write(installed/L"opened","");
+        auto reordered=prepare("1.4.0",R"(["notes","drafts"])");
+        state=PluginInstaller::Install(reordered,f.data,target,InstallIntent::Update);
+        Require(state.grants==std::vector<std::string>{"storage.readText","settings.read","storage.writeText"});
+        state=PluginInstaller::SetGrants(f.data,id,all);
+        auto changed=prepare("1.5.0",R"(["private"])");
+        const auto preview=PluginInstaller::OfflineGrants(changed.Manifest(),&state);
+        state=PluginInstaller::Install(changed,f.data,target,InstallIntent::Update);
+        Require(state.grants==preview&&preview==std::vector<std::string>{"settings.read"});
+        PluginInstaller::SetGrants(f.data,id,all);
+        auto backup=PluginInstaller::PrepareRollback(f.data,id,f.staging,target);
+        state=PluginInstaller::Install(backup,f.data,target,InstallIntent::Rollback);
+        Require(state.grants==preview&&state.version=="1.3.0");
+        state=PluginInstaller::Install(prepare("1.6.0"),f.data,target,InstallIntent::Update);
+        Require(state.previousVersion=="1.3.0");
+        for(auto name:{L"previous.zbox",L"active.zbox"}){
+            auto path=installed/name;
+            fs::rename(path,f.root/name);
+            Require(fs::create_directory(path));
+            Write(path/L"unknown.txt","preserve");
+            Reject([&]{PluginInstaller::Uninstall(f.data,id);},"invalid_archive");
+            Require(Read(path/L"unknown.txt")=="preserve");
+            fs::remove(path/L"unknown.txt");fs::remove(path);
+            fs::rename(f.root/name,path);
+        }
+        fs::remove(installed/L"previous.zbox");
+        Require(PluginInstaller::Read(f.data,id)->previousVersion.empty());
+        Reject([&]{PluginInstaller::PrepareRollback(f.data,id,f.staging,target);},"rollback_unavailable");
+        PluginInstaller::Uninstall(f.data,id);
+        Require(!fs::exists(installed/L"active.zbox")&&PluginInstaller::Read(f.data,id)->grants.empty());
+        f.Intact();
+    });
     test("first install is disabled and keeps original prepared ownership",[]{Fixture f;auto p=f.Prepare();auto original=p.Root();auto r=PluginInstaller::Install(p,f.data,host,InstallIntent::Install);Require(!r.enabled&&fs::exists(original));f.Version("1.0.0");p.Discard();Require(!fs::exists(original));f.Version("1.0.0");});
     test("update preserves enabled and business data",[]{Fixture f;f.Initial(true);auto p=f.Prepare("2.0.0");PluginInstaller::Install(p,f.data,host,InstallIntent::Update);f.Version("2.0.0",true);});
     test("update preserves disabled",[]{Fixture f;f.Initial();auto p=f.Prepare("2.0.0");PluginInstaller::Install(p,f.data,host,InstallIntent::Update);f.Version("2.0.0");});

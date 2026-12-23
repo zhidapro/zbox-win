@@ -36,15 +36,34 @@ void TreeSafe(const fs::path& root){
 }
 Bytes Read(const fs::path& path,size_t limit=Services::ItemLimit){Safe(path);auto size=fs::file_size(IoPath(path));if(size>limit)Fail("transfer_failed");Bytes bytes(static_cast<size_t>(size));std::ifstream in(IoPath(path),std::ios::binary);if(!in||(!bytes.empty()&&!in.read(reinterpret_cast<char*>(bytes.data()),bytes.size())))Fail("archive_failed");return bytes;}
 std::string ReadText(const fs::path& path,size_t limit=Services::ItemLimit){auto bytes=Read(path,limit);return {bytes.begin(),bytes.end()};}
+std::string ReadOfflineText(const fs::path& path,size_t limit){
+    Safe(path);
+    Handle input(CreateFileW(IoPath(path).c_str(),GENERIC_READ,FILE_SHARE_READ,nullptr,OPEN_EXISTING,
+        FILE_FLAG_OPEN_REPARSE_POINT,nullptr));
+    if(!input){
+        auto code=GetLastError();
+        if(code==ERROR_FILE_NOT_FOUND||code==ERROR_PATH_NOT_FOUND)return "null";
+        Fail("storage_unavailable");
+    }
+    BY_HANDLE_FILE_INFORMATION info{};
+    if(!GetFileInformationByHandle(input.get(),&info)||info.nNumberOfLinks!=1||
+       (info.dwFileAttributes&(FILE_ATTRIBUTE_REPARSE_POINT|FILE_ATTRIBUTE_DIRECTORY|FILE_ATTRIBUTE_DEVICE)))Fail("unsafe_entry");
+    if(info.nFileSizeHigh||info.nFileSizeLow>limit)Fail("too_large");
+    std::string bytes(info.nFileSizeLow,'\0');DWORD count{};
+    if(!ReadFile(input.get(),bytes.data(),info.nFileSizeLow,&count,nullptr)||count!=info.nFileSizeLow)Fail("storage_unavailable");
+    if(Utf8(Wide(bytes))!=bytes)Fail("invalid_text");
+    return Quote(bytes);
+}
 void Write(const fs::path& path,std::span<const unsigned char> bytes){Safe(path);fs::create_directories(IoPath(path.parent_path()));Safe(path.parent_path());auto temp=path.parent_path()/(L".writing-"+Wide(UUID()));HANDLE file=CreateFileW(IoPath(temp).c_str(),GENERIC_WRITE,0,nullptr,CREATE_NEW,FILE_ATTRIBUTE_NORMAL,nullptr);if(file==INVALID_HANDLE_VALUE)Fail("archive_failed");DWORD written{};bool ok=WriteFile(file,bytes.data(),static_cast<DWORD>(bytes.size()),&written,nullptr)&&written==bytes.size()&&FlushFileBuffers(file);CloseHandle(file);if(!ok||!MoveFileExW(IoPath(temp).c_str(),IoPath(path).c_str(),MOVEFILE_REPLACE_EXISTING|MOVEFILE_WRITE_THROUGH)){DeleteFileW(IoPath(temp).c_str());Fail("archive_failed");}}
 void WriteText(const fs::path& path,std::string_view text){Write(path,{reinterpret_cast<const unsigned char*>(text.data()),text.size()});}
-std::string SaveTextFile(HWND owner,const std::string& suggested,const Bytes& bytes){
-    if(!ValidExportName(suggested))Fail("invalid_filename");
+std::string SaveTextFile(HWND owner,const std::string& suggested,const Bytes& bytes,std::function<void()>* cancel){
+    if(cancel&&*cancel)Fail("busy");
+    if(!(cancel?ValidOfflineExport(suggested):ValidExportName(suggested)))Fail("invalid_filename");
     const auto name=Wide(suggested);
     const auto extension=fs::path(name).extension().wstring();
-    if(extension!=L".json"&&extension!=L".sql")Fail("invalid_filename");
+    if(!cancel&&extension!=L".json"&&extension!=L".sql")Fail("invalid_filename");
     const auto pattern=L"*"+extension;
-    const COMDLG_FILTERSPEC filter{extension==L".sql"?L"SQL":L"JSON",pattern.c_str()};
+    const COMDLG_FILTERSPEC filter{cancel?extension.c_str()+1:extension==L".sql"?L"SQL":L"JSON",pattern.c_str()};
     Microsoft::WRL::ComPtr<IFileSaveDialog> dialog;
     if(FAILED(CoCreateInstance(CLSID_FileSaveDialog,nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(&dialog))))Fail("file_export_failed");
     DWORD options{};
@@ -52,13 +71,21 @@ std::string SaveTextFile(HWND owner,const std::string& suggested,const Bytes& by
        FAILED(dialog->SetOptions(options|FOS_FORCEFILESYSTEM|FOS_OVERWRITEPROMPT|FOS_PATHMUSTEXIST|FOS_STRICTFILETYPES))||
        FAILED(dialog->SetFileTypes(1,&filter))||FAILED(dialog->SetDefaultExtension(extension.c_str()+1))||
        FAILED(dialog->SetFileName(name.c_str())))Fail("file_export_failed");
+    // Show runs a nested message loop. A host revocation during that loop
+    // closes the picker and invalidates the selection before any write.
+    bool revoked=false;
+    if(cancel)*cancel=[&]{revoked=true;dialog->Close(HRESULT_FROM_WIN32(ERROR_CANCELLED));};
     auto shown=dialog->Show(owner);
+    if(cancel)*cancel={};
+    if(revoked)Fail("permission_revoked");
     if(shown==HRESULT_FROM_WIN32(ERROR_CANCELLED))Fail("cancelled");
     Microsoft::WRL::ComPtr<IShellItem> item;
     PWSTR selected{};
     if(FAILED(shown)||FAILED(dialog->GetResult(&item))||FAILED(item->GetDisplayName(SIGDN_FILESYSPATH,&selected)))Fail("file_export_failed");
     fs::path path(selected);
     CoTaskMemFree(selected);
+    if(cancel&&(!ValidOfflineExport(Utf8(path.filename().wstring()))||
+               _wcsicmp(path.extension().c_str(),extension.c_str())!=0))Fail("invalid_filename");
     try{Write(path,bytes);}catch(const std::exception&){Fail("file_export_failed");}
     return Quote(Utf8(path.filename().wstring()));
 }
@@ -111,7 +138,7 @@ void WriteRichClipboard(HWND owner,std::string_view html,std::string_view text){
     auto rich=allocate(htmlData.c_str(),htmlData.size()+1);HGLOBAL unicode{};try{unicode=allocate(plain.c_str(),(plain.size()+1)*sizeof(wchar_t));}catch(...){GlobalFree(rich);throw;}
     if(!OpenClipboard(owner)){GlobalFree(rich);GlobalFree(unicode);Fail("clipboard_failed");}bool ok=EmptyClipboard()!=FALSE;if(ok&&SetClipboardData(format,rich))rich=nullptr;else ok=false;if(ok&&SetClipboardData(CF_UNICODETEXT,unicode))unicode=nullptr;else ok=false;CloseClipboard();if(rich)GlobalFree(rich);if(unicode)GlobalFree(unicode);if(!ok)Fail("clipboard_failed");
 }
-Services::Services(HWND window,const PluginManifest& app,const fs::path& directory,const fs::path& defaultParent):business(directory),archiveName("zBox-"+app.id),manifest(app),owner(window){Safe(business);fs::create_directories(IoPath(business));auto selection=business/L"archive-location.txt";archive=fs::exists(IoPath(selection))?fs::path(Wide(ReadText(selection,32768))):defaultParent/Wide(archiveName);Safe(archive);}
+Services::Services(HWND window,const PluginManifest& app,const fs::path& directory,const fs::path& defaultParent):business(directory),archiveName("zBox-"+app.id),manifest(app),owner(window){Safe(business);fs::create_directories(IoPath(business));if(app.schemaVersion==3)return;auto selection=business/L"archive-location.txt";archive=fs::exists(IoPath(selection))?fs::path(Wide(ReadText(selection,32768))):defaultParent/Wide(archiveName);Safe(archive);}
 bool Services::Has(const std::string& capability)const{return std::find(manifest.capabilities.begin(),manifest.capabilities.end(),capability)!=manifest.capabilities.end();}
 fs::path Services::Archive(){
     const auto selection=business/L"archive-location.txt";
@@ -244,7 +271,17 @@ std::string Services::Choose(bool migrate){
     }else if(migrate&&(fs::exists(IoPath(business/L"archive-initialized"))||fs::exists(IoPath(business/L"archive-location.txt")))&&!fs::exists(IoPath(destination/L".zbox-document-archive")))Fail("archive_missing");
     Prepare(destination);WriteText(business/L"archive-location.txt",Utf8(destination.wstring()));WriteText(business/L"archive-initialized","");archive=destination;return Quote(Utf8(archive.wstring()));
 }
+void Services::RevokeTransfers(){
+    transfers.clear();reserved=0;
+    if(cancelSave){auto cancel=std::exchange(cancelSave,{});cancel();}
+}
 std::string Services::Call(const std::string& method,yyjson_val* value){
+    const bool offline=manifest.schemaVersion==3;
+    if(offline){
+        if(method=="transfer.begin"||method=="transfer.append"||method=="transfer.discard"||method=="file.save"){
+            if(!Has("file.export"))Fail("permission_denied");
+        }else if(method!="storage.readText"&&method!="storage.writeText")Fail("unsupported_capability");
+    }
     if(method.starts_with("file.")){
         if(!Has("file.export"))Fail("permission_denied");
         if(method=="file.save"){
@@ -254,7 +291,7 @@ std::string Services::Call(const std::string& method,yyjson_val* value){
             auto bytes=std::move(it->second.bytes);
             reserved-=it->second.expected;
             transfers.erase(it);
-            return SaveTextFile(owner,name,bytes);
+            return SaveTextFile(owner,name,bytes,offline?&cancelSave:nullptr);
         }
         if(!exports)exports=std::make_unique<ExportDirectory>(business);
         if(method=="file.choose"){exports->Choose(owner);return "true";}
@@ -269,7 +306,7 @@ std::string Services::Call(const std::string& method,yyjson_val* value){
     if(method.starts_with("storage.")&&!Has(method))Fail("permission_denied");
     if(method=="clipboard.writeRichText"&&!Has(method))Fail("permission_denied");
     if(method.starts_with("transfer.")&&!Has("archive.manage")&&!Has("clipboard.writeRichText")&&!Has("network.image")&&!Has("storage.writeText")&&!Has("file.export"))Fail("permission_denied");
-    const size_t documentLimit=manifest.id=="official.prompt-library"?8*1024*1024:
+    const size_t documentLimit=offline?128*1024:manifest.id=="official.prompt-library"?8*1024*1024:
         manifest.id=="official.hot-news"?4*1024*1024:
         manifest.web&&manifest.web->storageRoot=="business"?128*1024:1024*1024;
     const size_t transferLimit=manifest.id=="official.prompt-library"||manifest.id=="official.hot-news"?documentLimit:128*1024;
@@ -282,7 +319,7 @@ std::string Services::Call(const std::string& method,yyjson_val* value){
     if(method.starts_with("storage.")){
         auto key=Get(value,"path");auto relative=Relative(key);auto directory=Utf8(relative.begin()->wstring());
         if(!manifest.web||std::find(manifest.web->storageDirectories.begin(),manifest.web->storageDirectories.end(),directory)==manifest.web->storageDirectories.end()||std::distance(relative.begin(),relative.end())<2)Fail("permission_denied");
-        auto base=manifest.web->storageRoot=="business"?business:business/L"web-storage",path=base/relative;
+        auto base=!offline&&manifest.web->storageRoot=="business"?business:business/L"web-storage",path=base/relative;
         const size_t limit=documentLimit;
         if(manifest.id=="official.prompt-library"&&key!="prompts/library.json")Fail("permission_denied");
         if(manifest.id=="official.hot-news"){
@@ -292,11 +329,16 @@ std::string Services::Call(const std::string& method,yyjson_val* value){
             });
             if(!allowed)Fail("permission_denied");
         }
-        if(method=="storage.readText"){if(!fs::exists(IoPath(path)))return "null";auto text=ReadText(path,limit);Wide(text);return Quote(text);}
+        if(method=="storage.readText"){
+            if(offline)return ReadOfflineText(path,limit);
+            if(!fs::exists(IoPath(path)))return "null";
+            auto text=ReadText(path,limit);Wide(text);return Quote(text);
+        }
         if(method=="storage.writeText"){
             auto transfer=yyjson_obj_get(value,"transfer");std::string content,token;
+            if(offline&&transfer)Fail("invalid_arguments");
             if(transfer){token=Text(transfer);auto found=transfers.find(token);if(found==transfers.end()||found->second.expected!=found->second.bytes.size())Fail("transfer_failed");content.assign(found->second.bytes.begin(),found->second.bytes.end());}else content=Get(value,"text");
-            if(content.size()>limit)Fail("transfer_failed");Wide(content);size_t total=content.size(),count=0;
+            if(content.size()>limit)Fail(offline?"too_large":"transfer_failed");Wide(content);size_t total=content.size(),count=0;
             if(manifest.id=="official.prompt-library")promptsettings::Validate(content);
             std::optional<websettings::NewsCacheLock> cacheLock;
             if(manifest.id=="official.hot-news"){

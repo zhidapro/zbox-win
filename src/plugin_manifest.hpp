@@ -1,4 +1,5 @@
 #pragma once
+#include <cstdint>
 #include <filesystem>
 #include <map>
 #include <optional>
@@ -40,9 +41,27 @@ struct PluginManifest {
         int width=1080,height=760,minimumWidth=720,minimumHeight=556;
         double initialHeightFraction=0;
         std::string englishTitle;
+        int bridgeVersion=0;
     };
     std::optional<Web> web;
+    // Offline Web declarations. Publisher is self-reported, never an identity.
+    struct WebSetting {
+        std::string key,type,title,description,group,defaultValue;
+        int minimum=0,maximum=0;
+        std::vector<std::string> options;
+        bool Accepts(const std::string& value) const;
+    };
+    struct WebLocale {
+        std::string name,summary;
+        std::map<std::string,std::string> settings,actions,purposes;
+    };
+    std::string publisher;
+    int64_t dataVersion=1;
+    std::map<std::string,std::string> purposes;
+    std::vector<WebSetting> settings;
+    std::map<std::string,WebLocale> locales;
 };
+std::string_view OfflineWebMimeType(const std::string& path);
 bool AllowsWebURL(const PluginManifest::Web& options,const std::string& url);
 // The installer, not package JSON or its ID, must select the trusted source.
 enum class PackageSource { Bundled, LocalImport };

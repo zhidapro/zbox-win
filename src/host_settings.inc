@@ -4,7 +4,7 @@ int SettingsTextHeight(const std::wstring& text,int width,int size,bool bold=fal
     if(text.empty())return 0;auto dc=GetDC(mainWindow);auto face=Font(size,bold,GetDpiForWindow(mainWindow));auto old=SelectObject(dc,face);RECT rect{0,0,Scale(mainWindow,std::max(1,width)),0};DrawTextW(dc,text.c_str(),-1,&rect,DT_CALCRECT|DT_WORDBREAK|DT_NOPREFIX);SelectObject(dc,old);DeleteObject(face);ReleaseDC(mainWindow,dc);return MulDiv(rect.bottom,96,GetDpiForWindow(mainWindow));
 }
 LRESULT CALLBACK SettingsChoiceProc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp,UINT_PTR,DWORD_PTR){
-    if(msg==WM_MOUSEWHEEL&&(GetDlgCtrlID(hwnd)==591||(GetDlgCtrlID(hwnd)>=28200&&GetDlgCtrlID(hwnd)<=28205))&&!SendMessageW(hwnd,CB_GETDROPPEDSTATE,0,0))return SendMessageW(GetParent(hwnd),msg,wp,lp);
+    if(msg==WM_MOUSEWHEEL&&(GetDlgCtrlID(hwnd)==591||(GetDlgCtrlID(hwnd)>=28200&&GetDlgCtrlID(hwnd)<=28205)||(GetDlgCtrlID(hwnd)>=localApp::Field&&GetDlgCtrlID(hwnd)<localApp::Field+32))&&!SendMessageW(hwnd,CB_GETDROPPEDSTATE,0,0))return SendMessageW(GetParent(hwnd),msg,wp,lp);
     if(msg==WM_PAINT){PAINTSTRUCT ps{};auto dc=BeginPaint(hwnd,&ps);RECT rect{};GetClientRect(hwnd,&rect);int w=MulDiv(rect.right,96,GetDpiForWindow(mainWindow)),h=MulDiv(rect.bottom,96,GetDpiForWindow(mainWindow));Fill(dc,rect,palette.surface);Box(dc,{0,0,w,h},palette.surface,GetFocus()==hwnd?palette.accent:palette.line,6);wchar_t label[256]{};GetWindowTextW(hwnd,label,256);T(dc,label,{10,0,w-28,h},13,palette.ink);auto pen=CreatePen(PS_SOLID,Scale(mainWindow,1),palette.secondary);auto previous=SelectObject(dc,pen);MoveToEx(dc,Scale(mainWindow,w-21),Scale(mainWindow,h/2-2),nullptr);LineTo(dc,Scale(mainWindow,w-17),Scale(mainWindow,h/2+2));LineTo(dc,Scale(mainWindow,w-13),Scale(mainWindow,h/2-2));SelectObject(dc,previous);DeleteObject(pen);EndPaint(hwnd,&ps);return 0;}
     if(msg==WM_SETFOCUS&&!rendering)EnsureVisible(hwnd);if(msg==WM_SETFOCUS||msg==WM_KILLFOCUS)InvalidateRect(hwnd,nullptr,FALSE);
     if(msg==WM_NCDESTROY)RemoveWindowSubclass(hwnd,SettingsChoiceProc,3);
@@ -63,6 +63,8 @@ std::pair<const wchar_t*,COLORREF> SettingsCategoryIcon(const std::wstring& titl
     return {nullptr,0};
 }
 #include "host_web_settings.inc"
+#include "host_local_text.inc"
+#include "host_local_data.inc"
 void SettingsContent(){
     copies.clear();surfaces.clear();paneControls.clear();sectionOffsets.clear();sectionNames.clear();shortcutEditors.clear();settingUnavailable.clear();matchCount=0;
     int right=paneWidth-8,y=0,panel=-1;bool pendingGroup=false;std::wstring groupTitle,groupSubtitle,groupSearch,subTitle,subSearch;
@@ -118,6 +120,7 @@ void SettingsContent(){
         shortcutGroup();shortcut(25,colorpicker::ID,L"开始取色",L"Pick a color");closePanel();
     }else
     #include "host_translator_settings.inc"
+    #include "host_local_settings.inc"
     if(page==General){
         group(L"启动与后台",L"Startup & background",L"关闭主窗口后，ZBox 会继续运行。可从托盘菜单退出。",L"ZBox keeps running after you close the main window. Use the tray menu to quit.");
         if(!PortableHost)row(L"随系统启动",L"Launch at sign-in",L"启动后进入后台，不自动打开主窗口。",L"Start in the background without opening the main window.",40,toggle(302,loginStartup,L"随系统启动",L"Launch at sign-in",loginStartupAvailable));

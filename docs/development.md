@@ -68,3 +68,16 @@ python tests/market_flow.py build-release
 如需验证升级，在同一命令后同时传入 `--legacy-host` 指定旧版验证宿主、`--legacy-full` 指定对应的完整发行包。构建验证和便携 ZIP 的实际运行应分别记录。打包步骤见[便携打包](packaging.md)，界面回归范围见[贡献指南](../CONTRIBUTING.md)。
 
 构建选项以[构建脚本](../scripts/build.ps1)和 [CMake 测试定义](../CMakeLists.txt)为准。
+
+## 验证双端离线 Web 包
+
+在含 WebView2 的 Windows x64 交互桌面完成上述源码构建。将 Mac SDK 一次生成的两个示例原包放到当前目录，以下命令检查摘要，并在隔离目录验证安装、真实窗口启动、窗口复用、停用及卸载。
+
+```powershell
+Get-FileHash .\text-cleaner.zbox, .\drafts.zbox -Algorithm SHA256
+.\build-release\zbox-web-session-tests.exe .\text-cleaner.zbox .\drafts.zbox
+```
+
+检测到 Python 后，CTest 的 `web-offline-session` 默认用独立的 v3 夹具做同样的回归。在运行 CTest 前指定 `$env:ZBOX_WEB_EXAMPLES = (Get-Location).Path` 可额外验收两个原始文件。执行结果中每个包的摘要应与 Mac 的 `shasum -a 256` 结果一致。
+
+另从「我的 → 本地导入」核对来源、权限和确认流程。打开文本整理，粘贴多行带空白的文字，检查整理、复制与切换主题。打开本地草稿，检查保存、关闭再打开、取消放弃修改、撤销授权、显式授权导出及系统保存面板。限制和字段见[轻应用开发](light-app-development.md#双端离线-web-轻应用)。

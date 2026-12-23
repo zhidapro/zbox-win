@@ -633,29 +633,141 @@ def check_import():
         press(h, 30500)
         press(h, 202)
 
-        def pick(name, approve):
-            post(h, 273, 30508, 0)
+        def choose(name, command=30508):
+            wait(lambda: button(h, command))
+            post(h, 273, command, 0)
             dialog = wait(lambda: next((w for w in windows(pid=proc.pid) if cls(w) == "#32770"), None))
             edit = wait(lambda: next((w for w in windows(dialog) if cls(w) == "Edit" and u.GetDlgCtrlID(w) == 1148), None))
             buf = C.create_unicode_buffer(name)
             send(edit, 12, 0, C.addressof(buf))
             post(dialog, 273, 1, 0)
+            wait(lambda: not u.IsWindow(dialog))
+
+        def confirm_action(approve, cancel_key=27):
             confirm = wait(lambda: next((w for w in windows(pid=proc.pid) if cls(w) == "zBox.RecoveryReminder"), None))
             if approve:
                 post(confirm, 273, 1, 0)
             else:
-                post(confirm, 256, 27, 0)
+                post(confirm, 256, cancel_key, 0)
             wait(lambda: not u.IsWindow(confirm))
-            time.sleep(.4)
             wait(lambda: button(h, 200))
 
-        pick(str(base / "a.zbox"), False)
+        choose(str(base / "a.zbox"))
+        confirm_action(False)
         assert not installed(root)
-        pick(str(base / "reserved.zbox"), True)
+        choose(str(base / "reserved.zbox"))
+        press(h, 35003)  # Reserved IDs fail before the confirmation dialog.
         assert not installed(root)
-        pick(f'"{base / "a.zbox"}" "{base / "b.zhplugin"}"', True)
-        assert set(installed(root)) == {"sample.json1", "sample.json2"}
+        choose(f'"{base / "a.zbox"}" "{base / "b.zhplugin"}"')
+        confirm_action(True)
+        wait(lambda: set(installed(root)) == {"sample.json1", "sample.json2"})
+        wait(lambda: button(h, 30508))
         print("PASS cancel, reserved ID rejection and multi-select .zbox and .zhplugin import", flush=True)
+
+        fixture = Path(__file__).parent / "fixtures" / "manifest" / "offline.json"
+        meta = read(fixture)
+        app = meta["id"]
+        business = root / "business" / app
+        icon = Path(__file__).parents[1] / "resources" / "brand.png"
+
+        def package(name, manifest):
+            target = base / name
+            with zipfile.ZipFile(target, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+                archive.writestr("manifest.json", json.dumps(manifest).encode())
+                archive.writestr("index.html", '<!doctype html><title>Offline</title><p>Local</p>')
+                archive.write(icon, "icon.png")
+            return str(target)
+
+        def reject(file):
+            choose(file)
+            wait(lambda: button(h, 35003))
+            assert not button(h, 35002), "invalid packages must not offer Continue"
+            press(h, 35003)
+
+        def consent(approve, cancel_key=27):
+            wait(lambda: button(h, 35002))
+            post(h, 273, 35002, 0)
+            confirm_action(approve, cancel_key)
+
+        def local_state():
+            return record(root, app).get("offline", {})
+
+        mac_only = {**meta, "platforms": ["macos"], "platformVersions": {}}
+        reject(package("mac-only.zbox", mac_only))
+        current = package("shared.zbox", meta)
+        choose(current)
+        wait(lambda: button(h, 35002))
+        snapshot(h, folder / "offline-review.png")
+        consent(False, 13)  # Return, like Escape, must choose the safe action.
+        assert app not in installed(root)
+        consent(True)
+        wait(lambda: button(h, 35004))
+        assert record(root, app)["enabled"] and not (root / "plugins" / app / "opened").exists()
+        assert set(local_state()["grants"]) == set(meta["capabilities"])
+        snapshot(h, folder / "offline-detail.png")
+        press(h, 35000)
+        reject(current)
+        reject(package("collision.zbox", {**meta, "name": "Changed"}))
+        reject(package("changed-data.zbox", {**meta, "version": "1.1.0", "dataVersion": 2}))
+        assert installed(root)[app] == meta["version"]
+
+        press(h, 34000)  # example.offline sorts before both sample.* apps.
+        press(h, 35008)
+        snapshot(h, folder / "offline-rights.png")
+        press(h, 35100)
+        wait(lambda: local_state().get("grants") == ["storage.writeText"])
+        press(h, 35200)
+        settings = business / "settings.json"
+        wait(lambda: settings.is_file() and read(settings).get("web.count") == "false")
+        for index, value in ((1, "Draft title"), (2, "24")):
+            edit = wait(lambda: button(h, 35200 + index))
+            buf = C.create_unicode_buffer(value)
+            send(edit, 12, 0, C.addressof(buf))
+            press(h, 35300 + index)
+        combo = wait(lambda: button(h, 35203))
+        assert send(combo, 0x14E, 1, 0) == 1  # CB_SETCURSEL
+        send(h, 273, 35203 | (1 << 16), combo)  # CBN_SELCHANGE
+        expected = {"web.count": "false", "web.title": "Draft title", "web.size": "24", "web.font": "Mono"}
+        assert expected.items() <= read(settings).items()
+        press(h, 204)
+        press(h, 35004)
+        opened = root / "plugins" / app / "opened"
+        wait(opened.exists, 25)
+        press(h, 35006)
+        wait(lambda: record(root, app).get("enabled") is False)
+        assert not button(h, 35004)
+        later = {**meta, "version": "1.1.0", "capabilities": [*meta["capabilities"], "clipboard.writeText"],
+                 "purposes": {**meta["purposes"], "clipboard.writeText": "Copy results"}}
+        update = package("update.zbox", later)
+        choose(update, 35009)
+        wait(lambda: button(h, 35002))
+        snapshot(h, folder / "offline-update.png")
+        consent(True)
+        wait(lambda: button(h, 35010))
+        assert local_state()["previousVersion"] == meta["version"]
+        assert local_state()["grants"] == ["storage.writeText"]
+        assert not record(root, app)["enabled"]
+        press(h, 35010)
+        consent(True)
+        wait(lambda: button(h, 35006))
+        assert installed(root)[app] == meta["version"] and not record(root, app)["enabled"]
+        assert expected.items() <= read(settings).items()
+        press(h, 35000)
+        reject(update)  # Cannot replay a version after a rollback.
+        press(h, 34000)
+        post(h, 273, 35007, 0)
+        confirm_action(True)
+        wait(lambda: app not in installed(root))
+        assert read(settings)["web.count"] == "false" and not local_state()["grants"]
+        choose(current)
+        wait(lambda: button(h, 35002))
+        snapshot(h, folder / "offline-reinstall.png")
+        consent(False)
+        assert app not in installed(root) and read(settings)["web.count"] == "false"
+        consent(True)
+        wait(lambda: button(h, 35004))
+        assert set(local_state()["grants"]) == set(meta["capabilities"])
+        print("PASS offline import, safe confirmation, grants, settings, open, disable, update, restore, reinstall", flush=True)
 
 
 if __name__ == "__main__":

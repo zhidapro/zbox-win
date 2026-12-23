@@ -176,7 +176,8 @@ void BuildDiscover(int height){
     for(auto index:catalogMatches)place(static_cast<int>(index),Catalog[index].id,Catalog[index].name,false);
     if(!marketFilter)for(int i=0;i<static_cast<int>(importedApps.size());++i){
         const auto& app=importedApps[i];
-        if(CatalogSlot(app.id)<0&&(ContainsText(Wide(app.name),query)||ContainsText(Wide(app.id),query)))place(i,app.id,Wide(app.name),true);
+        if(CatalogSlot(app.id)<0&&(ContainsText(Wide(app.name),query)||ContainsText(Wide(app.id),query)||
+            ContainsText(Wide(localApp::Name(app,true)),query)))place(i,app.id,UsageName(app.id),true);
     }
     marketResults=slot;
     if(!slot)CopyAt(SettingsText(L"没有找到相关轻应用。",L"No matching light apps."),0,y,paneWidth,60,14,palette.secondary,false,LabelFlags|DT_CENTER);
@@ -266,6 +267,8 @@ void BuildInstalled(int height){
             int w=downloading?110:76;
             if(release)CopyAt(Wide(release->version),col.update,y,col.state-19-w,row,13,palette.secondary,false,LabelFlags);
             AddMarketAction(index,col.state-16-w,y+11,w,28);
+        }else if(index<0&&localApp::Offline(importedApps[local])){
+            Add(36000+local,SettingsText(L"本地更新",L"Local update").c_str(),col.update,y+10,116,31,BS_OWNERDRAW,settingsPane);
         }else CopyAt(release&&MarketAvailable(id)?SettingsText(L"已是最新",L"Up to date"):L"—",col.update,y,col.state-6,row,13,palette.secondary,false,LabelFlags);
         toggleValues[toggle]=state.enabled;
         Add(toggle,(SettingsText(L"启用",L"Enable ")+UsageName(id)).c_str(),col.state,y+13,39,24,BS_OWNERDRAW,settingsPane);

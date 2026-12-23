@@ -3,9 +3,11 @@
 #include "common.hpp"
 #include "yyjson.h"
 #include <bcrypt.h>
+#include <algorithm>
 #include <array>
 #include <set>
 #include <functional>
+#include <exception>
 
 namespace zbox {
 namespace fs=std::filesystem;
@@ -110,6 +112,10 @@ bool Bool(yyjson_val* object,const char* key) { auto v=yyjson_obj_get(object,key
 void Schema(yyjson_val* object) { auto v=yyjson_obj_get(object,"schema"); if(!yyjson_is_uint(v)||yyjson_get_uint(v)!=1) Fail("metadata_schema"); }
 struct Node { std::string path,identity,sha; bool directory=false; uint64_t size=0; };
 using Inventory=std::map<std::string,Node>;
+// A complete generation can additionally hold active.zbox, previous.zbox and opened.
+// The payload still has the original package limits. Keep metadata bounds separate.
+constexpr uint64_t GenerationLimit=PluginExpandedLimit+RecordLimit+2*PluginArchiveLimit;
+constexpr uint32_t GenerationEntries=PluginEntryLimit+6;
 struct Tree {
     fs::path root;
     Inventory nodes;
@@ -118,12 +124,12 @@ struct Tree {
     bool removable,pinned;
     explicit Tree(const fs::path& path,bool remove=true,bool pin=false):root(path),removable(remove),pinned(pin) { if(Exists(root)) Scan(""); }
     void Scan(const std::string& relative) {
-        if(nodes.size()>=PluginEntryLimit+3) Fail("tree_budget");
+        if(nodes.size()>=GenerationEntries) Fail("tree_budget");
         if(!relative.empty()) ValidatePluginRelativePath(relative,"install.path");
         auto path=relative.empty()?root:root/Path(relative); auto h=Open(path,removable,false,!pinned); auto info=Info(h.get());
         Node node{relative,Identity(info),"",(info.dwFileAttributes&FILE_ATTRIBUTE_DIRECTORY)!=0,(uint64_t(info.nFileSizeHigh)<<32)|info.nFileSizeLow};
         if(node.directory) node.size=0;
-        else { bytes+=node.size; if(bytes>PluginExpandedLimit+RecordLimit) Fail("tree_budget"); node.sha=Digest(h.get()); }
+        else { bytes+=node.size; if(bytes>GenerationLimit) Fail("tree_budget"); node.sha=Digest(h.get()); }
         nodes.emplace(relative,node); handles.emplace(relative,std::move(h));
         if(node.directory) for(const auto& item:fs::directory_iterator(IoPath(path))) Scan(relative.empty()?Narrow(item.path().filename()):relative+"/"+Narrow(item.path().filename()));
     }
@@ -143,15 +149,16 @@ std::string Encode(const Inventory& inventory) {
     std::string out="[";
     for(const auto& [key,n]:inventory) { if(out.size()>1) out+=','; out+="{\"path\":"+Quote(key)+",\"identity\":"+Quote(n.identity)+",\"directory\":"+(n.directory?"true":"false")+",\"size\":"+std::to_string(n.size)+",\"sha256\":"+Quote(n.sha)+"}"; } return out+"]";
 }
-Inventory Decode(yyjson_val* array,bool directoryRoot=true) {
-    if(!yyjson_is_arr(array)||yyjson_arr_size(array)>PluginEntryLimit+3) Fail("inventory_budget");
+Inventory Decode(yyjson_val* array,bool directoryRoot=true,bool payload=false) {
+    const auto budget=payload?PluginExpandedLimit:GenerationLimit;
+    if(!yyjson_is_arr(array)||yyjson_arr_size(array)>(payload?PluginEntryLimit+1:GenerationEntries)) Fail("inventory_budget");
     Inventory result; size_t index,max; yyjson_val* item; uint64_t total=0;
     yyjson_arr_foreach(array,index,max,item) {
         Keys(item,{"path","identity","directory","size","sha256"});
         Node n{Text(item,"path"),Text(item,"identity"),Text(item,"sha256"),Bool(item,"directory"),0};
         if(!n.path.empty()) ValidatePluginRelativePath(n.path,"journal.path");
         auto size=yyjson_obj_get(item,"size"); if(!yyjson_is_uint(size)) Fail("metadata_type"); n.size=yyjson_get_uint(size);
-        if(n.size>PluginExpandedLimit+RecordLimit||total>PluginExpandedLimit+RecordLimit-n.size) Fail("inventory_budget"); total+=n.size;
+        if(n.size>budget||total>budget-n.size) Fail("inventory_budget"); total+=n.size;
         if(n.identity.empty()||n.identity.size()>40||n.identity.find_first_not_of("0123456789:")!=std::string::npos||
             (n.directory?(n.size!=0||!n.sha.empty()):(n.sha.size()!=64||n.sha.find_first_not_of("0123456789abcdef")!=std::string::npos))) Fail("invalid_inventory");
         if(!result.emplace(n.path,n).second) Fail("duplicate_inventory");
@@ -159,33 +166,115 @@ Inventory Decode(yyjson_val* array,bool directoryRoot=true) {
     if(!result.empty()&&(!result.contains("")||result.at("").directory!=directoryRoot)) Fail("invalid_inventory"); return result;
 }
 struct Record { InstalledPlugin value; Inventory files; };
+bool ValidHash(const std::string& value){
+    return value.size()==64&&value.find_first_not_of("0123456789abcdef")==std::string::npos;
+}
+void CheckGrants(const std::vector<std::string>& grants,yyjson_val* manifest){
+    auto declared=yyjson_obj_get(manifest,"capabilities");
+    if(!yyjson_is_arr(declared)||grants.size()>6)Fail("invalid_grants");
+    std::set<std::string> available;
+    size_t i,n;yyjson_val* value;
+    yyjson_arr_foreach(declared,i,n,value){
+        if(!yyjson_is_str(value))Fail("invalid_grants");
+        available.emplace(yyjson_get_str(value),yyjson_get_len(value));
+    }
+    for(const auto& name:grants)if(!available.erase(name))Fail("invalid_grants");
+}
+void ReadOffline(InstalledPlugin& r,yyjson_val* offline){
+    Keys(offline,{"grants","dataVersion","highestVersion","previousVersion","previousSha256"});
+    if(r.source!=PackageSource::LocalImport)Fail("record_source");
+    r.previousVersion=Text(offline,"previousVersion");r.previousSha256=Text(offline,"previousSha256");
+    r.highestVersion=Text(offline,"highestVersion");
+    if(ComparePluginVersions(r.highestVersion,r.version)<0)Fail("record_version");
+    if(!r.previousVersion.empty()){
+        if(!r.installed||!ValidHash(r.previousSha256)||ComparePluginVersions(r.previousVersion,r.version)>=0)Fail("record_version");
+    }else if(!r.previousSha256.empty())Fail("record_hash");
+    auto data=yyjson_obj_get(offline,"dataVersion");
+    if(!yyjson_is_uint(data)||!yyjson_get_uint(data)||yyjson_get_uint(data)>INT64_MAX)Fail("record_data_version");
+    r.dataVersion=yyjson_get_sint(data);
+    auto grants=yyjson_obj_get(offline,"grants");
+    if(!yyjson_is_arr(grants)||yyjson_arr_size(grants)>6||(!r.installed&&yyjson_arr_size(grants)))Fail("invalid_grants");
+    size_t i,n;yyjson_val* entry;
+    yyjson_arr_foreach(grants,i,n,entry){
+        if(!yyjson_is_str(entry))Fail("invalid_grants");
+        r.grants.emplace_back(yyjson_get_str(entry),yyjson_get_len(entry));
+    }
+}
 Record ReadRecord(const fs::path& generation,const std::string& id,const PluginInstaller::ManifestVisitor& visit={}) {
     auto generationLock=Open(generation,false,true);
     if(!(Info(generationLock.get()).dwFileAttributes&FILE_ATTRIBUTE_DIRECTORY)) Fail("invalid_generation");
     auto registration=Open(generation/L"record.json",false,false,!visit);
     Json json(ReadBytes(registration.get(),RecordLimit)); auto root=json.Root();
-    Keys(root,{"schema","id","version","sha256","source","enabled","installed","files"}); Schema(root);
+    auto offline=yyjson_obj_get(root,"offline");
+    if(offline)Keys(root,{"schema","id","version","sha256","source","enabled","installed","files","offline"});
+    else Keys(root,{"schema","id","version","sha256","source","enabled","installed","files"});
+    Schema(root);
     Record record; auto& r=record.value; r.id=Text(root,"id"); ID(r.id); if(r.id!=id) Fail("record_id");
     r.version=Text(root,"version"); ComparePluginVersions(r.version,r.version); r.sha256=Text(root,"sha256");
-    if(r.sha256.size()!=64||r.sha256.find_first_not_of("0123456789abcdef")!=std::string::npos) Fail("record_hash");
+    if(!ValidHash(r.sha256)) Fail("record_hash");
     auto source=Text(root,"source"); if(source!="bundled"&&source!="local") Fail("record_source"); r.source=source=="bundled"?PackageSource::Bundled:PackageSource::LocalImport;
     if(r.source==PackageSource::LocalImport&&(id.starts_with("official.")||id.starts_with("dev."))) Fail("record_source");
-    r.enabled=Bool(root,"enabled"); r.installed=Bool(root,"installed"); record.files=Decode(yyjson_obj_get(root,"files"));
+    r.enabled=Bool(root,"enabled"); r.installed=Bool(root,"installed"); record.files=Decode(yyjson_obj_get(root,"files"),true,true);
+    if(offline)ReadOffline(r,offline);
     if(r.installed==record.files.empty()||(!r.installed&&r.enabled)) Fail("record_state");
-    for(const auto& item:fs::directory_iterator(IoPath(generation))) if(item.path().filename()!=L"record.json"&&item.path().filename()!=L"current") Fail("unknown_content");
+    bool activeArchive=false,previousArchive=false;
+    for(const auto& item:fs::directory_iterator(IoPath(generation))){
+        auto name=item.path().filename();
+        if(name==L"record.json"||name==L"current")continue;
+        if(offline&&r.installed){
+            if(name==L"active.zbox"||(name==L"previous.zbox"&&!r.previousVersion.empty())){
+                auto file=Open(generation/name,false,true);
+                const auto info=Info(file.get());
+                if((info.dwFileAttributes&FILE_ATTRIBUTE_DIRECTORY)||info.nFileSizeHigh||
+                   !info.nFileSizeLow||info.nFileSizeLow>PluginArchiveLimit)Fail("invalid_archive");
+                if(name==L"active.zbox")activeArchive=true;
+                else previousArchive=true;
+                continue;
+            }
+            if(name==L"opened"){ReadBytes(generation/L"opened",0);r.opened=true;continue;}
+        }
+        Fail("unknown_content");
+    }
+    // A missing checkpoint must not prevent managing the live payload. Never
+    // offer or promote an absent archive. The hash is checked before use.
+    if(!activeArchive)r.opened=false;
+    if(!previousArchive){r.previousVersion.clear();r.previousSha256.clear();}
     Tree current(generation/L"current",false,static_cast<bool>(visit)); current.Check(record.files);
     if(r.installed) {
         auto found=current.handles.find("manifest.json"); if(found==current.handles.end()) Fail("record_manifest_mismatch");
         auto bytes=ReadBytes(found->second.get(),65536);
         Json manifest(bytes);
         if(Text(manifest.Root(),"id")!=r.id||Text(manifest.Root(),"version")!=r.version) Fail("record_manifest_mismatch");
+        r.runtime=Text(manifest.Root(),"runtime");
+        if((yyjson_get_uint(yyjson_obj_get(manifest.Root(),"schemaVersion"))==3)!=(offline!=nullptr))Fail("record_manifest_mismatch");
+        if(offline){
+            auto data=yyjson_obj_get(manifest.Root(),"dataVersion");
+            if((data?yyjson_get_sint(data):1)!=r.dataVersion)Fail("record_data_version");
+            CheckGrants(r.grants,manifest.Root());
+            auto dirs=yyjson_obj_get(yyjson_obj_get(manifest.Root(),"web"),"storageDirectories");
+            if(dirs){
+                if(!yyjson_is_arr(dirs)||yyjson_arr_size(dirs)>16)Fail("record_manifest_mismatch");
+                size_t i,n;yyjson_val* item;
+                yyjson_arr_foreach(dirs,i,n,item){
+                    if(!yyjson_is_str(item))Fail("record_manifest_mismatch");
+                    r.storageDirectories.emplace_back(yyjson_get_str(item),yyjson_get_len(item));
+                }
+            }
+        }
         if(visit)visit(r,bytes,generation/L"current");
     }
     return record;
 }
 std::string EncodeRecord(const InstalledPlugin& r,const Inventory& files) {
+    std::string extra;
+    if(r.dataVersion){
+        extra=",\"offline\":{\"dataVersion\":"+std::to_string(r.dataVersion)+",\"highestVersion\":"+Quote(r.highestVersion)+
+              ",\"previousVersion\":"+Quote(r.previousVersion)+",\"previousSha256\":"+Quote(r.previousSha256)+",\"grants\":[";
+        for(size_t i=0;i<r.grants.size();++i){if(i)extra+=',';extra+=Quote(r.grants[i]);}
+        extra+="]}";
+    }
     return "{\"schema\":1,\"id\":"+Quote(r.id)+",\"version\":"+Quote(r.version)+",\"sha256\":"+Quote(r.sha256)+",\"source\":"+
-        Quote(r.source==PackageSource::Bundled?"bundled":"local")+",\"enabled\":"+(r.enabled?"true":"false")+",\"installed\":"+(r.installed?"true":"false")+",\"files\":"+Encode(files)+"}";
+        Quote(r.source==PackageSource::Bundled?"bundled":"local")+",\"enabled\":"+(r.enabled?"true":"false")+",\"installed\":"+(r.installed?"true":"false")+",\"files\":"+Encode(files)+extra+"}";
 }
 struct Context {
     fs::path plugins,transactions; Handle root,lock,pluginHandle,transactionHandle;
@@ -346,6 +435,7 @@ struct InstalledPluginLease::State {
     std::unique_ptr<Tree> generation;
     PluginManifest manifest;
     fs::path executable;
+    bool opened=false;
     State(const fs::path& root,const std::string& id,const HostCompatibility& host)
         :context(root),run(context,id,"already_running") {
         RecoverLocked(context,id);
@@ -353,6 +443,7 @@ struct InstalledPluginLease::State {
         if(!Exists(path))Fail("not_installed");
         generation=std::make_unique<Tree>(path,false,true);
         auto record=ReadRecord(path,id).value;
+        opened=record.opened;
         if(!record.installed)Fail("not_installed");
         if(!record.enabled)Fail("disabled");
         auto current=path/L"current";
@@ -364,6 +455,15 @@ struct InstalledPluginLease::State {
 };
 InstalledPluginLease::InstalledPluginLease(std::unique_ptr<State> state):state_(std::move(state)){}
 InstalledPluginLease::~InstalledPluginLease()=default;
+void InstalledPluginLease::MarkOpened() noexcept {
+    if(state_->manifest.schemaVersion!=3||state_->opened)return;
+    // The lease pins this generation and excludes updates. A missing marker
+    // (including after a failed write) cannot promote a broken update to backup.
+    try{
+        Write(state_->generation->root/L"opened","","first_open");
+        state_->opened=true;
+    }catch(...){ /* A checkpoint is optional. The window has already opened. */ }
+}
 InstalledPluginLease::InstalledPluginLease(InstalledPluginLease&&) noexcept=default;
 const PluginManifest& InstalledPluginLease::Manifest() const{return state_->manifest;}
 const fs::path& InstalledPluginLease::Executable() const{return state_->executable;}
@@ -406,15 +506,24 @@ std::vector<InstalledPlugin> PluginInstaller::InstalledRecords(const fs::path& r
 }
 
 namespace {
-InstalledPlugin SetEnabledLocked(Context& context,const std::string& id,bool enabled) {
+InstalledPlugin SetStateLocked(Context& context,const std::string& id,std::optional<bool> enabled,
+                               const std::vector<std::string>* grants=nullptr) {
     RecoverLocked(context,id);
     auto current=context.plugins/Path(id),tx=context.transactions/Path(id),recordPath=current/L"record.json";
     if(!Exists(current))Fail("not_installed");
     auto generation=Open(current,false,true);auto record=ReadRecord(current,id);
     if(!record.value.installed)Fail("not_installed");
-    if(record.value.enabled==enabled)return record.value;
+    if(enabled&&record.value.enabled==*enabled)return record.value;
     Tree payload(current/L"current",false,true);payload.Check(record.files);
-    Tree old(recordPath,false);record.value.enabled=enabled;
+    if(grants){
+        if(!record.value.dataVersion)Fail("invalid_grants");
+        Json manifest(ReadBytes(payload.handles.at("manifest.json").get(),65536));
+        CheckGrants(*grants,manifest.Root());
+        if(record.value.grants==*grants)return record.value;
+        record.value.grants=*grants;
+    }
+    Tree old(recordPath,false);
+    if(enabled)record.value.enabled=*enabled;
     auto text=EncodeRecord(record.value,record.files);if(text.size()>RecordLimit)Fail("metadata_size");
     if(!CreateDirectoryW(IoPath(tx).c_str(),nullptr))Fail("transaction_exists");
     Inventory next;bool journalReady=false,committed=false;
@@ -447,12 +556,27 @@ InstalledPlugin SetEnabledLocked(Context& context,const std::string& id,bool ena
 }
 InstalledPlugin PluginInstaller::SetEnabled(const fs::path& root,const std::string& id,bool enabled) {
     ID(id);Context context(root);RunGuard run(context,id,"running_state_requires_close");
-    return SetEnabledLocked(context,id,enabled);
+    return SetStateLocked(context,id,enabled);
+}
+InstalledPlugin PluginInstaller::SetGrants(const fs::path& root,const std::string& id,const std::vector<std::string>& grants){
+    ID(id);Context context(root);RunGuard run(context,id,"running_state_requires_close");
+    return SetStateLocked(context,id,std::nullopt,&grants);
+}
+PreparedPlugin PluginInstaller::PrepareRollback(const fs::path& root,const std::string& id,const fs::path& staging,const HostCompatibility& host){
+    ID(id);Context context(root);
+    if(Exists(context.transactions/Path(id))){RunGuard run(context,id,"running_update_requires_close");RecoverLocked(context,id);}
+    auto current=context.plugins/Path(id);
+    auto record=ReadRecord(current,id).value;
+    if(record.previousVersion.empty())Fail("rollback_unavailable");
+    auto package=PreparePluginPackage(current/L"previous.zbox",staging,host,PackageSource::LocalImport);
+    if(package.Sha256()!=record.previousSha256||package.Manifest().id!=id||
+       package.Manifest().version!=record.previousVersion||package.Manifest().schemaVersion!=3)Fail("rollback_unavailable");
+    return package;
 }
 InstalledPlugin InstalledPluginLease::DisableAfterStop() {
     Context context(state_->context.plugins.parent_path());
     state_->generation.reset(); // Child exited; keep the per-ID run guard through commit.
-    return SetEnabledLocked(context,state_->manifest.id,false);
+    return SetStateLocked(context,state_->manifest.id,false);
 }
 namespace {
 InstalledPlugin ReplaceGeneration(Context& context,const InstalledPlugin& result,const std::function<void(const fs::path&)>& prepare) {
@@ -466,8 +590,16 @@ InstalledPlugin ReplaceGeneration(Context& context,const InstalledPlugin& result
         { Tree tree(tx/L"next");next=tree.nodes; } Point("copied");
         Inventory files; { Tree tree(tx/L"next"/L"current"); files=tree.nodes; }
         auto record=EncodeRecord(result,files); if(record.size()>RecordLimit) Fail("metadata_size");
-        Point("before_record"); Write(tx/L"next"/L"record.json",record,"record_write");
-        { auto h=Open(tx/L"next"/L"record.json");auto info=Info(h.get());next.emplace("record.json",Node{"record.json",Identity(info),Digest(h.get()),false,record.size()}); }
+        auto addFile=[&](const std::string& name,const std::string& bytes,const char* point){
+            auto path=tx/L"next"/Path(name);
+            Write(path,bytes,point);
+            auto file=Open(path);
+            next.emplace(name,Node{name,Identity(Info(file.get())),Digest(file.get()),false,bytes.size()});
+        };
+        // A verified restore was already opened successfully. Publish that
+        // checkpoint with the registration, even if the user updates again first.
+        if(result.opened)addFile("opened","","restored_open");
+        Point("before_record"); addFile("record.json",record,"record_write");
         { Tree tree(tx/L"next");tree.Check(next); } Point("recorded");
         auto journal="{\"schema\":1,\"id\":"+Quote(id)+",\"next\":"+Encode(next)+",\"old\":"+Encode(old)+"}";
         if(journal.size()>JournalLimit-8) Fail("metadata_size");
@@ -501,6 +633,22 @@ InstalledPlugin ReplaceGeneration(Context& context,const InstalledPlugin& result
     }
 }
 }
+std::vector<std::string> PluginInstaller::OfflineGrants(const PluginManifest& app,const InstalledPlugin* previous){
+    std::vector<std::string> grants;
+    if(app.schemaVersion!=3||!app.web)return grants;
+    const bool update=previous&&previous->installed;
+    const auto& dirs=app.web->storageDirectories;
+    const bool changed=update&&!std::is_permutation(dirs.begin(),dirs.end(),
+        previous->storageDirectories.begin(),previous->storageDirectories.end());
+    for(const auto& name:app.capabilities){
+        // Each new package, including a restore, requires fresh export consent.
+        if(name=="file.export")continue;
+        if(changed&&(name=="storage.readText"||name=="storage.writeText"))continue;
+        if(update&&std::find(previous->grants.begin(),previous->grants.end(),name)==previous->grants.end())continue;
+        grants.push_back(name);
+    }
+    return grants;
+}
 InstalledPlugin PluginInstaller::Install(const PreparedPlugin& prepared,const fs::path& root,const HostCompatibility& host,InstallIntent intent,bool running) {
     if(running) Fail("running_update_requires_close");
     auto id=prepared.Manifest().id; ID(id); Context context(root); RunGuard run(context,id,"running_update_requires_close");RecoverLocked(context,id);
@@ -510,17 +658,54 @@ InstalledPlugin PluginInstaller::Install(const PreparedPlugin& prepared,const fs
     if(intent!=InstallIntent::Install&&intent!=InstallIntent::InstallEnabled&&(!previous||!previous->value.installed))Fail("not_installed");
     if(previous){
         if(previous->value.source!=prepared.Source())Fail("source_mismatch");
-        if(previous->value.installed&&ComparePluginVersions(prepared.Manifest().version,previous->value.version)<=0)Fail("version_not_newer");
+        const auto& old=previous->value;
+        const auto& app=prepared.Manifest();
+        if(old.installed&&app.schemaVersion==3){
+            if(old.runtime!="web")Fail("source_mismatch");
+            if(!old.dataVersion&&app.dataVersion!=1)Fail("incompatible_data_version");
+        }
+        if(intent==InstallIntent::Rollback){
+            if(app.schemaVersion!=3||app.version!=old.previousVersion||prepared.Sha256()!=old.previousSha256)
+                Fail("rollback_unavailable");
+        }else if(old.installed&&ComparePluginVersions(app.version,old.highestVersion.empty()?old.version:old.highestVersion)<=0)
+            Fail("version_not_newer");
+        if(old.dataVersion&&(app.schemaVersion!=3||old.dataVersion!=app.dataVersion))Fail("incompatible_data_version");
+        if(old.dataVersion&&!old.installed){
+            auto order=ComparePluginVersions(app.version,old.highestVersion);
+            if(order<=0&&prepared.Sha256()!=old.sha256)Fail("version_not_newer");
+        }
     }
     if(intent==InstallIntent::AutomaticUpdate&&prepared.Source()!=PackageSource::Bundled)Fail("automatic_requires_bundled");
     InstalledPlugin result{id,prepared.Manifest().version,prepared.Sha256(),prepared.Source(),previous&&previous->value.installed?previous->value.enabled:intent==InstallIntent::InstallEnabled,true};
-    return ReplaceGeneration(context,result,[&](const fs::path& next){prepared.CopyForInstall(next,host);});
+    result.runtime=prepared.Manifest().runtime;
+    fs::path checkpoint;
+    if(prepared.Manifest().schemaVersion==3){
+        result.dataVersion=prepared.Manifest().dataVersion;
+        result.highestVersion=result.version;
+        const auto* old=previous?&previous->value:nullptr;
+        if(old&&old->dataVersion&&ComparePluginVersions(result.version,old->highestVersion)<0)
+            result.highestVersion=old->highestVersion;
+        result.storageDirectories=prepared.Manifest().web->storageDirectories;
+        result.grants=OfflineGrants(prepared.Manifest(),old);
+        result.opened=intent==InstallIntent::Rollback;
+        if(old&&old->installed&&old->dataVersion&&intent!=InstallIntent::Rollback){
+            // Keep the last known working version across multiple untried updates.
+            result.previousVersion=old->opened?old->version:old->previousVersion;
+            result.previousSha256=old->opened?old->sha256:old->previousSha256;
+            checkpoint=current/(old->opened?L"active.zbox":L"previous.zbox");
+        }
+    }
+    return ReplaceGeneration(context,result,[&](const fs::path& next){
+        prepared.CopyForInstall(next,host,checkpoint,result.previousSha256);
+    });
 }
 InstalledPlugin PluginInstaller::Uninstall(const fs::path& root,const std::string& id){
     ID(id);Context context(root);RunGuard run(context,id,"running_uninstall_requires_close");RecoverLocked(context,id);
     auto current=context.plugins/Path(id);if(!Exists(current))Fail("not_installed");
     auto record=ReadRecord(current,id);if(!record.value.installed)return record.value;
     record.value.installed=false;record.value.enabled=false;
+    record.value.grants.clear();record.value.previousVersion.clear();record.value.previousSha256.clear();record.value.opened=false;
+    record.value.runtime.clear();record.value.storageDirectories.clear();
     return ReplaceGeneration(context,record.value,[](const fs::path& next){if(!CreateDirectoryW(IoPath(next).c_str(),nullptr))Fail("directory_create");});
 }
 }

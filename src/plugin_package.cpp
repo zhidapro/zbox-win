@@ -2,9 +2,13 @@
 #include "plugin_package.hpp"
 #include "common.hpp"
 #include "miniz.h"
+#include "yyjson.h"
+#include <wincodec.h>
+#include <wrl/client.h>
 #include <bcrypt.h>
 #include <sddl.h>
 #include <array>
+#include <exception>
 #include <map>
 #include <set>
 #ifdef ZBOX_PACKAGE_TESTING
@@ -120,6 +124,126 @@ std::wstring NameKey(const std::wstring& path) {
     if(!LCMapStringEx(LOCALE_NAME_INVARIANT,LCMAP_UPPERCASE,normalized.data(),static_cast<int>(normalized.size()),key.data(),count,nullptr,nullptr,0)) Fail("unicode_name");
     return key;
 }
+// Match the SDK's offline resource checks on the bytes held by the preparer.
+// WebView2 enforces the request policy independently, including dynamic URLs.
+uint32_t BigEndian(std::string_view bytes,size_t at){
+    uint32_t result=0;
+    for(size_t i=0;i<4;++i)result=(result<<8)|static_cast<unsigned char>(bytes[at+i]);
+    return result;
+}
+void CheckPNG(std::string_view bytes,bool icon){
+    if(!bytes.starts_with("\x89PNG\r\n\x1a\n"))Fail("invalid_png");
+    for(size_t pos=8;pos+12<=bytes.size();){
+        const auto length=BigEndian(bytes,pos);
+        if(length>bytes.size()-pos-12)Fail("invalid_png");
+        const auto type=bytes.substr(pos+4,4);
+        if(icon&&type=="acTL")Fail("animated_icon");
+        const auto crc=mz_crc32(0,reinterpret_cast<const unsigned char*>(bytes.data()+pos+4),length+4);
+        if(crc!=BigEndian(bytes,pos+8+length))Fail("invalid_png");
+        pos+=length+12;
+        if(type=="IEND"&&!length&&pos==bytes.size())return;
+    }
+    Fail("invalid_png");
+}
+void CheckImage(std::string& bytes,std::string_view mime,bool icon){
+    using Microsoft::WRL::ComPtr;
+    if(mime=="image/png")CheckPNG(bytes,icon);
+    const auto init=CoInitializeEx(nullptr,COINIT_MULTITHREADED);
+    if(FAILED(init)&&init!=RPC_E_CHANGED_MODE)Fail("image_decoder");
+    struct Uninitialize { bool active; ~Uninitialize(){if(active)CoUninitialize();} } apartment{SUCCEEDED(init)};
+    ComPtr<IWICImagingFactory> factory;
+    ComPtr<IWICStream> stream;
+    ComPtr<IWICBitmapDecoder> decoder;
+    ComPtr<IWICBitmapFrameDecode> frame;
+    GUID format{};
+    UINT width=0,height=0,count=0;
+    const UINT limit=icon?1024:8192;
+    if(FAILED(CoCreateInstance(CLSID_WICImagingFactory,nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(&factory)))||
+       FAILED(factory->CreateStream(&stream))||
+       FAILED(stream->InitializeFromMemory(reinterpret_cast<BYTE*>(bytes.data()),static_cast<DWORD>(bytes.size())))||
+       FAILED(factory->CreateDecoderFromStream(stream.Get(),nullptr,WICDecodeMetadataCacheOnDemand,&decoder))||
+       FAILED(decoder->GetContainerFormat(&format))||
+       (mime=="image/png"&&format!=GUID_ContainerFormatPng)||
+       (mime=="image/jpeg"&&format!=GUID_ContainerFormatJpeg)||
+       (mime=="image/gif"&&format!=GUID_ContainerFormatGif)||
+       (mime=="image/webp"&&format!=GUID_ContainerFormatWebp)||
+       FAILED(decoder->GetFrameCount(&count))||!count||(icon&&count!=1)||
+       FAILED(decoder->GetFrame(0,&frame))||FAILED(frame->GetSize(&width,&height))||
+       !width||!height||width>limit||height>limit||width*height>16777216)
+        Fail("invalid_image");
+    if(icon){
+        ComPtr<IWICFormatConverter> convert;
+        std::vector<BYTE> pixels(width*height*4);
+        if(FAILED(factory->CreateFormatConverter(&convert))||
+           FAILED(convert->Initialize(frame.Get(),GUID_WICPixelFormat32bppPBGRA,WICBitmapDitherTypeNone,nullptr,0,WICBitmapPaletteTypeCustom))||
+           FAILED(convert->CopyPixels(nullptr,width*4,static_cast<UINT>(pixels.size()),pixels.data())))Fail("invalid_icon");
+    }
+}
+void CheckMarkup(std::string& bytes,bool html){
+    for(auto& c:bytes)if(c>='A'&&c<='Z')c+=char('a'-'A');
+    constexpr std::string_view spaces=" \t\n\v\f\r";
+    const std::string_view text(bytes);
+    auto skip=[&](size_t pos){return std::min(text.find_first_not_of(spaces,pos),text.size());};
+    auto remote=[&](size_t pos,bool css){
+        pos=skip(pos);
+        if(pos<text.size()&&(text[pos]=='"'||text[pos]=='\''))pos=skip(pos+1);
+        auto value=text.substr(pos);
+        if(value.starts_with('/'))return true;
+        if(css)return value.starts_with("https:")||value.starts_with("http:")||value.starts_with("file:");
+        if(value.empty()||value[0]<'a'||value[0]>'z')return false;
+        auto end=value.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789+.-");
+        return end<value.size()&&value[end]==':';
+    };
+    if(html&&skip(0)==text.size())Fail("empty_html");
+    for(size_t i=0;i<text.size();++i){
+        auto tail=text.substr(i);
+        if((tail.starts_with("url(")&&remote(i+4,true))||
+           (tail.starts_with("@import")&&skip(i+7)>i+7&&remote(i+7,true)))Fail("external_resource");
+        if(!html)continue;
+        if(tail.starts_with("<script")&&i+7<text.size()&&(text[i+7]=='>'||skip(i+7)>i+7)){
+            auto end=text.find_first_of("<>",i+7);
+            if(end==text.npos||text[end]!='>')Fail("invalid_html");
+            auto body=skip(end+1);
+            if(body<text.size()&&text[body]!='<')Fail("inline_script");
+        }
+        if(i&&((text[i-1]>='a'&&text[i-1]<='z')||(text[i-1]>='0'&&text[i-1]<='9')||text[i-1]=='_'))continue;
+        for(std::string_view name:{"src","href","action","poster","srcset"}){
+            if(!tail.starts_with(name))continue;
+            size_t eq=skip(i+name.size());
+            if(eq<text.size()&&text[eq]=='='&&remote(eq+1,false))Fail("external_resource");
+        }
+    }
+}
+void CheckWebResource(HANDLE file,const std::string& path,bool icon){
+    const auto mime=OfflineWebMimeType(path);
+    if(mime.empty()||path.find('#')!=path.npos)Fail("unsupported_resource");
+    auto lower=path;
+    for(auto& c:lower)if(c>='A'&&c<='Z')c+=char('a'-'A');
+    for(auto suffix:{".app/",".bundle/",".framework/",".plugin/",".xpc/",".appex/"})
+        if(lower.find(suffix)!=lower.npos)Fail("unsupported_resource");
+    auto info=Info(file);
+    if(info.nFileSizeHigh||info.nFileSizeLow>PluginExpandedLimit||info.nNumberOfLinks!=1)Fail("invalid_resource");
+    std::string bytes(info.nFileSizeLow,'\0');
+    DWORD n=0;
+    if(!SetFilePointerEx(file,{},nullptr,FILE_BEGIN)||
+       !ReadFile(file,bytes.data(),info.nFileSizeLow,&n,nullptr)||n!=info.nFileSizeLow)Fail("resource_read");
+    if(mime.starts_with("image/")){CheckImage(bytes,mime,icon);return;}
+    if(mime.starts_with("font/")){
+        bool woff=mime=="font/woff";
+        if(bytes.size()<(woff?44:48)||!bytes.starts_with(woff?"wOFF":"wOF2")||BigEndian(bytes,8)!=bytes.size())Fail("invalid_font");
+        return;
+    }
+    if(bytes.find('\0')!=bytes.npos||bytes.starts_with("#!")||
+       (!bytes.empty()&&!MultiByteToWideChar(CP_UTF8,MB_ERR_INVALID_CHARS,bytes.data(),static_cast<int>(bytes.size()),nullptr,0)))
+        Fail("invalid_text_resource");
+    if(mime=="application/json"){
+        auto json=yyjson_read(bytes.data(),bytes.size(),0);
+        if(!json)Fail("invalid_json_resource");
+        yyjson_doc_free(json);
+    }
+    if(mime=="text/html"||mime=="text/css")CheckMarkup(bytes,mime=="text/html");
+}
+
 struct Node { std::filesystem::path path; bool directory,explicitEntry; };
 struct Entry { std::filesystem::path path; uint64_t size,compressed,offset; uint32_t crc; uint16_t method; bool directory; };
 struct Plan { std::vector<Entry> entries; std::map<std::wstring,Node> nodes; };
@@ -198,6 +322,7 @@ struct PreparedPlugin::State {
     std::filesystem::path root;
     PluginManifest manifest;
     std::string hash;
+    std::vector<unsigned char> archive; // Retain only v3. Never reopen an author's file after preview.
     PackageSource source=PackageSource::LocalImport;
     void Clean() {
         bool failed=false;
@@ -217,9 +342,26 @@ PreparedPlugin::PreparedPlugin(PreparedPlugin&&) noexcept=default;
 const PluginManifest& PreparedPlugin::Manifest() const { return state_->manifest; }
 const std::filesystem::path& PreparedPlugin::Root() const { return state_->root; }
 const std::string& PreparedPlugin::Sha256() const { return state_->hash; }
+// Read the already admitted icon through its exclusive staging handle.
+std::vector<uint8_t> PreparedPlugin::IconBytes() const {
+    if(!state_||!state_->manifest.icon)return {};
+    auto path=state_->root/ValidatePluginRelativePath(*state_->manifest.icon,"$.icon");
+    for(const auto& file:state_->owned)if(file.path==path){
+        auto info=Info(file.handle.get());
+        if(info.nFileSizeHigh||info.nFileSizeLow>1024*1024)Fail("invalid_icon");
+        std::vector<uint8_t> bytes(info.nFileSizeLow);
+        DWORD read{};
+        if(!SetFilePointerEx(file.handle.get(),{},nullptr,FILE_BEGIN)||
+           !ReadFile(file.handle.get(),bytes.data(),info.nFileSizeLow,&read,nullptr)||read!=info.nFileSizeLow)
+            Fail("invalid_icon");
+        return bytes;
+    }
+    return {};
+}
 void PreparedPlugin::Discard() { if(state_) state_->Clean(); }
 PackageSource PreparedPlugin::Source() const { return state_->source; }
-void PreparedPlugin::CopyForInstall(const std::filesystem::path& generation,const HostCompatibility& host) const {
+void PreparedPlugin::CopyForInstall(const std::filesystem::path& generation,const HostCompatibility& host,
+    const std::filesystem::path& previousArchive,const std::string& previousHash) const {
     if(!state_||state_->owned.empty()) Fail("prepared_consumed");
     // Recheck compatibility at installation, not only at archive preparation.
     std::string json;
@@ -266,6 +408,28 @@ void PreparedPlugin::CopyForInstall(const std::filesystem::path& generation,cons
                 remaining-=read;
             }
             if(!FlushFileBuffers(copy.owned.back().handle.get())) Fail("file_flush");
+        }
+    }
+    // Receipts and both immutable archives move with the generation in one transaction.
+    // They are siblings of current, never served by the Web container.
+    if(state_->manifest.schemaVersion==3){
+        auto keep=[&](const wchar_t* name,const std::vector<unsigned char>& data){
+            const auto path=generation/name;
+            Handle file(CreateFileW(IoPath(path).c_str(),GENERIC_WRITE|DELETE,FILE_SHARE_READ,nullptr,CREATE_NEW,
+                                    FILE_ATTRIBUTE_NORMAL|FILE_FLAG_OPEN_REPARSE_POINT,nullptr));
+            if(!file)Fail("file_create");
+            copy.owned.push_back({path,std::move(file)});
+            auto h=copy.owned.back().handle.get();
+            DWORD written=0;
+            if(data.empty()||data.size()>PluginArchiveLimit||
+               !WriteFile(h,data.data(),static_cast<DWORD>(data.size()),&written,nullptr)||
+               written!=data.size()||!FlushFileBuffers(h))Fail("archive_copy");
+        };
+        keep(L"active.zbox",state_->archive);
+        if(!previousHash.empty()){
+            auto old=Snapshot(previousArchive);
+            if(Hash(old)!=previousHash)Fail("rollback_archive_changed");
+            keep(L"previous.zbox",old);
         }
     }
     // Ownership now belongs only to the installer transaction generation.
@@ -358,10 +522,25 @@ PreparedPlugin PreparePluginPackage(const std::filesystem::path& archive,const s
             Hook("file",path,sink.written);
         }
         state->manifest=ReadPluginManifest(manifestJSON,host,source,state->root);
+        if(state->manifest.schemaVersion==3){
+            // Windows resolves paths without regard to case. Require exact ZIP
+            // spelling for the files that other hosts resolve case-sensitively.
+            const auto& m=state->manifest;
+            std::set<std::string> required={m.entry,*m.icon,*m.hoverIcon};
+            for(const auto& item:state->owned){
+                if(Info(item.handle.get()).dwFileAttributes&FILE_ATTRIBUTE_DIRECTORY)continue;
+                auto relative=item.path.lexically_relative(state->root).generic_u8string();
+                std::string name(reinterpret_cast<const char*>(relative.data()),relative.size());
+                required.erase(name);
+                CheckWebResource(item.handle.get(),name,name==*m.icon||name==*m.hoverIcon);
+            }
+            if(!required.empty())Fail("missing_web_resource");
+        }
         for(const auto& owned:state->owned) {
             auto info=Info(owned.handle.get());
             if(!(info.dwFileAttributes&FILE_ATTRIBUTE_DIRECTORY)&&info.nNumberOfLinks!=1) Fail("link_or_device");
         }
+        if(state->manifest.schemaVersion==3)state->archive=std::move(bytes);
         return PreparedPlugin(std::move(state));
     } catch(...) {
         // Do not delete a path we failed to lock/identify, even if creation succeeded.

@@ -40,7 +40,7 @@ std::wstring AppCaption(const std::string& id,bool welcome){
     if(welcome)for(auto& item:shortTitles)if(item.id==id)return SettingsText(item.zh,item.en);
     for(auto& item:captions)if(item.id==id)return SettingsText(item.zh,item.en);
     if(int slot=CatalogSlot(id);slot>=0)return CatalogSummary(Catalog[slot]);
-    if(int slot=ImportedSlot(id);slot>=0&&importedApps[slot].summary)return Wide(*importedApps[slot].summary);
+    if(int slot=ImportedSlot(id);slot>=0&&importedApps[slot].summary)return Wide(localApp::Summary(importedApps[slot],context.english));
     return {};
 }
 void CatalogIcon(HDC dc,const std::string& id,bool hover,RECT rect){

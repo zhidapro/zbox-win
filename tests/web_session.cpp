@@ -28,9 +28,42 @@ HWND CheckTitleBar(DWORD pid){
     }
     return search.window;
 }
-int main(){try{
+// Optional paths exercise the exact archive shipped from the authoring host.
+void OfflineSession(const fs::path& root,const fs::path& file){
+    const HostCompatibility host{ZBOX_HOST_VERSION,"windows-x86_64",1};
+    const auto data=root/L"data";
+    auto package=PreparePluginPackage(file,root/L"staging",host,PackageSource::LocalImport);
+    const auto& app=package.Manifest();
+    Require(app.schemaVersion==3&&app.runtime=="web","expected an offline Web package");
+    const auto installed=PluginInstaller::Install(package,data,host,InstallIntent::InstallEnabled);
+    Require(installed.sha256==PluginArchiveSha256(file),"unchanged package");
+    std::string grants;
+    for(const auto& key:installed.grants){
+        Require(key!="file.export","export requires an explicit grant");
+        if(!grants.empty())grants+=',';
+        grants+=key;
+    }
+    InstalledNativeSupervisor supervisor(data,host);
+    auto pid=supervisor.Start(app.id,{{"dataRoot",Utf8(data.wstring())},{"language","zh-CN"},{"theme","light"},
+        {"closeReminder","true"},{"skin","classic"},{"localWebGrants",grants}});
+    Require(supervisor.Call(app.id,"open",{},false,30000).result.ok,"offline WebView2 open");
+    CheckTitleBar(pid);
+    Require(supervisor.Call(app.id,"open").result.ok&&supervisor.Pid(app.id)==pid,"reuse session");
+    Require(PluginInstaller::Read(data,app.id)->opened,"mark working checkpoint only after successful open");
+    supervisor.BeginPrepareClose(app.id);
+    Require(supervisor.WaitPrepareClose(app.id)==ClosePreparation::Allowed,"close clean session");
+    Require(!supervisor.Disable(app.id).state.enabled,"disable");
+    PluginInstaller::Uninstall(data,app.id);
+    std::cout<<"PASS "<<app.id<<" sha256="<<installed.sha256<<"\n";
+}
+int wmain(int argc,wchar_t** argv){try{
     SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     auto root=fs::temp_directory_path()/(L"zbox-web-session-"+std::to_wstring(GetCurrentProcessId())+L"-"+std::to_wstring(GetTickCount64()));fs::create_directories(root/L"data");fs::create_directories(root/L"staging");
+    if(argc>1){
+        for(int i=1;i<argc;++i)OfflineSession(root,fs::absolute(argv[i]));
+        fs::remove_all(root);
+        return 0;
+    }
     for(const auto* id:{"official.json","official.sql","official.diff","official.image-workbench","official.wechat-editor","official.calendar","official.translator",
                         "official.timestamp","official.network-assistant","official.hot-news","official.prompt-library"}){
     HostCompatibility host{ZBOX_HOST_VERSION,"windows-x86_64",1};auto package=PreparePluginPackage(ExeDirectory()/L"Bundled"/(Wide(id)+L".zhplugin"),root/L"staging",host,PackageSource::Bundled);

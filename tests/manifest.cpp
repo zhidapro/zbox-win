@@ -79,7 +79,78 @@ int wmain(int argc,wchar_t** argv) {
         for(const auto& version:{"1.2","1.2.3.4","-1.2.3","1.2.+3","1.2.3+build","9223372036854775808.0.0"}) test(std::string("invalid version ")+version,[&]{ Reject("$.version",[&]{ parse(Replace(native,"1.2.3",version)); }); });
         test("large signed 64-bit component retained",[&]{ auto m=parse(Replace(native,"1.2.3","9223372036854775807.0.0")); Require(m.version=="9223372036854775807.0.0"); });
         test("unknown root field rejected",[&]{ Reject("$.prototype",[&]{ parse(Replace(native,"\"schemaVersion\": 2","\"schemaVersion\": 2,\"prototype\":true")); }); });
-        test("unsupported schema",[&]{ Reject("$.schemaVersion",[&]{ parse(Replace(native,"\"schemaVersion\": 2","\"schemaVersion\": 3")); }); });
+        test("unsupported schema",[&]{ Reject("$.schemaVersion",[&]{ parse(Replace(native,"\"schemaVersion\": 2","\"schemaVersion\": 4")); }); });
+        const auto offline=Read(fixtures/L"offline.json");
+        std::ofstream(root/L"index.html")<<"<!doctype html><title>Offline</title>";
+        auto localWeb=[&](std::string_view bytes,const std::string& version="1.1.2"){
+            return ReadPluginManifest(bytes,{version,"windows-x86_64",1},PackageSource::LocalImport,root);
+        };
+        test("offline v3 effective Windows range replaces both default bounds",[&]{
+            auto app=localWeb(offline);
+            Require(app.schemaVersion==3&&app.publisher=="Example"&&app.dataVersion==1&&app.web->bridgeVersion==1);
+            Require(app.minimumHostVersion=="1.1.2"&&!app.maximumHostVersion&&app.actions.at(0).id=="open");
+            Require(app.locales.at("en").name=="Draft"&&app.locales.at("en").actions.at("open")=="Open");
+            Require(app.purposes.at("storage.writeText")=="Save drafts"&&app.web->storageDirectories.at(0)=="drafts");
+            localWeb(offline,"3.0.0");
+            Reject("$.platformVersions.windows-x86_64.minimumHostVersion",[&]{localWeb(offline,"1.1.1");},"host_too_old");
+            const auto bounded=Replace(offline,R"("1.1.2")",R"("1.1.2","maximumHostVersion":"1.1.2")");
+            localWeb(bounded);
+            Reject("$.platformVersions.windows-x86_64.maximumHostVersion",[&]{localWeb(bounded,"1.1.3");},"host_too_new");
+            auto win=Replace(offline,R"("macos",)","");
+            localWeb(win);
+            auto defaults=Replace(win,R"("platformVersions": {"windows-x86_64":{"minimumHostVersion":"1.1.2"}},)","");
+            Reject("$.minimumHostVersion",[&]{localWeb(defaults);},"host_too_old");
+            localWeb(Replace(defaults,"2.0.5","1.1.2"));
+        });
+        test("offline v3 typed preferences",[&]{
+            auto fields=localWeb(offline).settings;
+            Require(fields.size()==4&&fields[0].defaultValue=="true"&&!fields[0].Accepts("1"));
+            Require(fields[1].Accepts("")&&!fields[1].Accepts(std::string(1025,'x')));
+            Require(fields[2].Accepts("12")&&fields[2].Accepts("28")&&!fields[2].Accepts("29")&&!fields[2].Accepts("012"));
+            Require(fields[3].Accepts("Mono")&&!fields[3].Accepts("Hidden"));
+        });
+        test("offline v3 does not extend catalog or legacy admission",[&]{
+            Reject("$.schemaVersion",[&]{ReadPluginManifest(offline,{"1.1.2","windows-x86_64",1},PackageSource::Bundled,root);});
+            Reject("$.publisher",[&]{localWeb(Replace(offline,"schemaVersion\": 3","schemaVersion\": 2"));});
+        });
+        struct Change {const char* before; const char* after; const char* field;};
+        for(auto change:{
+            Change{"example.offline","official.fake","$.id"},Change{"example.offline","dev.fake","$.id"},
+            Change{"\"web\",","\"native\",","$.runtime"},
+            Change{"\"macos\",\"windows-x86_64\"","\"macos\"","$.platforms"},
+            Change{"\"macos\"","\"windows-x86_64\"","$.platforms"},
+            Change{"\"macos\"","\"linux\"","$.platforms"},
+            Change{"2.0.5","2.0.4","$.minimumHostVersion"},
+            Change{"1.1.2","1.1.1","$.platformVersions.windows-x86_64.minimumHostVersion"},
+            Change{"\"windows-x86_64\":","\"undeclared\":","$.platformVersions.undeclared"},
+            Change{"\"minimumHostVersion\":\"1.1.2\"","\"maximumHostVersion\":\"1.1.2\"","$.platformVersions.windows-x86_64.minimumHostVersion"},
+            Change{"\"1.1.2\"","\"1.1.2\",\"maximumHostVersion\":\"1.1.1\"","$.platformVersions.windows-x86_64.maximumHostVersion"},
+            Change{"\"1.1.2\"","\"1.1.2\",\"maximumHostVersion\":false","$.platformVersions.windows-x86_64.maximumHostVersion"},
+            Change{"\"1.1.2\"","\"1.1.2\",\"hostProtocol\":1","$.platformVersions.windows-x86_64.hostProtocol"},
+            Change{"\"windows-x86_64\":","\"macos\":{\"minimumHostVersion\":\"2.0.4\"},\"windows-x86_64\":","$.platformVersions.macos.minimumHostVersion"},
+            Change{"\"name\":\"Example\"","\"name\":\"Example\",\"verified\":true","$.publisher.verified"},
+            Change{"\"Example\"","\"\\u202eExample\"","$.publisher.name"},
+            Change{"\"bridgeVersion\": 1","\"bridgeVersion\": 2","$.web.bridgeVersion"},
+            Change{"\"bridgeVersion\": 1","\"bridgeVersion\": 1,\"networkResources\":[]","$.web.networkResources"},
+            Change{"\"bridgeVersion\": 1","\"bridgeVersion\": 1,\"storageRoot\":null","$.web.storageRoot"},
+            Change{"\"settings.read\"","\"network.request\"","$.capabilities[0]"},
+            Change{"\"settings.read\"","\"clipboard.readText\"","$.capabilities[0]"},
+            Change{"\"settings.read\":\"Read preferences\",","","$.purposes"},
+            Change{"[\"drafts\"]","[]","$.web.storageDirectories"},
+            Change{"[\"drafts\"]","[\"drafts\",\"Drafts\"]","$.web.storageDirectories"},
+            Change{"[\"drafts\"]","[\"Settings.JSON\"]","$.web.storageDirectories"},
+            Change{"\"width\":760","\"width\":420","$.web.window"},
+            Change{"\"window\",","\"settings\",","$.integration.home"},
+            Change{"\"default\":true","\"default\":\"true\"","$.integration.settings[0].default"},
+            Change{"\"default\":16","\"default\":32","$.integration.settings[2].default"},
+            Change{"\"Mono\"","\"System\"","$.integration.settings[3].options"},
+            Change{"\"count\":\"Show count\"","\"ghost\":\"Show count\"","$.integration.locales.en.settings.ghost"},
+            Change{"\"open\":\"Open\"","\"unknown\":\"Open\"","$.integration.locales.en.actions.unknown"},
+            Change{"\"hostProtocol\": 1","\"hostProtocol\": 1,\"dataVersion\":0","$.dataVersion"},
+            Change{"\"hostProtocol\": 1",R"("hostProtocol":1,"actions":[{"id":"open","title":"Open","input":{},"output":{},"requiresUI":true,"agentCallable":true}])","$.actions[0].agentCallable"}
+        })test("offline v3 rejects "+std::string(change.field),[&]{
+            Reject(change.field,[&]{localWeb(Replace(offline,change.before,change.after));});
+        });
         test("integer does not accept boolean",[&]{ Reject("$.schemaVersion",[&]{ parse(Replace(native,"\"schemaVersion\": 2","\"schemaVersion\": true")); }); });
         test("duplicate escaped root key rejected",[&]{ Reject("$.id",[&]{ parse(Replace(native,"\"id\": \"example.echo\"","\"id\": \"example.echo\",\"\\u0069d\":\"other.echo\"")); },"duplicate_key"); });
         test("duplicate nested key rejected",[&]{ Reject("$.actions[1].input.text.required",[&]{ parse(Replace(native,"\"required\":true","\"required\":true,\"required\":false")); },"duplicate_key"); });

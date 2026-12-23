@@ -6,6 +6,7 @@
 #include <map>
 #include <span>
 #include <stop_token>
+#include <functional>
 
 namespace zbox::webservices {
 using Bytes=std::vector<unsigned char>;
@@ -24,6 +25,7 @@ class Services {
     std::string archiveName;
     PluginManifest manifest;
     HWND owner;
+    std::function<void()> cancelSave;
     std::unique_ptr<ExportDirectory> exports;
     bool Has(const std::string& capability) const;
     std::filesystem::path Archive();
@@ -35,6 +37,7 @@ public:
     Services(HWND owner,const PluginManifest& manifest,const std::filesystem::path& business,const std::filesystem::path& defaultParent);
     std::string ListArticles(std::stop_token stop={});
     std::string Call(const std::string& method,yyjson_val* value);
+    void RevokeTransfers();
     std::string Insert(Bytes bytes,const std::string& mime="");
 };
 }

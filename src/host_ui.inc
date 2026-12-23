@@ -75,7 +75,7 @@ std::vector<int> sectionOffsets;
 std::vector<std::wstring> sectionNames;
 void EnsureVisible(HWND control);
 bool IsMyScrollKey(WPARAM key){
-    return (page==My||page==Discover||page==Welcome||page==Details)&&settingsPane&&(key==VK_HOME||key==VK_END||key==VK_PRIOR||key==VK_NEXT);
+    return (page==My||page==Discover||page==Welcome||page==Details||page==LocalPreview||page==LocalDetails)&&settingsPane&&(key==VK_HOME||key==VK_END||key==VK_PRIOR||key==VK_NEXT);
 }
 HWND CreateHostScrollBar(HWND pane,int width=0){
     RECT area{};
@@ -572,8 +572,8 @@ void BuildHomeEntries(){
         auto imported=std::find_if(importedApps.begin(),importedApps.end(),[&](const auto& item){return item.id==app;});
         if(!id&&imported==importedApps.end())continue;
         auto catalog=std::find_if(Catalog.begin(),Catalog.end(),[&](const auto& item){return app==item.id;});
-        auto name=catalog!=Catalog.end()?std::wstring(catalog->name):Wide(imported->name);
-        homeEntries.push_back({id?id:700+static_cast<int>(imported-importedApps.begin()),name,HostLabel(name,true),Wide(app),catalog!=Catalog.end()?catalog->keywords:L""});
+        auto name=catalog!=Catalog.end()?std::wstring(catalog->name):Wide(localApp::Name(*imported,context.english));
+        homeEntries.push_back({id?id:700+static_cast<int>(imported-importedApps.begin()),name,HostLabel(name,true),Wide(app),catalog!=Catalog.end()?catalog->keywords:Wide(imported->name)+L" "+Wide(localApp::Name(*imported,true))});
     }
 }
 bool MatchesCatalog(const CatalogApp& app){
@@ -785,6 +785,7 @@ void EnsureVisible(HWND control) {
     if(top<0) ScrollSettings(scrollY+top-8); else if(bottom>paneHeight) ScrollSettings(scrollY+bottom-paneHeight+8);
 }
 LRESULT ReplyListNotification(NMHDR*);
+void PaintLocalIcon(HDC dc);
 LRESULT CALLBACK SettingsProc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
     if(msg==WM_ERASEBKGND) return 1;
     if(msg==WM_PAINT) {
@@ -796,6 +797,7 @@ LRESULT CALLBACK SettingsProc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
             try{ui::PreviewFile(buffer,detailPreview,R(previewBounds.left,previewBounds.top,previewBounds.right,previewBounds.bottom));}
             catch(const std::exception&){detailPreview.clear();}
         }
+        if(page==LocalPreview||page==LocalDetails)PaintLocalIcon(buffer);
         for(const auto& glyph:settingsGlyphs)Glyph(buffer,glyph.name,glyph.x,glyph.y,glyph.size,true);
         for(const auto& icon:settingsAppIcons)DrawIconEx(buffer,Scale(hwnd,icon.x),Scale(hwnd,icon.y),icon.icon,Scale(hwnd,28),Scale(hwnd,28),0,nullptr,DI_NORMAL);
         for(auto& copy:copies) T(buffer,copy.text,copy.rect,copy.size,copy.color,copy.bold,copy.flags);
@@ -831,6 +833,7 @@ std::map<int,bool> toggleValues;
 #include "host_details.inc"
 #include "host_statistics.inc"
 #include "host_market_views.inc"
+#include "host_local_views.inc"
 void RefreshControlAvailability(){
     for(auto control:controls){int id=GetDlgCtrlID(control);EnableWindow(control,id==MinimizeWindowButton||id==CloseWindowButton||(id==404&&HostUpdateActive())||(!busy&&!settingUnavailable.contains(id)&&!(shortcutBefore&&(IsShortcutEditor(id)||IsShortcutClear(id)))));}
     for(const auto& [id,item]:shortcutEditors){(void)id;RefreshShortcutClear(item.first);}
@@ -883,6 +886,8 @@ void RenderPage() {
         BuildDiscover(height);
     }else if(page==Details){
         BuildDetails(width,height);
+    }else if(page==LocalPreview||page==LocalDetails){
+        BuildLocalPage(height);
     } else if(page==About||page==Feedback) {
         Add(204,L"返回我的",PageInset,22,184,30);
         if(page==About){
@@ -931,7 +936,7 @@ void RenderPage() {
     } else if(page==Statistics) {
         BuildStatistics(height);
     } else {
-        Add(204,settingsReturnPage==Home&&page!=General?L"返回首页":L"返回我的",PageInset,25,122,32);
+        Add(204,settingsReturnPage==LocalDetails&&page==ImportedSettings?SettingsText(L"返回详情",L"Back to details").c_str():settingsReturnPage==Home&&page!=General?L"返回首页":L"返回我的",PageInset,25,122,32);
         paneWidth=contentRight-221;paneHeight=std::max(1,height-100);
         settingsPane=CreateWindowExW(WS_EX_CONTROLPARENT,L"ZboxSettingsPane",L"设置内容",WS_CHILD|WS_VISIBLE|WS_CLIPCHILDREN,Scale(mainWindow,221),Scale(mainWindow,HeaderHeight()+84),Scale(mainWindow,paneWidth),Scale(mainWindow,paneHeight),mainWindow,nullptr,GetModuleHandleW(nullptr),nullptr);
         Check(settingsPane!=nullptr,"Settings scroll pane");
@@ -1012,7 +1017,7 @@ void DrawControl(const DRAWITEMSTRUCT& item) {
     wchar_t label[160]{}; GetWindowTextW(item.hwndItem,label,ARRAYSIZE(label));
     const auto* homeApp=HomeAppID(id);
     const auto* importedHomeApp=ImportedHomeApp(id);
-    const int activePage=page==Details?detailOrigin:page==CaptureSettings||page==PinSettings||page==CapturePinSettings||page==ImportedSettings?My:page;
+    const int activePage=page==Details?detailOrigin:page==LocalPreview||page==LocalDetails||page==CaptureSettings||page==PinSettings||page==CapturePinSettings||page==ImportedSettings?My:page;
     const bool nav=(id>=200&&id<=202)||id==206;
     const bool active=nav&&(id==206?activePage==Statistics:id-200==activePage);
     hostBackdrop.Draw(dc,mainWindow,item.hwndItem,context);if(GetParent(item.hwndItem)==settingsPane&&page!=Discover&&page!=Details&&page!=My)Fill(dc,item.rcItem,palette.surface);
@@ -1053,7 +1058,7 @@ void DrawControl(const DRAWITEMSTRUCT& item) {
                     down||homeDrag.tile==item.hwndItem,(item.itemState&ODS_FOCUS)&&!(item.itemState&ODS_NOFOCUSRECT));
     } else if(id==DetailStatus&&page==Details){
         DrawCatalogBadge(dc,Catalog[detailIndex],{0,0,w,h},false);
-    } else if(DrawMarketControl(item,label,w,h,hover,down)){
+    } else if(DrawLocalControl(item,label,w,h,hover,down)||DrawMarketControl(item,label,w,h,hover,down)){
         return;
     } else if(auto toggle=toggleValues.find(id);toggle!=toggleValues.end()){
         const bool on=toggle->second;
@@ -1095,6 +1100,7 @@ void Paint(HWND hwnd) {
     SetViewportOrgEx(buffer,0,Scale(hwnd,HeaderHeight()),nullptr);
     if(page==Welcome)PaintWelcome(buffer,width,height);
     else if(page==Home||page==Discover||page==My)PaintMarketPage(buffer,height);
+    else if(page==LocalPreview||page==LocalDetails)PaintLocalPage(buffer,height);
     else if(page==Statistics)T(buffer,SettingsText(L"使用统计",L"Statistics"),{PageInset,24,PageInset+125,60},24,palette.ink,true);
     else if(page==General||page==CaptureSettings||page==PinSettings||page==CapturePinSettings||page==ImportedSettings){
         auto title=page==ImportedSettings?UsageName(importedID)+SettingsText(L"设置",L" settings"):

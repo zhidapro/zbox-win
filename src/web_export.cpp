@@ -25,6 +25,17 @@ bool ValidExportName(const std::string& name){
     if(stem.size()==4&&(stem.starts_with(L"COM")||stem.starts_with(L"LPT"))&&(std::wstring_view(L"123456789¹²³").find(stem[3])!=std::wstring_view::npos))return false;
     return true;
 }
+bool ValidOfflineExport(const std::string& name){
+    if(!ValidExportName(name)||name.starts_with("."))return false;
+    auto text=Wide(name);
+    for(auto c:text)if(c==0x061c||c==0x200e||c==0x200f||(c>=0x202a&&c<=0x202e)||
+                        (c>=0x2066&&c<=0x2069)||(c>=127&&c<=159))return false;
+    auto ext=fs::path(text).extension().wstring();
+    for(auto& c:ext)if(c>=L'A'&&c<=L'Z')c=static_cast<wchar_t>(c+32);
+    for(auto allowed:{L".txt",L".md",L".csv",L".json",L".tsv",L".log",L".png",L".jpg",L".jpeg",L".webp"})
+        if(ext==allowed)return true;
+    return false;
+}
 ExportDirectory::ExportDirectory(const fs::path& business):journal(business/L"export-pending.txt"){
     SafeDirectory(business);auto attributes=GetFileAttributesW(IoPath(journal).c_str());if(attributes==INVALID_FILE_ATTRIBUTES)return;
     if(attributes&(FILE_ATTRIBUTE_REPARSE_POINT|FILE_ATTRIBUTE_DIRECTORY))Failed();

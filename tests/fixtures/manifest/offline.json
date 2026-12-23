@@ -1,0 +1,33 @@
+{
+  "schemaVersion": 3,
+  "id": "example.offline",
+  "name": "本地草稿",
+  "publisher": {"name":"Example"},
+  "version": "1.0.0",
+  "hostProtocol": 1,
+  "minimumHostVersion": "2.0.5",
+  "maximumHostVersion": "2.9.0",
+  "platforms": ["macos","windows-x86_64"],
+  "platformVersions": {"windows-x86_64":{"minimumHostVersion":"1.1.2"}},
+  "runtime": "web",
+  "entry": "index.html",
+  "icon": "icon.png",
+  "hoverIcon": "icon.png",
+  "capabilities": ["settings.read","storage.writeText"],
+  "purposes": {"settings.read":"Read preferences","storage.writeText":"Save drafts"},
+  "web": {
+    "bridgeVersion": 1,
+    "storageDirectories": ["drafts"],
+    "window": {"width":760,"height":550,"minimumWidth":480,"minimumHeight":360}
+  },
+  "integration": {
+    "home": "window",
+    "settings": [
+      {"key":"count","type":"boolean","group":"basic","title":"Count","default":true},
+      {"key":"title","type":"text","group":"basic","title":"Title","default":""},
+      {"key":"size","type":"integer","group":"appearance","title":"Size","minimum":12,"maximum":28,"default":16},
+      {"key":"font","type":"enum","group":"appearance","title":"Font","options":["System","Mono"],"default":"System"}
+    ],
+    "locales": {"en":{"name":"Draft","settings":{"count":"Show count"},"actions":{"open":"Open"}}}
+  }
+}

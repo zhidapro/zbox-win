@@ -1,4 +1,5 @@
 #include "web_services.hpp"
+#include "web_offline_policy.hpp"
 #include "io_path.hpp"
 #include <fstream>
 #include <iostream>
@@ -6,9 +7,44 @@ using namespace zbox;
 using namespace zbox::webservices;
 namespace fs=std::filesystem;
 void Require(bool ok,const char* message){if(!ok)throw std::runtime_error(message);}
+void CheckOfflineServices(const fs::path& root){
+    PluginManifest app;
+    app.schemaVersion=3;app.runtime="web";app.id="com.example.drafts";
+    app.capabilities={"storage.readText","storage.writeText","file.export"};
+    app.web.emplace();app.web->storageDirectories={"drafts"};app.web->bridgeVersion=1;
+    Services service(nullptr,app,root/L"offline",root);
+    auto call=[&](const std::string& method,const std::string& json){
+        std::unique_ptr<yyjson_doc,decltype(&yyjson_doc_free)> doc(yyjson_read(json.data(),json.size(),0),yyjson_doc_free);
+        Require(bool(doc),"offline request JSON");
+        return service.Call(method,yyjson_doc_get_root(doc.get()));
+    };
+    auto reject=[&](const std::string& method,const std::string& json){
+        try{call(method,json);}catch(...){return;}
+        throw std::runtime_error("unsafe offline call accepted");
+    };
+    for(auto name:{"draft.txt","draft.md","数据.csv","a.tsv","a.log","a.JSON","a.PNG","photo.jpeg","photo.jpg","a.webp"})
+        Require(ValidOfflineExport(name),"valid offline export");
+    for(auto name:{"../draft.txt",".hidden.txt","draft.txt.exe","draft.sql","a.html","a\u202etxt.png","CON.txt","a:b.md"})
+        Require(!ValidOfflineExport(name),"invalid offline export");
+    const std::string key=R"({"path":"drafts/current.txt"})";
+    Require(call("storage.readText",key)=="null","new draft");
+    const auto draft=Quote(std::string(128*1024,'a'));
+    Require(call("storage.writeText","{\"path\":\"drafts/current.txt\",\"text\":"+draft+"}")=="true","write full draft");
+    Require(call("storage.readText",key)==draft,"read full draft");
+    reject("storage.writeText","{\"path\":\"drafts/current.txt\",\"text\":"+Quote(std::string(128*1024+1,'b'))+"}");
+    Require(call("storage.readText",key)==draft,"oversize preserves existing draft");
+    reject("storage.readText",R"({"path":"drafts/../settings.json"})");
+    reject("storage.readText",R"({"path":"another/current.txt"})");
+    reject("file.choose","{}");reject("file.write","{}");reject("archive.location","{}");
+    auto token=call("transfer.begin",R"({"size":3})");
+    call("transfer.append","{\"id\":"+token+",\"offset\":0,\"data\":\"YWJj\"}");
+    reject("transfer.chunk","{\"id\":"+token+",\"offset\":0}");
+    service.RevokeTransfers();
+    reject("file.save","{\"name\":\"x.txt\",\"transfer\":"+token+"}");
+}
 int main(){try{
     ComApartment apartment;auto root=fs::temp_directory_path()/(L"zbox-wechat-services-"+std::to_wstring(GetCurrentProcessId())+L"-"+std::to_wstring(GetTickCount64()));
-    fs::create_directories(root);std::ofstream(root/L"index.html")<<"<!doctype html>";
+    fs::create_directories(root);CheckOfflinePolicy();CheckOfflineServices(root);std::ofstream(root/L"index.html")<<"<!doctype html>";
     const std::string web="{\"schemaVersion\":1,\"id\":\"example.web-config\",\"name\":\"Web config\",\"version\":\"1.0.0\",\"hostProtocol\":1,\"platforms\":[\"windows-x86_64\"],\"runtime\":\"web\",\"entry\":\"index.html\",\"capabilities\":[\"archive.manage\"],\"web\":{\"storageDirectories\":[\"preferences\"],\"window\":{\"width\":1360,\"height\":820,\"minimumWidth\":760,\"minimumHeight\":620,\"initialHeightFraction\":0.8}}}";
     auto admitted=ReadPluginManifest(web,{"0.1.0","windows-x86_64",1},PackageSource::LocalImport,root);Require(admitted.web&&admitted.web->width==1360&&admitted.web->storageDirectories.front()=="preferences","Web configuration admitted");
     auto badWeb=[&](const std::string& from,const std::string& to){auto bad=web;bad.replace(bad.find(from),from.size(),to);bool denied=false;try{ReadPluginManifest(bad,{"0.1.0","windows-x86_64",1},PackageSource::LocalImport,root);}catch(const ManifestError&){denied=true;}Require(denied,"invalid Web configuration accepted");};badWeb("1360","100");badWeb("0.8","2");badWeb("preferences","../outside");badWeb("archive.manage","network.fetch");

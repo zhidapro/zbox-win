@@ -60,6 +60,35 @@ int wmain(int argc,wchar_t** argv) {
             catch(const ManifestError&) { Require(code.empty()||code=="manifest"); rejected=true; }
             Require(rejected); clean();
         };
+        test("offline v3 checks every resource and the case of entry paths",[&]{
+            const auto json=Read(fixtures/L"../manifest/offline.json");
+            const auto icon=Read(fixtures/L"../../../resources/brand.png");
+            const auto local=sandbox/L"offline.zbox";
+            const std::vector<Item> items={{"manifest.json",json},{"index.html","<script src='app.js'></script>"},
+                {"icon.png",icon},{"app.js","void 0;"}};
+            auto check=[&](const auto& entries,bool accepted){
+                Write(local,Zip(entries));
+                bool ok=false;
+                try{
+                    auto app=PreparePluginPackage(local,staging,{"1.1.2","windows-x86_64",1},PackageSource::LocalImport);
+                    const auto preview=app.IconBytes();
+                    Require(std::string(preview.begin(),preview.end())==icon);
+                    ok=app.Manifest().schemaVersion==3;
+                }
+                catch(const PackageError&){if(accepted)throw;}
+                catch(const ManifestError&){if(accepted)throw;}
+                Require(ok==accepted);clean();
+            };
+            check(items,true);
+            for(const auto& bad:std::vector<Item>{{"extra.exe","hidden"},{"extra.app/file.txt","hidden"},
+                {"other.htm","<script>alert(1)</script>"},{"other.HTML","<img src='https://example.com/image.png'>"},
+                {"extra.css","a{background:url(//example.org/p)}"},{"other.js","#!/bin/sh"},
+                {"other.mjs",std::string("x\0x",3)},{"font.woff","bad"},{"test.json","{"},
+                {"bad.png",icon.substr(0,40)},{"bad.jpg",icon}}){
+                auto entries=items;entries.push_back(bad);check(entries,false);
+            }
+            auto changed=items;changed[1].name="Index.html";check(changed,false);
+        });
         test("stored ZIP prepare and explicit cleanup",[&]{ Write(archive,Zip(valid)); auto package=prepare(); Require(package.Manifest().id=="example.legacy"&&Read(package.Root()/L"bin/tool.exe")=="payload"&&package.Sha256().size()==64); auto root=package.Root(); package.Discard(); package.Discard(); Require(!fs::exists(root)); clean(); });
         test("independent .NET deflate UTF-8 fixture and SHA-256",[&]{ fs::copy_file(fixtures/L"valid-deflate.zip",archive,fs::copy_options::overwrite_existing); fs::path root; { auto package=prepare(); root=package.Root(); Require(Read(root/L"bin/tool.exe")=="synthetic payload, never executed"&&Read(root/L"资料.txt").size()==1200&&package.Sha256()=="3abd201a12541392581f2a571d83e186ecb1aa3f32f434f77a2cd47e7fd7d8d5"); } Require(!fs::exists(root)); clean(); });
         test("explicit directory after implicit parent",[&]{ auto entries=valid; entries.push_back({"bin/","",0040755U<<16|16}); Write(archive,Zip(entries)); auto package=prepare(); Require(fs::exists(package.Root()/L"bin/tool.exe")); package.Discard(); clean(); });

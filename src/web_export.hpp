@@ -15,4 +15,5 @@ public:
     std::string Write(const std::string& name,std::span<const unsigned char> bytes);
 };
 bool ValidExportName(const std::string& name);
+bool ValidOfflineExport(const std::string& name);
 }

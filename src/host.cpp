@@ -28,6 +28,7 @@
 #include "host_tray_resource.h"
 #include "host_bootstrap.hpp"
 #include "host_web_settings.hpp"
+#include "host_local_app.hpp"
 #include "host_prompt_settings.hpp"
 #include "io_path.hpp"
 #include "recovery_ui.hpp"
@@ -45,6 +46,7 @@
 #include "reply_ui.hpp"
 #include "search_edit.hpp"
 #include <wrl/client.h>
+#include <wincodec.h>
 #include "host_hotkey_preferences.hpp"
 #include "product_catalog.hpp"
 #include "host_backdrop.hpp"
@@ -81,7 +83,7 @@ std::vector<std::unique_ptr<SettingsPatchRequest>> pendingSettingsPatches;
 constexpr UINT ValidationUsageFixture=WM_APP+30;
 bool validationUsageFixture=false;
 #endif
-constexpr int Home=0,Discover=1,My=2,General=3,CaptureSettings=4,PinSettings=5,About=6,Feedback=7,CapturePinSettings=8,ImportedSettings=9,Statistics=10,Details=11,Welcome=12;
+constexpr int Home=0,Discover=1,My=2,General=3,CaptureSettings=4,PinSettings=5,About=6,Feedback=7,CapturePinSettings=8,ImportedSettings=9,Statistics=10,Details=11,Welcome=12,LocalPreview=13,LocalDetails=14;
 HWND mainWindow{},search{};
 HFONT font{};
 std::unique_ptr<InstalledNativeSupervisor> supervisor;
@@ -186,7 +188,23 @@ std::wstring inputRuleQuery;HWND inputRuleSearch{};
 std::vector<inputsource::Rule> inputRules;std::vector<inputsource::Source> inputSources;
 std::string inputSourceError;
 std::map<int,std::pair<RECT,std::wstring>> inputRuleHints;
-struct Result { bool marketCommit=false,marketCancelled=false;std::wstring marketError,notice;std::string inputError;std::wstring status,pickerError;bool restorePickerHost=false; bool quit=false,updateApplyAttempted=false,retryAfterExit=false,installationChanged=false; std::string app; };
+struct LocalReview {
+    std::deque<std::filesystem::path> paths;
+    std::string expectedID;
+    std::shared_ptr<PreparedPlugin> package;
+    Image icon;
+    std::wstring error;
+    size_t total=0,installed=0;
+    bool rollback=false,legacyConfirmed=false,reinstall=false;
+};
+std::shared_ptr<LocalReview> localReview;
+std::wstring localReceipt;
+std::string localDetailID;
+const PluginManifest* LocalManifest(const std::string& id){
+    auto found=std::find_if(importedApps.begin(),importedApps.end(),[&](const auto& app){return app.id==id&&localApp::Offline(app);});
+    return found==importedApps.end()?nullptr:&*found;
+}
+struct Result { std::function<void()> completed; bool marketCommit=false,marketCancelled=false;std::wstring marketError,notice;std::string inputError;std::wstring status,pickerError;bool restorePickerHost=false; bool quit=false,updateApplyAttempted=false,retryAfterExit=false,installationChanged=false; std::string app; };
 void RenderPage();
 bool pageRefreshPending=false,liveResize=false,historyTimer=false;
 std::atomic_bool usageMessagePending=false;
@@ -208,6 +226,10 @@ std::wstring HostLabel(const std::wstring& text,bool english){
 }
 void Notice(const wchar_t* message) {ui::ConfirmReminder(mainWindow,{{L"提醒",message,L"",L"",L"返回"},{L"Notice",ui::Localize(message,true),L"",L"",L"Back"}},context);}
 std::map<std::string,std::string> RuntimeContext(const std::string& id=""){auto json=ReadLightAppSettings(dataRoot,"official.json");std::map<std::string,std::string> values{{"jsonIndent",json.contains("indent")?json.at("indent"):"2"},{"dataRoot",Utf8(dataRoot.wstring())},{"language",preferences.language=="auto"?(PRIMARYLANGID(GetUserDefaultUILanguage())==LANG_CHINESE?"zh-CN":"en"):preferences.language},{"theme",preferences.theme},{"skin",preferences.skin},{"closeReminder",closeReminders.contains(id)&&closeReminders.at(id)?"true":"false"}};
+    if(auto app=LocalManifest(id)){
+        auto item=registeredApps.find(id);
+        values["localWebGrants"]=item==registeredApps.end()?"":localApp::Grants(*app,item->second.grants);
+    }
     if(id=="official.prompt-library")values["closeReminder"]="true";
     if(id==colorpicker::ID){
         auto saved=ReadLightAppSettings(dataRoot,id);
@@ -228,6 +250,7 @@ void RefreshInstalled(const std::string& changed={}){
             auto manifest=ReadPluginManifest(bytes,WindowsHost,state.source,current);
             if(!appData.contains(id)){
                 auto data=ReadLightAppData(dataRoot,id);
+                if(localApp::Offline(manifest)&&!std::filesystem::exists(IoPath(dataRoot/L"business"/Wide(id)/L"preferences.json")))data.closeReminder=true;
                 appData.emplace(id,data);closeReminders.emplace(id,data.closeReminder);
             }
             if(id!="official.screenshot"&&id!="official.pin"&&id!="official.capture-pin")
@@ -511,6 +534,7 @@ void ApplyScheduledHostUpdate(){
 }
 void ToggleLightApp(const std::string& id){
     if(!registeredApps.contains(id)||MarketPending(id))return;
+    if(id==localDetailID)localReceipt.clear();
     Begin([id](Result& result){
         result.app=id;
         result.installationChanged=true;
@@ -557,6 +581,10 @@ void OpenColorPicker(){
     });
 }
 void OpenImported(const std::string& id){
+    if(LocalManifest(id)&&(!registeredApps.contains(id)||!registeredApps.at(id).enabled)){
+        Notice(context.english?L"Enable this light app in its settings first.":L"请先在设置中启用此轻应用。");
+        return;
+    }
     if(id==colorpicker::ID){OpenColorPicker();return;}
     if(id=="official.switch"||id=="official.layout"||id==clipboard::ID||id==inputsource::ID||id==reply::ID){
         importedID=id;ShowWindow(mainWindow,SW_RESTORE);Navigate(ImportedSettings);
@@ -621,10 +649,16 @@ std::wstring ControlText(HWND control){int length=GetWindowTextLengthW(control);
 #include "host_translator.inc"
 void Navigate(int destination){
     if(!LeaveTranslatorEditor()){importedID="official.translator";return;}
+    if(page==LocalPreview&&destination!=LocalPreview)localReview.reset();
     if(page==Discover)marketQuery=query;
     if(destination!=page&&marketCatalog.IsCurrent()&&!MarketActive())marketNotice.clear();
     if(destination==Details)detailScroll=scrollY;
-    if(destination!=page){if(destination==CaptureSettings||destination==PinSettings||destination==CapturePinSettings||destination==ImportedSettings)settingsReturnPage=page==Home?Home:My;scrollY=0;section=0;}
+    if(destination!=page){
+        if(destination==CaptureSettings||destination==PinSettings||destination==CapturePinSettings||destination==ImportedSettings)
+            settingsReturnPage=page==Home?Home:page==LocalDetails&&importedID==localDetailID?LocalDetails:My;
+        scrollY=0;
+        section=0;
+    }
     if(destination==ImportedSettings&&importedID=="official.switch"&&!switchTargetsReady){try{switchTargets=appswitch::ReadTargets(dataRoot);switchTargetsReady=true;if(!previewMode){auto recovered=shortcuts->RecoverFrom([&]()->std::optional<std::map<std::string,WORD>>{return ShortcutKeys(preferences);});if(recovered.commit==HostHotkeyCommit::Unknown)switchTargetsReady=false;else switchRecoveryRequired=false;}}catch(...){switchTargetsReady=false;}}
     if(destination==Details){
         detailOrigin=page;detailQuery=query;
@@ -843,6 +877,7 @@ LRESULT CALLBACK HostProc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
 #endif
                 if(!stoppedUpdate&&!result->app.empty()&&supervisor->Contains(result->app)){auto prompt=supervisor->PrepareRecovery(result->app);if(prompt&&ui::ConfirmRecovery(hwnd,Wide(result->app),context)){Begin([prompt=*prompt](Result& value){value.app=prompt.Id();value.installationChanged=true;supervisor->ConfirmEndAndDisable(prompt);FinishUsage(value.app);value.status=L"已结束并停用轻应用。";});return 0;}}
                 Notice(status.c_str());} }
+            if(result->completed)result->completed();
             // Preserve delivered images and action results before retryable statistics I/O.
             DrainUsage();
             if(stoppedUpdate){ShowUpdateNotice(L"升级已停止，下载包已保留。",L"Update stopped. The download was kept.");ResumeAfterFailedHostUpdate();}
@@ -938,6 +973,7 @@ LRESULT CALLBACK HostProc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
             }
             if(reinterpret_cast<HWND>(lp)==search&&HIWORD(wp)==EN_CHANGE){if(!rendering&&!searchComposing)SetTimer(hwnd,74,180,nullptr);return 0;}
             int id=LOWORD(wp);
+            if(LocalCommand(id,HIWORD(wp),reinterpret_cast<HWND>(lp)))return 0;
             if(HIWORD(wp)==BN_CLICKED&&MarketCommand(id,reinterpret_cast<HWND>(lp)))return 0;
             if(ReplySettingsCommand(id,HIWORD(wp)))return 0;if(TranslatorCommand(id,HIWORD(wp),reinterpret_cast<HWND>(lp)))return 0;
             if(WebToolSettingsCommand(id,HIWORD(wp),reinterpret_cast<HWND>(lp)))return 0;
@@ -1045,7 +1081,7 @@ LRESULT CALLBACK HostProc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
                 return 0;
             }
             if(id>=700&&id<800){auto index=static_cast<size_t>(id-700);if(!busy&&index<importedApps.size())OpenImported(importedApps[index].id);return 0;}
-            if(id>=800&&id<900){auto index=static_cast<size_t>(id-800);if(index<importedApps.size()){importedID=importedApps[index].id;page=ImportedSettings;query.clear();scrollY=0;section=0;RenderPage();}return 0;}
+            if(id>=800&&id<900){auto index=static_cast<size_t>(id-800);if(index<importedApps.size()){auto& app=importedApps[index];if(page==Discover&&localApp::Offline(app))ShowLocalDetails(app.id);else OpenAppSettings(app.id);}return 0;}
             if(id==341){RefreshMarket(true);RefreshMarketView();return 0;}
             if(id==350){ToggleLightApp(importedID);return 0;}
             if(id==351){if(importedID=="official.layout")RunLayout("open");else if(importedID==clipboard::ID)OpenClipboardPanel();else OpenImported(importedID);return 0;}
@@ -1197,7 +1233,7 @@ LRESULT CALLBACK HostProc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
             ShowWindow(hwnd,SW_HIDE);
             return 0;
         }
-        if(msg==WM_DESTROY) {ShutdownMarket();cancelUpdate=true;if(updateJob.valid())updateJob.wait();if(worker.joinable())worker.join();supervisor.reset();
+        if(msg==WM_DESTROY) {localReview.reset();ShutdownMarket();cancelUpdate=true;if(updateJob.valid())updateJob.wait();if(worker.joinable())worker.join();supervisor.reset();
 #ifdef ZBOX_CHANNEL_VALIDATION
             DumpChannelTrace();
 #endif
@@ -1272,7 +1308,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int) {
         {std::ifstream error(updateErrorFile);if(error){std::array<char,4096> message{};error.read(message.data(),message.size());updateFailure=Wide(std::string(message.data(),static_cast<size_t>(error.gcount())));}}
         if(!updateFailure.empty()){std::error_code ec;std::filesystem::remove(updateErrorFile,ec);}
 #ifdef ZBOX_HOST_VALIDATION
-        auto updateFixture=Argument(L"--validation-update-manifest");if(!updateFixture.empty()){std::ifstream input(updateFixture);std::string text((std::istreambuf_iterator<char>(input)),{});vupdates::Release fixture;static_cast<updates::Release&>(fixture)=updates::ParseManifest(text,"99.0.0");availableUpdate=fixture;}
+        auto updateFixture=Argument(L"--validation-update-manifest");if(!updateFixture.empty()){std::ifstream input{std::filesystem::path(updateFixture)};std::string text((std::istreambuf_iterator<char>(input)),{});vupdates::Release fixture;static_cast<updates::Release&>(fixture)=updates::ParseManifest(text,"99.0.0");availableUpdate=fixture;}
         if(validation_updates::Requested()){availableUpdate.emplace();availableUpdate->version="99.0.0";updateInApp=true;}
 #endif
         supervisor=std::make_unique<InstalledNativeSupervisor>(dataRoot,WindowsHost);RefreshInstalled();DrainHistory();LoadMarket();

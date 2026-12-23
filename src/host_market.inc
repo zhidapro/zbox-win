@@ -209,59 +209,12 @@ void UninstallApp(std::string id){
         if(!CloseSession(id)){result.status=L"已保留轻应用";return;}
         result.installationChanged=true;
         PluginInstaller::Uninstall(dataRoot,id);
+        result.completed=[id]{if(page==LocalDetails&&localDetailID==id)Navigate(My);};
         result.status=context.english?L"Uninstalled. Data kept.":L"轻应用已卸载，数据已保留。";
     });
 }
-void ImportMarketFile(){
-    if(busy)return;
-    std::array<wchar_t,32768> file{};
-    OPENFILENAMEW picker{sizeof(picker)};
-    picker.hwndOwner=mainWindow;
-    picker.lpstrFilter=L"ZBox (*.zbox, *.zhplugin)\0*.zbox;*.zhplugin\0\0";
-    picker.lpstrFile=file.data();
-    picker.nMaxFile=static_cast<DWORD>(file.size());
-    picker.Flags=OFN_FILEMUSTEXIST|OFN_PATHMUSTEXIST|OFN_NOCHANGEDIR|OFN_DONTADDTORECENT|OFN_EXPLORER|OFN_ALLOWMULTISELECT;
-    if(!GetOpenFileNameW(&picker))return;
-    std::vector<std::filesystem::path> paths;
-    const auto first=std::filesystem::path(file.data());
-    const auto* next=file.data()+wcslen(file.data())+1;
-    if(!*next)paths.push_back(first);
-    else for(;*next;next+=wcslen(next)+1)paths.push_back(first/next);
-    std::wstring names;
-    for(const auto& path:paths){
-        if(_wcsicmp(path.extension().c_str(),L".zbox")&&_wcsicmp(path.extension().c_str(),L".zhplugin")){
-            Notice(context.english?L"Select .zbox or .zhplugin files.":L"请选择 .zbox 或 .zhplugin 文件。");return;
-        }
-        if(names.size()<130)names+=(names.empty()?L"":L"、")+path.filename().wstring();
-    }
-    if(paths.size()>1)names+=context.english?L" ("+std::to_wstring(paths.size())+L" files)":L"（共 "+std::to_wstring(paths.size())+L" 个文件）";
-    if(!ui::ConfirmReminder(mainWindow,{{L"导入本地轻应用",names,L"本地轻应用可能运行本机程序，请确认来源可信。",L"导入",L"取消"},
-        {L"Import light apps",names,L"Local apps may run native code. Only import from trusted sources.",L"Import",L"Cancel"}},context))return;
-    Begin([paths=std::move(paths)](Result& result){
-        unsigned imported=0;
-        std::wstring failed;
-        for(const auto& path:paths){
-            try{
-                auto package=PreparePluginPackage(path,staging,WindowsHost,PackageSource::LocalImport);
-                const auto& app=package.Manifest();
-                auto old=PluginInstaller::Read(dataRoot,app.id);
-                const bool updating=old&&old->installed;
-                if(updating&&ComparePluginVersions(app.version,old->version)<=0)throw std::runtime_error("version_not_newer");
-                if(updating&&!CloseSession(app.id))throw std::runtime_error("close_denied");
-                // A batch can change multiple registrations, so refresh the full inventory once.
-                result.installationChanged=true;
-                PluginInstaller::Install(package,dataRoot,WindowsHost,updating?InstallIntent::Update:InstallIntent::InstallEnabled);
-                ++imported;
-            }catch(const std::exception& error){
-                if(!failed.empty())failed+=L"\n";
-                failed+=path.filename().wstring()+L" · "+TransferError(error.what());
-            }
-        }
-        result.notice=(context.english?L"Imported ":L"导入成功 ")+std::to_wstring(imported)+L" / "+std::to_wstring(paths.size());
-        if(!failed.empty())result.notice+=L"\n"+failed;
-    });
-}
-
+#include "host_local_import.inc"
+#include "host_local_commands.inc"
 bool MarketCommand(int command,HWND source){
     if(command<30000||command>=35000)return false;
     if(busy)return true;
@@ -275,7 +228,8 @@ bool MarketCommand(int command,HWND source){
         else if(command<34000){
             if(registeredApps.at(id).enabled)OpenImported(id);
             else ToggleLightApp(id);
-        }else OpenAppSettings(id);
+        }else if(LocalManifest(id))ShowLocalDetails(id);
+        else OpenAppSettings(id);
         return true;
     }
     if(command<30500||(command>=30700&&command<30900)){

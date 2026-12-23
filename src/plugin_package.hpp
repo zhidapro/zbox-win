@@ -22,7 +22,8 @@ class PreparedPlugin {
     explicit PreparedPlugin(std::unique_ptr<State> state);
     // Installer-only copy from held handles into a fresh transaction generation.
     // No raw-path adoption/release API; the original remains owned and immutable.
-    void CopyForInstall(const std::filesystem::path&,const HostCompatibility&) const;
+    void CopyForInstall(const std::filesystem::path&,const HostCompatibility&,
+        const std::filesystem::path& previousArchive,const std::string& previousHash) const;
     PackageSource Source() const;
     friend PreparedPlugin PreparePluginPackage(const std::filesystem::path&,const std::filesystem::path&,
         const HostCompatibility&,PackageSource);
@@ -35,6 +36,7 @@ public:
     const PluginManifest& Manifest() const;
     const std::filesystem::path& Root() const;
     const std::string& Sha256() const;
+    std::vector<uint8_t> IconBytes() const;
     // Explicit cleanup reports failure; destructor is best effort only.
     void Discard();
 };

@@ -2,11 +2,19 @@
 #include "plugin_package.hpp"
 #include <functional>
 namespace zbox {
-enum class InstallIntent { Install, Update, AutomaticUpdate, InstallEnabled };
+enum class InstallIntent { Install, Update, AutomaticUpdate, InstallEnabled, Rollback };
 struct InstalledPlugin {
     std::string id,version,sha256;
     PackageSource source=PackageSource::LocalImport;
     bool enabled=false,installed=true;
+    // Only a local offline Web generation can carry grants and a rollback receipt.
+    std::vector<std::string> grants;
+    std::string previousVersion,previousSha256,highestVersion;
+    int64_t dataVersion=0;
+    bool opened=false;
+    // Derived from the verified manifest, not separate persisted authorities.
+    std::string runtime;
+    std::vector<std::string> storageDirectories;
 };
 struct InstallError : std::runtime_error {
     std::string code;
@@ -22,6 +30,7 @@ class InstalledPluginLease {
     struct State;
     std::unique_ptr<State> state_;
     explicit InstalledPluginLease(std::unique_ptr<State>);
+    void MarkOpened() noexcept;
     InstalledPlugin DisableAfterStop(); // Only the owning session may bridge close to state commit.
 public:
     ~InstalledPluginLease();
@@ -36,8 +45,13 @@ public:
 // All readers must use this lock/recovery boundary before consuming current.
 class PluginInstaller {
 public:
+    static std::vector<std::string> OfflineGrants(const PluginManifest& candidate,const InstalledPlugin* previous);
     static InstalledPlugin Install(const PreparedPlugin&,const std::filesystem::path& root,
         const HostCompatibility&,InstallIntent,bool running=false);
+    static PreparedPlugin PrepareRollback(const std::filesystem::path& root,const std::string& id,
+        const std::filesystem::path& staging,const HostCompatibility&);
+    static InstalledPlugin SetGrants(const std::filesystem::path& root,const std::string& id,
+        const std::vector<std::string>& grants);
     static std::optional<InstalledPlugin> Read(const std::filesystem::path& root,const std::string& id);
     using ManifestVisitor=std::function<void(const InstalledPlugin&,const std::string&,const std::filesystem::path&)>;
     static std::optional<InstalledPlugin> Inspect(const std::filesystem::path& root,const std::string& id,const ManifestVisitor&);
