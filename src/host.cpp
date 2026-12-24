@@ -85,7 +85,7 @@ bool validationUsageFixture=false;
 #endif
 constexpr int Home=0,Discover=1,My=2,General=3,CaptureSettings=4,PinSettings=5,About=6,Feedback=7,CapturePinSettings=8,ImportedSettings=9,Statistics=10,Details=11,Welcome=12,LocalPreview=13,LocalDetails=14;
 HWND mainWindow{},search{};
-HFONT font{};
+HFONT font{},searchFont{};
 std::unique_ptr<InstalledNativeSupervisor> supervisor;
 std::filesystem::path dataRoot,staging;
 #ifdef ZBOX_CHANNEL_VALIDATION
@@ -817,7 +817,8 @@ LRESULT CALLBACK HostProc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
         }
         if(msg==WM_DPICHANGED) {
             auto rect=reinterpret_cast<RECT*>(lp); SetWindowPos(hwnd,nullptr,rect->left,rect->top,rect->right-rect->left,rect->bottom-rect->top,SWP_NOZORDER);
-            DeleteObject(font); font=Font(13,false,GetDpiForWindow(hwnd)); Relayout(); return 0;
+            DeleteObject(font); DeleteObject(searchFont);
+            font=Font(type::body,GetDpiForWindow(hwnd)); searchFont=Font(type::subtitle,GetDpiForWindow(hwnd)); Relayout(); return 0;
         }
         if(msg==WorkDone) {
             std::unique_ptr<Result> result(reinterpret_cast<Result*>(lp)); if(worker.joinable()) worker.join(); busy=false;
@@ -1366,7 +1367,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int) {
             localReview->total=1;
         }
 #endif
-        font=Font(13,false,GetDpiForWindow(hwnd));ui::ThemeWindow(hwnd,context);
+        font=Font(type::body,GetDpiForWindow(hwnd));searchFont=Font(type::subtitle,GetDpiForWindow(hwnd));ui::ThemeWindow(hwnd,context);
         shortcuts=std::make_unique<HostHotkeys>(hwnd);bool keys=RegisterShortcuts();
         if(!keys) status=shortcutIssue;
         if(hiddenToTray)pageRefreshPending=true;else RenderPage();
@@ -1383,7 +1384,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int) {
             if(!installedIDs.empty())PostMessageW(hwnd,WM_APP+16,0,0);
             if(!previewMode||marketStore->Local())RefreshMarket();
         }
-        if(!previewMode){CheckHostUpdate(false);SetTimer(hwnd,81,6*60*60*1000,nullptr);}auto result=HostMessageLoop();if(layoutHook)UnhookWinEvent(layoutHook); ui::ClearImages(); DeleteObject(font); return result;
+        if(!previewMode){CheckHostUpdate(false);SetTimer(hwnd,81,6*60*60*1000,nullptr);}auto result=HostMessageLoop();if(layoutHook)UnhookWinEvent(layoutHook); ui::ClearImages(); DeleteObject(font); DeleteObject(searchFont); return result;
     }catch(const FormalRootError& error){ui::ConfirmReminder(nullptr,{{L"启动未完成",L"当前数据目录无法打开，已有数据已保留。",Wide(error.what()),L"",L"退出"},{L"Startup incomplete",L"The current data folder could not be opened. Existing data is kept.",Wide(error.what()),L"",L"Exit"}},{});return 1;}
     catch(const std::exception& error) {ui::ConfirmReminder(nullptr,{{L"启动未完成",L"暂时无法打开 ZBox。",Wide(error.what()),L"",L"退出"},{L"Startup incomplete",L"ZBox could not be opened.",Wide(error.what()),L"",L"Exit"}},{});return 1;}
 }

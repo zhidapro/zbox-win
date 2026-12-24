@@ -74,7 +74,7 @@ if(const auto* local=page==ImportedSettings?LocalManifest(importedID):nullptr){
         const auto detail=(!granted&&key=="settings.read"?SettingsText(L"关闭后应用只能使用默认设置。",L"The app uses defaults when off. "):
                           permission.scope+L" · ")+permission.reason;
         row(permission.title.c_str(),permission.title.c_str(),detail.c_str(),detail.c_str(),118,[&](int x,int top){
-            CopyAt(granted?SettingsText(L"允许",L"Allowed"):SettingsText(L"已关闭",L"Off"),x,top,x+64,32,12,palette.secondary,false,LabelFlags|DT_RIGHT);
+            CopyAt(granted?SettingsText(L"允许",L"Allowed"):SettingsText(L"已关闭",L"Off"),x,top,x+64,32,type::caption,palette.secondary,LabelFlags|DT_RIGHT);
             toggle(localApp::Grant+static_cast<int>(i),granted,permission.title.c_str(),permission.title.c_str())(x+78,top);
         });
     }
@@ -92,7 +92,7 @@ if(const auto* local=page==ImportedSettings?LocalManifest(importedID):nullptr){
         available=bytes!=0;
     }catch(const std::exception&){size=SettingsText(L"无法读取",L"Unavailable");}
     row(L"本机数据",L"Local data",L"卸载后默认保留。删除设置和草稿前请先停用。",L"Kept on uninstall. Disable before deleting settings and drafts.",296,[&](int x,int top){
-        CopyAt(size,x,top,x+84,32,12,palette.secondary,false,LabelFlags|DT_RIGHT);
+        CopyAt(size,x,top,x+84,32,type::caption,palette.secondary,LabelFlags|DT_RIGHT);
         Add(localApp::Export,SettingsText(L"导出备份",L"Backup").c_str(),x+98,top,100,32,BS_OWNERDRAW,settingsPane);
         Add(localApp::Clear,SettingsText(L"删除",L"Delete").c_str(),x+208,top,88,32,BS_OWNERDRAW,settingsPane);
         if(!available)settingUnavailable.insert(localApp::Export);

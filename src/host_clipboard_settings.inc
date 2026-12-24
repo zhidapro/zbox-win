@@ -1,7 +1,7 @@
     if(page==ImportedSettings&&importedID==clipboard::ID){
         auto found=registeredApps.find(importedID);bool installed=found!=registeredApps.end(),enabled=installed&&found->second.enabled;auto values=ReadLightAppSettings(dataRoot,clipboard::ID);
         group(L"基础设置",L"Basic settings",L"管理多剪切板的启用状态与使用方式。",L"Manage Clipboard collection and how it works.");
-        row(L"启用轻应用",L"Enable light app",L"首次打开面板需确认采集。停用立即停止采集，并保留历史。",L"Confirm collection when first opening the panel. Disabling stops collection and keeps history.",138,[&](int x,int top){CopyAt(enabled?SettingsText(L"已启用",L"Enabled"):SettingsText(L"已停用",L"Disabled"),x,top,x+86,32,11,palette.secondary);toggle(350,enabled,L"启用轻应用",L"Enable light app")(x+98,top);});
+        row(L"启用轻应用",L"Enable light app",L"首次打开面板需确认采集。停用立即停止采集，并保留历史。",L"Confirm collection when first opening the panel. Disabling stops collection and keeps history.",138,[&](int x,int top){CopyAt(enabled?SettingsText(L"已启用",L"Enabled"):SettingsText(L"已停用",L"Disabled"),x,top,x+86,32,type::badge,palette.secondary);toggle(350,enabled,L"启用轻应用",L"Enable light app")(x+98,top);});
         sub(L"使用方式",L"Usage");row(L"打开历史面板",L"Open history panel",L"首页进入设置；快捷键打开 / 收起底部面板，双击或回车粘贴。",L"Home opens settings. The shortcut toggles the bottom panel; double-click or Enter pastes.",160,action(351,L"打开",L"Open",enabled));
         row(L"回填原窗口",L"Paste into original window",L"仅尝试一次粘贴，不自动发送。受系统限制或目标无效时，请手动粘贴。",L"Paste is requested once; never auto-send. If the target or Windows restricts input, paste manually.");
         if(installed){sub(L"版本与兼容性",L"Version & compatibility");auto version=Wide(found->second.version)+L" · ZBox ≥ 0.1.0";row(L"轻应用版本",L"App version",version.c_str(),version.c_str(),70,badge(L"原生",L"Native"));}

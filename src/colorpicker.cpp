@@ -155,8 +155,9 @@ void DrawPicker(HDC dc,const Display& display) {
     ui::Box(dc,rect(14,143,20,20),RGBValue(selected),RGBValue(selected),Scale(window,4));
     PickerText(dc,window,Wide(colorpicker::Format(selected,settings)),rect(42,142,180,20),12,palette.ink);
     PickerText(dc,window,Wide(settings.format=="rgb"?colorpicker::Hex(selected):colorpicker::Rgb(selected)),rect(14,165,208,19),11,palette.secondary);
-    PickerText(dc,window,theme.english?L"Click / Enter: copy":L"点击 / Enter 复制",rect(14,185,208,19),11,palette.secondary);
-    PickerText(dc,window,theme.english?L"Arrows: move · Esc: cancel":L"方向键微调 · Esc / 右键取消",rect(14,203,208,17),10,palette.secondary);
+    const auto dpi=GetDpiForWindow(window);
+    Text(dc,theme.english?L"Click / Enter: copy":L"点击 / Enter 复制",rect(14,185,208,18),type::caption,palette.secondary,DT_SINGLELINE|DT_VCENTER|DT_NOPREFIX,dpi);
+    Text(dc,theme.english?L"Arrows: move · Esc: cancel":L"方向键微调 · Esc / 右键取消",rect(14,203,208,18),type::caption,palette.secondary,DT_SINGLELINE|DT_VCENTER|DT_NOPREFIX,dpi);
 }
 LRESULT CALLBACK OverlayProc(HWND hwnd,UINT message,WPARAM wp,LPARAM lp) {
     if(message==WM_NCCREATE){

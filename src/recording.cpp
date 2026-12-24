@@ -89,7 +89,7 @@ void RenderOverlay(Display& display){
         for(int y=r.top;y<r.bottom;++y)std::fill(pixels+size_t(y)*width+r.left,pixels+size_t(y)*width+r.right,color);
     };
     auto scale=[&](int value){return Scale(display.window,value);};
-    auto whiteText=[&](const std::wstring& label,RECT bounds,int size){
+    auto whiteText=[&](const std::wstring& label,RECT bounds,TextStyle style){
         const int textWidth=bounds.right-bounds.left,textHeight=bounds.bottom-bounds.top;
         auto maskDC=CreateCompatibleDC(dc);
         BITMAPINFO maskInfo{};
@@ -100,7 +100,7 @@ void RenderOverlay(Display& display){
         auto mask=static_cast<uint32_t*>(maskBytes);
         std::fill(mask,mask+size_t(textWidth)*textHeight,0u);
         auto oldBitmap=SelectObject(maskDC,maskBitmap);
-        auto font=Font(size,true,GetDpiForWindow(display.window));
+        auto font=Font(style,GetDpiForWindow(display.window));
         auto oldFont=SelectObject(maskDC,font);
         SetBkMode(maskDC,TRANSPARENT);SetTextColor(maskDC,RGB(255,255,255));
         RECT text{0,0,textWidth,textHeight};
@@ -156,7 +156,7 @@ void RenderOverlay(Display& display){
                     }
                 }
                 DeleteObject(rounded);
-                whiteText(std::to_wstring(countdown),badge,60);
+                whiteText(std::to_wstring(countdown),badge,{60,FW_SEMIBOLD});
             }
         }else if(stage==Stage::Recording){
             constexpr int line=1;
@@ -170,14 +170,14 @@ void RenderOverlay(Display& display){
     }
     if(stage==Stage::Selecting&&!chosen&&(selected!=&display||preview)){
         auto hint=Tr(L"单击选取 · 拖动自定义范围 · Esc 取消",L"Click to select · Drag for a custom area · Esc to cancel");
-        auto font=Font(18,true,GetDpiForWindow(display.window));
+        auto font=Font(type::headline,GetDpiForWindow(display.window));
         auto previous=SelectObject(dc,font);
         SIZE size{};GetTextExtentPoint32W(dc,hint.c_str(),static_cast<int>(hint.size()),&size);
         SelectObject(dc,previous);DeleteObject(font);
         int half=std::min(width/2,int(size.cx/2)+scale(12)),bottom=height-scale(26);
         RECT badge{width/2-half,bottom-size.cy-scale(12),width/2+half,bottom};
         rect(badge,0xba000000u);
-        whiteText(hint,badge,18);
+        whiteText(hint,badge,type::headline);
     }
     POINT target{display.bounds.left,display.bounds.top},source{};
     SIZE size{width,height};
@@ -287,7 +287,7 @@ void PanelLayout(){
     auto title=Tr(L"任意录屏",L"Screen recording");
     if(result){
         auto dc=GetDC(panel);
-        auto font=Font(13,false,GetDpiForWindow(panel));
+        auto font=Font(type::detail,GetDpiForWindow(panel));
         auto old=SelectObject(dc,font);
         RECT body{0,0,S(352),0};
         auto text=stage==Stage::Saved?savedFile.filename().wstring():failure;
@@ -336,7 +336,7 @@ void PanelLayout(){
             item.stateMask=LIS_DEFAULTCOLORS;item.state=LIS_DEFAULTCOLORS;
             SendMessageW(link,LM_SETITEM,0,reinterpret_cast<LPARAM>(&item));
         }
-        auto font=Font(13,false,GetDpiForWindow(panel));
+        auto font=Font(type::detail,GetDpiForWindow(panel));
         SendMessageW(link,WM_SETFONT,reinterpret_cast<WPARAM>(font),FALSE);
         if(linkFont)DeleteObject(linkFont);
         linkFont=font;
@@ -602,19 +602,19 @@ LRESULT CALLBACK PanelProc(HWND w,UINT m,WPARAM wp,LPARAM lp){
         if(stage==Stage::Selecting&&selected){
             auto dpi=GetDpiForWindow(selected->window);
             auto size=std::to_wstring(MulDiv(region.right-region.left,96,dpi))+L" × "+std::to_wstring(MulDiv(region.bottom-region.top,96,dpi));
-            Text(dc,size,R(12,12,190,48),12,colors.secondary);
+            Text(dc,size,R(12,12,190,48),type::caption,colors.secondary);
         }else if(stage==Stage::Recording){
             RoundBox(dc,R(12,24,20,32),RGB(224,63,63),RGB(224,63,63),S(4));
-            Text(dc,Elapsed(),R(27,10,206,46),13,colors.ink,false);
+            Text(dc,Elapsed(),R(27,10,206,46),type::control,colors.ink);
         }else if(Floating()){
             auto status=stage==Stage::Starting?Tr(L"正在启动…",L"Starting…"):
                 finalization==Finalization::ExportingGif?Tr(L"正在生成 GIF…",L"Exporting GIF…"):
                 finalization==Finalization::Optimizing?Tr(L"正在优化文件大小…",L"Optimizing file size…"):
                 Tr(L"正在保存…",L"Saving…");
-            Text(dc,status,R(12,0,340,56),13,colors.ink);
+            Text(dc,status,R(12,0,340,56),type::control,colors.ink);
         }else if(stage==Stage::Saved||stage==Stage::Error){
-            Text(dc,stage==Stage::Saved?Tr(L"录屏已保存",L"Recording saved"):Tr(L"录屏失败",L"Recording failed"),R(24,24,376,47),17,colors.ink,true);
-            if(stage==Stage::Error)Text(dc,failure,R(24,55,376,55+resultBodyHeight),13,colors.ink,false,DT_WORDBREAK|DT_NOPREFIX|DT_EDITCONTROL);
+            Text(dc,stage==Stage::Saved?Tr(L"录屏已保存",L"Recording saved"):Tr(L"录屏失败",L"Recording failed"),R(24,24,376,47),type::sectionTitle,colors.ink);
+            if(stage==Stage::Error)Text(dc,failure,R(24,55,376,55+resultBodyHeight),type::detail,colors.secondary,DT_WORDBREAK|DT_NOPREFIX|DT_EDITCONTROL);
         }
         EndPaint(w,&ps);
         return 0;

@@ -660,10 +660,42 @@ int wmain(int argc,wchar_t** argv){
             std::cout<<"PASS home default shortcuts and preservation of saved shortcuts\n";return 0;
         }
         if(argc==3&&std::wstring_view(argv[2])==L"--sidebar-tabs"){
+            const auto dpi=GetDpiForWindow(window);
+            RECT frame{},client{};
+            GetWindowRect(window,&frame);GetClientRect(window,&client);
+            SetWindowPos(window,nullptr,0,0,frame.right-frame.left-client.right+Scale(window,890),
+                         frame.bottom-frame.top-client.bottom+Scale(window,580),SWP_NOMOVE|SWP_NOZORDER);
+            const auto checkLabel=[&](HWND control,TextStyle style,int inset){
+                RECT bounds{};wchar_t text[256]{};
+                Require(GetClientRect(control,&bounds)&&SendMessageW(control,WM_GETTEXT,ARRAYSIZE(text),reinterpret_cast<LPARAM>(text))>0,"localized label present");
+                auto dc=GetDC(window);auto face=Font(style,dpi);auto old=SelectObject(dc,face);
+                SIZE size{};
+                const auto measured=GetTextExtentPoint32W(dc,text,lstrlenW(text),&size);
+                SelectObject(dc,old);DeleteObject(face);ReleaseDC(window,dc);
+                Require(measured&&size.cx<=bounds.right-Scale(window,inset),Utf8(text).c_str());
+                return size.cx;
+            };
+            static_assert(type::headline.size>type::detail.size&&type::detail.size>type::caption.size);
             for(int theme:{1,2})for(int language:{1,2}){
                 Command(window,203);Choose(window,501,theme);Choose(window,502,language);
+                checkLabel(Control(window,204),type::control,26);
+                for(int id=250;id<=253;++id){
+                    Command(window,id);
+                    checkLabel(Control(window,id),type::rowTitle,49);
+                }
+                int homeTextWidth=0;
                 for(int page:{200,201,206,202}){
                     Command(window,page);Ready(window,page);
+                    if(page==200){
+                        RECT tile{};
+                        Require(GetClientRect(Control(window,23),&tile),"first Home tile at minimum width");
+                        // The narrow English card reserves 154 DIP for text. Chinese reserves 140.
+                        homeTextWidth=std::min<int>(tile.right-Scale(window,46),Scale(window,language==2?154:140));
+                    }
+                    if(page==201)for(const auto& app:Catalog){
+                        const auto width=checkLabel(Control(window,CatalogControl(app.id)),type::headline,68);
+                        Require(width<=homeTextWidth,app.id);
+                    }
                     RECT previous{};int columns=0;
                     for(int id:{200,201,206,202}){
                         RECT current{};GetWindowRect(Control(window,id),&current);
@@ -675,7 +707,7 @@ int wmain(int argc,wchar_t** argv){
                 }
             }
             Command(window,299);Require(WaitForSingleObject(host->process.get(),10000)==WAIT_OBJECT_0,"navigation fixture exits");
-            std::cout<<"PASS top navigation in light and dark, Chinese and English\n";return 0;
+            std::cout<<"PASS navigation, selected settings groups and Home/Discover names at minimum width, light/dark, Chinese/English, DPI "<<dpi<<"\n";return 0;
         }
         if(argc==3&&std::wstring_view(argv[2])==L"--habit-foreground"){
             constexpr int habitTile=18;

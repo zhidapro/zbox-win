@@ -232,7 +232,7 @@ struct App {
     std::wstring WrapDetail(const std::wstring& detail) const {
         if (detail.empty()) return {};
         auto dc = GetDC(window);
-        auto font = Font(11, false, GetDpiForWindow(window));
+        auto font = Font(type::caption, GetDpiForWindow(window));
         auto old = SelectObject(dc, font);
         std::wstring wrapped;
         for (size_t start = 0; start < detail.size();) {
@@ -530,27 +530,20 @@ struct App {
         Fill(dc, paint.rcPaint, colors.surface);
         if (paint.rcPaint.top < S(Header)) titleBar.Paint(dc);
         auto center = DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX;
-        auto draw = [&](const std::wstring& text, int x, int y, int w, int h, int size, COLORREF color, UINT flags, bool bold = false) {
-            const auto face = Font(size, bold, GetDpiForWindow(window));
-            const auto prior = SelectObject(dc, face);
-            auto bounds = R(x, y, w, h);
-            SetBkMode(dc, TRANSPARENT); SetTextColor(dc, color);
-            DrawTextW(dc, text.c_str(), -1, &bounds, flags);
-            SelectObject(dc, prior); DeleteObject(face);
-        };
+        const auto dpi = GetDpiForWindow(window);
         TimerText(dc, width, colors);
         auto subtitle = stage == Stage::Paused ? Tr(L"已暂停 · 继续后录入同一文件", L"Paused · Resume into the same file") :
             Active() ? Tr(L"音频仅保存在本机", L"Audio stays on this PC") :
                        Tr(L"选择声音来源，开始一段录音", L"Choose a source and start recording");
-        draw(subtitle, 28, Header + 130, inner, 38, 12, colors.secondary, center);
+        Text(dc, subtitle, R(28, Header + 130, inner, 38), type::caption, colors.secondary, center, dpi);
         Fill(dc, R(28, Header + 194, inner, 1), colors.line);
         for (int i = 0; i < 64; ++i) {
             auto height = std::max(3, int(levels[size_t(i)] * 48));
             Shape(dc, R(28 + i * inner / 64, Header + 194 - height / 2, 3, height), colors.accent, S(2));
         }
-        draw(L"−60 dB", 28, Header + 228, 50, 16, 9, colors.secondary, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
-        draw(L"0 dB", width - 66, Header + 228, 30, 16, 9, colors.secondary, DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
-        draw(Tr(L"声音来源", L"AUDIO SOURCE"), 28, Header + 254, inner, 20, 11, colors.secondary, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+        Text(dc, L"−60 dB", R(28, Header + 228, 60, 18), type::caption, colors.secondary, DT_LEFT | DT_VCENTER | DT_SINGLELINE, dpi);
+        Text(dc, L"0 dB", R(width - 78, Header + 228, 50, 18), type::caption, colors.secondary, DT_RIGHT | DT_VCENTER | DT_SINGLELINE, dpi);
+        Text(dc, Tr(L"声音来源", L"AUDIO SOURCE"), R(28, Header + 254, inner, 20), type::tableHeader, colors.secondary, DT_LEFT | DT_VCENTER | DT_SINGLELINE, dpi);
         std::wstring device;
         if (source == "system") device = Tr(L"电脑内部声音", L"System audio");
         else {
@@ -558,11 +551,11 @@ struct App {
                 microphoneName.empty() ? Tr(L"麦克风未连接", L"Microphone disconnected") : microphoneName;
             if (source == "both") device += Tr(L" + 电脑内部声音", L" + system audio");
         }
-        draw(device, 28, Header + 314, inner, 30, 11, colors.secondary, center);
+        Text(dc, device, R(28, Header + 314, inner, 34), type::caption, colors.secondary, center, dpi);
         for (int i = 0; i < 3; ++i) {
             wchar_t label[96]{};
             GetWindowTextW(Control(Start + i), label, ARRAYSIZE(label));
-            draw(label, width / 2 + (i - 1) * 110 - 53, Header + 412, 106, 25, 11, colors.secondary, center);
+            Text(dc, label, R(width / 2 + (i - 1) * 110 - 53, Header + 412, 106, 25), type::caption, colors.secondary, center, dpi);
         }
         auto r = paint.rcPaint;
         BitBlt(screen, r.left, r.top, r.right - r.left, r.bottom - r.top, dc, r.left, r.top, SRCCOPY);
@@ -605,12 +598,7 @@ struct App {
             RoundBox(dc, bounds, fill, fill, S(6));
             wchar_t label[128]{};
             GetWindowTextW(item.hwndItem, label, ARRAYSIZE(label));
-            auto font = Font(13, id != Retry, GetDpiForWindow(window));
-            auto old = SelectObject(dc, font);
-            auto r = bounds;
-            SetBkMode(dc, TRANSPARENT); SetTextColor(dc, ink);
-            DrawTextW(dc, label, -1, &r, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
-            SelectObject(dc, old); DeleteObject(font);
+            Text(dc, label, bounds, type::control, ink, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX, GetDpiForWindow(window));
         }
     }
     LRESULT Message(UINT message, WPARAM wp, LPARAM lp) {

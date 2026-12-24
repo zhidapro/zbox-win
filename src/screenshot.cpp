@@ -76,7 +76,7 @@ HWND overlay{},editor{};
 WNDPROC editorProc{};
 int editingMark=-1;
 RECT liveStepTextBounds{};
-HFONT uiFont{},editorFont{};
+HFONT uiFont{},captionFont{},badgeFont{},editorFont{};
 Message request;
 Image screen,base,composed,draftBacking;
 RECT draftBounds{};
@@ -146,7 +146,7 @@ LRESULT CALLBACK CapturePinFeedbackProc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) 
         Fill(dc,rect,ui::DialogBorder(context));
         InflateRect(&rect,-1,-1);
         Fill(dc,rect,ui::Colors(context).accent);
-        Text(dc,context.english?L"Screenshot pinned":L"已生成贴图",rect,13,ui::PrimaryInk(context),true,DT_CENTER|DT_VCENTER|DT_SINGLELINE);
+        Text(dc,context.english?L"Screenshot pinned":L"已生成贴图",rect,type::control,ui::PrimaryInk(context),DT_CENTER|DT_VCENTER|DT_SINGLELINE);
         EndPaint(hwnd,&ps);return 0;}
     case WM_TIMER:DestroyWindow(hwnd);return 0;
     case WM_NCDESTROY:if(capturePinFeedback==hwnd)capturePinFeedback=nullptr;break;
@@ -735,7 +735,17 @@ void DrawCapturePixels(HDC dc,const Image& image,RECT destination,RECT dirty){
 LRESULT CALLBACK OverlayProc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
     try {
         switch(msg) {
-        case WM_CREATE: SetWindowLongPtrW(hwnd,GWL_EXSTYLE,GetWindowLongPtrW(hwnd,GWL_EXSTYLE)|WS_EX_COMPOSITED);SetWindowLongPtrW(hwnd,GWL_STYLE,GetWindowLongPtrW(hwnd,GWL_STYLE)|WS_CLIPCHILDREN);overlay=hwnd; ImmAssociateContext(hwnd,nullptr); uiFont=Font(13,false,GetDpiForWindow(hwnd)); LayoutControls(); return 0;
+        case WM_CREATE: {
+            SetWindowLongPtrW(hwnd,GWL_EXSTYLE,GetWindowLongPtrW(hwnd,GWL_EXSTYLE)|WS_EX_COMPOSITED);
+            SetWindowLongPtrW(hwnd,GWL_STYLE,GetWindowLongPtrW(hwnd,GWL_STYLE)|WS_CLIPCHILDREN);
+            overlay=hwnd;ImmAssociateContext(hwnd,nullptr);
+            const auto dpi=GetDpiForWindow(hwnd);
+            uiFont=Font(type::control,dpi);
+            captionFont=Font(type::caption,dpi);
+            badgeFont=Font(type::badge,dpi);
+            LayoutControls();
+            return 0;
+        }
         case WM_ERASEBKGND: return 1;
         case WM_MEASUREITEM:{auto item=reinterpret_cast<MEASUREITEMSTRUCT*>(lp);if(item->CtlType==ODT_COMBOBOX){item->itemHeight=Scale(hwnd,24);return TRUE;}break;}
         case WM_DRAWITEM: DrawControl(*reinterpret_cast<DRAWITEMSTRUCT*>(lp)); return TRUE;
@@ -815,11 +825,8 @@ LRESULT CALLBACK OverlayProc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
                     if(!IsRectEmpty(&propertyBar))ui::Box(buffer,propertyBar,colors.surface,colors.line,Scale(hwnd,9));
                 }
                 if(hintVisible||capturePin){
-                    auto rect=hintBar;
-                    ui::Box(buffer,rect,HintSurface,HintSurface,Scale(hwnd,7));
-                    rect.left+=Scale(hwnd,10);
-                    rect.right-=Scale(hwnd,capturePin?10:34);
-                    Text(buffer,CaptureHint(),rect,11,RGB(255,255,255),false,DT_CENTER|DT_VCENTER|DT_SINGLELINE|DT_END_ELLIPSIS);
+                    ui::Box(buffer,hintBar,HintSurface,HintSurface,Scale(hwnd,7));
+                    Text(buffer,CaptureHint(),HintTextBounds(hintBar),type::caption,RGB(255,255,255),HintTextFlags,GetDpiForWindow(hwnd));
                 }
             }
             DrawCaptureBadge(buffer,client);
@@ -931,6 +938,7 @@ LRESULT CALLBACK OverlayProc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
                 colors.ink=style.color;
                 if(!EditingStep()&&style.textStyle==1)colors.surface=style.effectColor;
             }
+            if(msg==WM_CTLCOLORSTATIC&&GetDlgCtrlID(reinterpret_cast<HWND>(lp))>=300)colors.ink=colors.secondary;
             SetTextColor(dc,colors.ink);SetBkColor(dc,colors.surface);SetDCBrushColor(dc,colors.surface);
             return reinterpret_cast<LRESULT>(GetStockObject(DC_BRUSH));
         }
@@ -998,7 +1006,7 @@ LRESULT CALLBACK OverlayProc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
         case WM_KEYUP:if(wp==VK_SHIFT&&(draft||markHandle>=0)){SendMessageW(hwnd,WM_MOUSEMOVE,MK_LBUTTON,MAKELPARAM(rawLast.x,rawLast.y));return 0;}break;
         case WM_KEYDOWN:
             if(wp==VK_SHIFT&&(draft||markHandle>=0)){SendMessageW(hwnd,WM_MOUSEMOVE,MK_LBUTTON|MK_SHIFT,MAKELPARAM(rawLast.x,rawLast.y));return 0;}
-            if((wp=='R'||wp=='H')&&!capturePin&&!editor&&GetKeyState(VK_CONTROL)>=0&&GetKeyState(VK_MENU)>=0&&GetKeyState(VK_LWIN)>=0&&GetKeyState(VK_RWIN)>=0){auto value=SampleColor(wp=='H');if(!value.empty()){if(!CopyColorValue(hwnd,value))throw std::runtime_error("Clipboard unavailable");colorFeedback=(context.english?L"Color copied  ":L"颜色已复制  ")+value;SetTimer(hwnd,2,2000,nullptr);InvalidateRect(hwnd,nullptr,FALSE);UpdateWindow(hwnd);}return 0;}
+            if((wp=='R'||wp=='H')&&!capturePin&&!editor&&GetKeyState(VK_CONTROL)>=0&&GetKeyState(VK_MENU)>=0&&GetKeyState(VK_LWIN)>=0&&GetKeyState(VK_RWIN)>=0){auto value=SampleColor(wp=='H');if(!value.empty()){if(!CopyColorValue(hwnd,value))throw std::runtime_error("Clipboard unavailable");colorFeedback=value;SetTimer(hwnd,2,2000,nullptr);InvalidateRect(hwnd,nullptr,FALSE);UpdateWindow(hwnd);}return 0;}
             if(wp==VK_DELETE)SendMessageW(hwnd,WM_COMMAND,123,0);
             if(wp=='O'&&!capturePin&&!editor&&!dragging&&GetKeyState(VK_MENU)>=0&&GetKeyState(VK_LWIN)>=0&&GetKeyState(VK_RWIN)>=0){OpenResults();return 0;}
             if(wp=='9')ChooseTool(Highlight);
@@ -1021,7 +1029,8 @@ LRESULT CALLBACK OverlayProc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
         case WM_DESTROY:
             ClearCompositionWindow();CloseResults();StopScroll();
             if(endpoint&&!usageID.empty()){try{endpoint->Usage(usageID,false);}catch(...){}usageID.clear();}
-            overlay=nullptr;editor=nullptr;editingMark=-1;if(editorFont){DeleteObject(editorFont);editorFont=nullptr;}controls.clear();propertyControls.clear();tooltip=nullptr;draft.reset();selectedMark=-1;if(uiFont){DeleteObject(uiFont);uiFont=nullptr;}screen={};base={};composed={};effectPreview={};draftBacking={};draftBounds={};composePending=draftPreview=false;labelBacking={};labelBackingBounds={};annotations.clear();
+            for(auto font:{&uiFont,&captionFont,&badgeFont})if(*font)DeleteObject(std::exchange(*font,nullptr));
+            overlay=nullptr;editor=nullptr;editingMark=-1;if(editorFont){DeleteObject(editorFont);editorFont=nullptr;}controls.clear();propertyControls.clear();tooltip=nullptr;draft.reset();selectedMark=-1;screen={};base={};composed={};effectPreview={};draftBacking={};draftBounds={};composePending=draftPreview=false;labelBacking={};labelBackingBounds={};annotations.clear();
             if(!stopping){RestoreCapturePins();if(!capturePins.empty())SetForegroundWindow(capturePins.back());}
             if(!endpoint)PostQuitMessage(0);return 0;
         }
@@ -1117,7 +1126,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int) {
         if(request.mode==static_cast<uint32_t>(CaptureMode::Monitor)) {auto area=MonitorRect(currentMonitor);OffsetRect(&area,-monitorRect.left,-monitorRect.top);SelectArea(area);}
         windowMode=request.mode==static_cast<uint32_t>(CaptureMode::Window);
         PositionControls();
-        ShowWindow(hwnd,SW_SHOW); SetForegroundWindow(hwnd); auto exit=MessageLoop(); ui::ClearImages(); DeleteObject(uiFont); return exit;
+        ShowWindow(hwnd,SW_SHOW); SetForegroundWindow(hwnd); auto exit=MessageLoop(); ui::ClearImages(); return exit;
     } catch(const std::exception& error) {
         if(channel) { try { channel.Send(Failure(request.request,error)); } catch(...) {} }
         else ui::ConfirmReminder(nullptr,{{L"截图未能启动",Wide(error.what()),L"",L"",L"返回"},{L"Capture could not start",Wide(error.what()),L"",L"",L"Back"}},context);return 1;

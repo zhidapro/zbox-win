@@ -43,7 +43,6 @@ void DrawSurfaceButton(HWND window,const Surface& surface,const DRAWITEMSTRUCT& 
     GetWindowTextW(item.hwndItem,label.data(),int(label.size()));
     label.resize(wcslen(label.c_str()));
     if(appearance.iconOnly)label.clear();
-    int textSize=look==ButtonLook::Template||look==ButtonLook::Filter?11:look==ButtonLook::Date?12:13;
     RECT text=bounds;
     if(look==ButtonLook::Template){
         const int iconSize=Scale(window,32),x=(bounds.left+bounds.right-iconSize)/2,y=bounds.top+Scale(window,8);
@@ -58,7 +57,7 @@ void DrawSurfaceButton(HWND window,const Surface& surface,const DRAWITEMSTRUCT& 
         text.left=x+iconSize+Scale(window,4);
     }else if(appearance.icon){
         const int iconSize=Scale(window,16),gap=label.empty()?0:Scale(window,6);
-        const int labelWidth=std::min<int>(MeasureText(window,label,textSize).cx+Scale(window,2),bounds.right-bounds.left-iconSize-gap-Scale(window,8));
+        const int labelWidth=std::min<int>(MeasureText(window,label,appearance.style).cx+Scale(window,2),bounds.right-bounds.left-iconSize-gap-Scale(window,8));
         const int x=(bounds.left+bounds.right-iconSize-gap-std::max(0,labelWidth))/2;
         const int y=(bounds.top+bounds.bottom-iconSize)/2;
         ui::Icon(item.hDC,appearance.icon,{x,y,x+iconSize,y+iconSize},false,false,ink);
@@ -78,7 +77,7 @@ void DrawSurfaceButton(HWND window,const Surface& surface,const DRAWITEMSTRUCT& 
         }
     }
     const UINT alignment=look==ButtonLook::Filter?DT_LEFT:DT_CENTER;
-    Text(item.hDC,label,text,textSize,ink,false,alignment|DT_VCENTER|DT_SINGLELINE|DT_END_ELLIPSIS|DT_NOPREFIX);
+    Text(item.hDC,label,text,appearance.style,ink,alignment|DT_VCENTER|DT_SINGLELINE|DT_END_ELLIPSIS|DT_NOPREFIX,GetDpiForWindow(window));
 }
 
 void PaintDarkComboArrow(HWND window){auto palette=ui::Colors(context);
@@ -94,9 +93,9 @@ LRESULT CALLBACK ThemeChromeProc(HWND window,UINT msg,WPARAM wp,LPARAM lp,UINT_P
 }
 
 std::wstring Tr(const wchar_t* zh,const wchar_t* en){return context.english?en:zh;}
-SIZE MeasureText(HWND window,const std::wstring& label,int size,bool bold,int wrapWidth){
+SIZE MeasureText(HWND window,const std::wstring& label,TextStyle style,int wrapWidth){
     auto dc=GetDC(window);
-    auto font=Font(size,bold,GetDpiForWindow(window));
+    auto font=Font(style,GetDpiForWindow(window));
     auto previous=SelectObject(dc,font);
     RECT rect{0,0,Scale(window,wrapWidth),0};
     DrawTextW(dc,label.c_str(),static_cast<int>(label.size()),&rect,DT_CALCRECT|DT_NOPREFIX|(wrapWidth?DT_WORDBREAK:DT_SINGLELINE));
@@ -111,9 +110,9 @@ COLORREF Mix(COLORREF base,COLORREF tint,int percent){
 }
 bool Confirm(HWND owner,const wchar_t* tz,const wchar_t* te,const wchar_t* bz,const wchar_t* be,const wchar_t* az,const wchar_t* ae){return ui::ConfirmReminder(owner,{{tz,bz,L"",az,L"保留并返回"},{te,be,L"",ae,L"Keep and return"}},context);}
 void ErrorMessage(HWND owner,const std::exception& e){auto text=Wide(e.what());auto split=text.find(L" / ");auto zh=split==text.npos?text:text.substr(0,split),en=split==text.npos?text:text.substr(split+3);ui::ConfirmReminder(owner,{{L"无法完成操作",zh,L"",L"",L"返回"},{L"Cannot complete action",en,L"",L"",L"Back"}},context);}
-Surface::Surface(){}Surface::~Surface(){if(window&&IsWindow(window))DestroyWindow(window);if(font)DeleteObject(font);if(brush)DeleteObject(brush);}
+Surface::Surface(){}Surface::~Surface(){if(window&&IsWindow(window))DestroyWindow(window);if(font)DeleteObject(font);if(readingFont)DeleteObject(readingFont);if(brush)DeleteObject(brush);}
 RECT Surface::R(RECT r)const{return {Scale(window,r.left),Scale(window,r.top+topInset),Scale(window,r.right),Scale(window,r.bottom+topInset)};}
-void Surface::Label(std::wstring t,int x,int y,int w,int h,int size,bool bold,COLORREF color,UINT flags){draw.push_back({{x,y,x+w,y+h},std::move(t),size,color,bold,flags});}
+void Surface::Label(std::wstring t,int x,int y,int w,int h,TextStyle style,COLORREF color,UINT flags){draw.push_back({{x,y,x+w,y+h},std::move(t),style,color,flags});}
 void Surface::Card(int x,int y,int w,int h){Draw d;d.rect={x,y,x+w,y+h};d.card=true;draw.push_back(d);}
 void Surface::Block(int x,int y,int w,int h,COLORREF fill,int radius){Draw d;d.rect={x,y,x+w,y+h};d.card=true;d.fill=fill;d.radius=radius;draw.push_back(d);}
 void Surface::Glyph(const std::string& name,int x,int y,int size){Draw d;d.rect={x,y,x+size,y+size};d.glyph=name;draw.push_back(d);}
@@ -127,8 +126,9 @@ HWND Surface::Edit(int id,const std::string& value,int x,int y,int w,int h,bool 
         Scale(window,w-20-leading),Scale(window,fieldHeight),ControlParent(fieldTop),reinterpret_cast<HMENU>(INT_PTR(id)),GetModuleHandleW(nullptr),nullptr);
     if(multi)ui::ThemeNativeScrollControl(handle,context);
     SendMessageW(handle,EM_SETLIMITTEXT,limit,0);
-    SendMessageW(handle,WM_SETFONT,reinterpret_cast<WPARAM>(font),TRUE);
-    controls[id]={handle,{x+10+leading,fieldTop,x+w-10,fieldTop+fieldHeight}};
+    const bool reading=!multi&&window!=mainWindow;
+    SendMessageW(handle,WM_SETFONT,reinterpret_cast<WPARAM>(reading?readingFont:font),TRUE);
+    controls[id]={.window=handle,.rect={x+10+leading,fieldTop,x+w-10,fieldTop+fieldHeight},.reading=reading};
     return handle;
 }
 HWND Surface::Choice(int id,const std::vector<std::wstring>& options,int selected,int x,int y,int w,int h){auto handle=CreateWindowExW(0,L"COMBOBOX",L"",WS_CHILD|WS_VISIBLE|WS_TABSTOP|CBS_DROPDOWNLIST|CBS_OWNERDRAWFIXED|CBS_HASSTRINGS|WS_VSCROLL,Scale(window,x),Scale(window,y),Scale(window,w),Scale(window,320),ControlParent(y),reinterpret_cast<HMENU>(INT_PTR(id)),GetModuleHandleW(nullptr),nullptr);SetWindowSubclass(handle,ThemeChromeProc,2,0);ui::ThemeNativeScrollControl(handle,context);SendMessageW(handle,CB_SETITEMHEIGHT,static_cast<WPARAM>(-1),Scale(window,h-6));SendMessageW(handle,CB_SETITEMHEIGHT,0,Scale(window,28));for(auto&t:options)SendMessageW(handle,CB_ADDSTRING,0,reinterpret_cast<LPARAM>(t.c_str()));SendMessageW(handle,CB_SETCURSEL,selected,0);SendMessageW(handle,WM_SETFONT,reinterpret_cast<WPARAM>(font),TRUE);controls[id]={handle,{x,y,x+w,y+h}};return handle;}
@@ -230,11 +230,13 @@ void Surface::Theme(){
     if(brush)DeleteObject(brush);
     brush=CreateSolidBrush(p.surface);
     if(font)DeleteObject(font);
-    font=Font(13,false,GetDpiForWindow(window));
+    if(readingFont)DeleteObject(readingFont);
+    font=Font(type::body,GetDpiForWindow(window));
+    readingFont=Font(type::reading,GetDpiForWindow(window));
     ui::ThemeWindow(window,context);
     if(contentScroll)ui::ThemeScrollBar(contentScroll,plain?p.surface:p.canvas,p.secondary);
     for(auto&[id,c]:controls){
-        SendMessageW(c.window,WM_SETFONT,reinterpret_cast<WPARAM>(font),TRUE);
+        SendMessageW(c.window,WM_SETFONT,reinterpret_cast<WPARAM>(c.reading?readingFont:font),TRUE);
         if(GetWindowLongPtrW(c.window,GWL_STYLE)&WS_VSCROLL)ui::ThemeNativeScrollControl(c.window,context);
         else SetWindowTheme(c.window,dark?L"DarkMode_Explorer":L"Explorer",nullptr);
         if(!c.zh.empty())SetWindowTextW(c.window,Tr(c.zh.c_str(),c.en.c_str()).c_str());
@@ -254,7 +256,7 @@ void Surface::PaintItems(HDC dc,bool fixed){
             if(d.fill!=CLR_INVALID&&!d.radius)Fill(dc,r,d.fill);
             else ui::Box(dc,r,d.fill==CLR_INVALID?p.surface:d.fill,d.fill==CLR_INVALID?p.line:d.fill,Scale(window,d.radius?d.radius:12));
         }else if(!d.glyph.empty())DrawHabitGlyph(dc,window,d.glyph,r);
-        else Text(dc,d.text,r,d.size,d.color==CLR_INVALID?p.ink:d.color,d.bold,d.flags|DT_NOPREFIX);
+        else Text(dc,d.text,r,d.style,d.color==CLR_INVALID?p.ink:d.color,d.flags|DT_NOPREFIX,GetDpiForWindow(window));
     }
 }
 
@@ -304,7 +306,7 @@ void Surface::Paint(HDC dc){
         Fill(dc,{0,r.top,client.right,r.top+1},p.line);
         if(!footerError.empty())Text(dc,footerError,
             {Scale(window,24),r.top+Scale(window,10),client.right-Scale(window,24),r.top+Scale(window,44)},
-            11,dark?RGB(255,160,160):RGB(170,40,55),false,DT_WORDBREAK);
+            type::caption,dark?RGB(255,160,160):RGB(170,40,55),DT_WORDBREAK);
     }
 }
 
@@ -335,7 +337,7 @@ LRESULT CALLBACK SurfaceProc(HWND w,UINT m,WPARAM wp,LPARAM lp){auto s=reinterpr
     }
     s->ScrollTo(value,false);
     return 0;
-}if(m==WM_CTLCOLOREDIT||m==WM_CTLCOLORLISTBOX||m==WM_CTLCOLORSTATIC){auto p=ui::Colors(context);SetTextColor(reinterpret_cast<HDC>(wp),p.ink);SetBkColor(reinterpret_cast<HDC>(wp),p.surface);return reinterpret_cast<LRESULT>(s->brush);}if(m==WM_DRAWITEM){auto d=reinterpret_cast<DRAWITEMSTRUCT*>(lp);if(d->CtlType==ODT_COMBOBOX){auto p=ui::Colors(context);Fill(d->hDC,d->rcItem,d->itemState&ODS_SELECTED?p.soft:p.surface);if(d->itemID!=static_cast<UINT>(-1)){auto n=SendMessageW(d->hwndItem,CB_GETLBTEXTLEN,d->itemID,0);if(n>=0&&n<1024){std::wstring label(size_t(n)+1,L'\0');SendMessageW(d->hwndItem,CB_GETLBTEXT,d->itemID,reinterpret_cast<LPARAM>(label.data()));label.resize(size_t(n));auto r=d->rcItem;r.left+=Scale(w,6);Text(d->hDC,label,r,13,p.ink,false,DT_LEFT|DT_VCENTER|DT_SINGLELINE|DT_NOPREFIX);}}return TRUE;}if(ui::DrawMenu(w,*d,context))return TRUE;DrawSurfaceButton(w,*s,*d);return TRUE;}if(m==WM_MEASUREITEM&&reinterpret_cast<MEASUREITEMSTRUCT*>(lp)->CtlType==ODT_COMBOBOX){reinterpret_cast<MEASUREITEMSTRUCT*>(lp)->itemHeight=Scale(w,28);return TRUE;}if(m==WM_MEASUREITEM&&ui::MeasureMenu(w,*reinterpret_cast<MEASUREITEMSTRUCT*>(lp)))return TRUE;}catch(const std::exception&e){ErrorMessage(w,e);}return DefWindowProcW(w,m,wp,lp);}
+}if(m==WM_CTLCOLOREDIT||m==WM_CTLCOLORLISTBOX||m==WM_CTLCOLORSTATIC){auto p=ui::Colors(context);SetTextColor(reinterpret_cast<HDC>(wp),p.ink);SetBkColor(reinterpret_cast<HDC>(wp),p.surface);return reinterpret_cast<LRESULT>(s->brush);}if(m==WM_DRAWITEM){auto d=reinterpret_cast<DRAWITEMSTRUCT*>(lp);if(d->CtlType==ODT_COMBOBOX){auto p=ui::Colors(context);Fill(d->hDC,d->rcItem,d->itemState&ODS_SELECTED?p.soft:p.surface);if(d->itemID!=static_cast<UINT>(-1)){auto n=SendMessageW(d->hwndItem,CB_GETLBTEXTLEN,d->itemID,0);if(n>=0&&n<1024){std::wstring label(size_t(n)+1,L'\0');SendMessageW(d->hwndItem,CB_GETLBTEXT,d->itemID,reinterpret_cast<LPARAM>(label.data()));label.resize(size_t(n));auto r=d->rcItem;r.left+=Scale(w,6);Text(d->hDC,label,r,(d->itemState&ODS_COMBOBOXEDIT)?type::reading:type::body,p.ink,DT_LEFT|DT_VCENTER|DT_SINGLELINE|DT_END_ELLIPSIS|DT_NOPREFIX,GetDpiForWindow(w));}}return TRUE;}if(ui::DrawMenu(w,*d,context))return TRUE;DrawSurfaceButton(w,*s,*d);return TRUE;}if(m==WM_MEASUREITEM&&reinterpret_cast<MEASUREITEMSTRUCT*>(lp)->CtlType==ODT_COMBOBOX){reinterpret_cast<MEASUREITEMSTRUCT*>(lp)->itemHeight=Scale(w,28);return TRUE;}if(m==WM_MEASUREITEM&&ui::MeasureMenu(w,*reinterpret_cast<MEASUREITEMSTRUCT*>(lp)))return TRUE;}catch(const std::exception&e){ErrorMessage(w,e);}return DefWindowProcW(w,m,wp,lp);}
 LRESULT CALLBACK ViewportProc(HWND window,UINT msg,WPARAM wp,LPARAM lp){
     if(msg==WM_NCCREATE){
         auto surface=reinterpret_cast<CREATESTRUCTW*>(lp)->lpCreateParams;

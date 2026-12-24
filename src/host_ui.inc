@@ -10,6 +10,9 @@ constexpr int PageInset=32,PageFooterHeight=59,HomeHeadingTop=84,HomeHeadingHeig
 constexpr int HomeColumns=4,HomeColumnGap=8,HomeRowGap=10,HomeCardHeight=68,HomeSuggestionHeight=51;
 constexpr UINT LabelFlags=DT_SINGLELINE|DT_VCENTER|DT_END_ELLIPSIS;
 int welcomeCategory=-1,installedFilter=0;
+int SettingsNavWidth(){return context.english?224:164;}
+int SettingsPaneLeft(){return PageInset+SettingsNavWidth()+25;}
+int SettingsBackWidth(){return context.english?148:122;}
 int HeaderHeight(){return page==Welcome?44:66;}
 int NavWidth(){return context.english?105:86;}
 int NavGap(int width){return std::clamp((width-424-NavWidth()*4)/3,2,18);}
@@ -56,7 +59,7 @@ unsigned incompletePagePaints=0;
 #endif
 int renderedPage=-1;std::string renderedImportedID;SIZE renderedClient{};
 HostBackdrop hostBackdrop;
-struct Copy { std::wstring text; RECT rect; int size; COLORREF color; bool bold; UINT flags; };
+struct Copy { std::wstring text; RECT rect; TextStyle style; COLORREF color; UINT flags; };
 struct Surface { RECT rect; COLORREF fill; bool divider=false; int radius=10; };
 std::set<int> settingUnavailable;
 HWND recordingShortcut{},cancelledShortcutClick{};WORD recordingOriginal{};
@@ -256,7 +259,7 @@ bool ShortcutUnavailable(const std::string& id){
 }
 struct HomeKey {
     std::wstring label,help;
-    bool unavailable=false;
+    bool unavailable=false,configured=false;
 };
 HomeKey HomeShortcut(const std::string& id){
     const bool en=context.english;
@@ -279,15 +282,13 @@ HomeKey HomeShortcut(const std::string& id){
         (en?L"Open light app":L"打开轻应用窗口");
     auto help=title+L" · "+action;
     if(unavailable)help+=en?L" (unavailable, edit in App shortcuts)":L"（当前不可用，请到应用快捷键中修改）";
-    return {title,help,unavailable};
+    return {title,help,unavailable,true};
 }
 std::wstring AppCaption(const std::string& id,bool welcome=false);
 
 RECT R(int left,int top,int right,int bottom) { return {Scale(mainWindow,left),Scale(mainWindow,top),Scale(mainWindow,right),Scale(mainWindow,bottom)}; }
-void T(HDC dc,const std::wstring& text,RECT rect,int size=14,COLORREF color=palette.ink,bool bold=false,UINT flags=DT_LEFT|DT_VCENTER|DT_SINGLELINE) {
-    auto face=Font(size,bold,GetDpiForWindow(mainWindow)); auto old=SelectObject(dc,face);
-    SetTextColor(dc,color); SetBkMode(dc,TRANSPARENT); auto physical=R(rect.left,rect.top,rect.right,rect.bottom);
-    auto translated=HostLabel(text,context.english);DrawTextW(dc,translated.c_str(),static_cast<int>(translated.size()),&physical,flags|DT_NOPREFIX); SelectObject(dc,old); DeleteObject(face);
+void T(HDC dc,const std::wstring& text,RECT rect,TextStyle style,COLORREF color=palette.ink,UINT flags=DT_LEFT|DT_VCENTER|DT_SINGLELINE) {
+    Text(dc,HostLabel(text,context.english),R(rect.left,rect.top,rect.right,rect.bottom),style,color,flags|DT_NOPREFIX,GetDpiForWindow(mainWindow));
 }
 void Box(HDC dc,RECT r,COLORREF fill=palette.surface,COLORREF border=palette.line,int radius=10) { ui::Box(dc,R(r.left,r.top,r.right,r.bottom),fill,border,Scale(mainWindow,radius)); }
 void Glyph(HDC dc,const wchar_t* name,int x,int y,int size=20,bool blue=false,bool white=false) { ui::Icon(dc,name,R(x,y,x+size,y+size),blue,white,white?ui::White:blue?palette.accent:palette.secondary); }
@@ -375,7 +376,7 @@ void ToggleWechatPopover(){
     SetFocus(wechatPopover);
 }
 void Rule(HDC dc,int x,int y,int right) { Fill(dc,R(x,y,right,y+1),palette.line); }
-void CopyAt(const std::wstring& text,int x,int y,int right,int height=24,int size=14,COLORREF color=palette.ink,bool bold=false,UINT flags=DT_LEFT|DT_VCENTER|DT_SINGLELINE) { copies.push_back({text,{x,y,right,y+height},size,color,bold,flags}); }
+void CopyAt(const std::wstring& text,int x,int y,int right,int height,TextStyle style,COLORREF color=palette.ink,UINT flags=DT_LEFT|DT_VCENTER|DT_SINGLELINE) { copies.push_back({text,{x,y,right,y+height},style,color,flags}); }
 std::wstring CatalogSummary(const CatalogApp& app){return ui::Localize(context.english?app.englishSummary:app.summary,context.english);}
 void Card(int x,int y,int right,int bottom,COLORREF color=palette.surface) { surfaces.push_back({{x,y,right,bottom},color}); }
 LRESULT CALLBACK SettingsSearchCueProc(HWND edit,UINT msg,WPARAM wp,LPARAM lp,UINT_PTR id,DWORD_PTR){
@@ -389,7 +390,7 @@ LRESULT CALLBACK SettingsSearchCueProc(HWND edit,UINT msg,WPARAM wp,LPARAM lp,UI
             GetClientRect(edit,&bounds);
             Fill(dc,bounds,palette.surface);
             const auto saved=SaveDC(dc);
-            SelectObject(dc,font);
+            SelectObject(dc,searchFont);
             SetBkMode(dc,TRANSPARENT);
             SetTextColor(dc,palette.secondary);
             DrawTextW(dc,hint,-1,&bounds,DT_LEFT|DT_VCENTER|DT_SINGLELINE|DT_END_ELLIPSIS|DT_NOPREFIX);
@@ -459,10 +460,10 @@ LRESULT CALLBACK HoverProc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp,UINT_PTR,DWORD
             if(controlID>=2000&&controlID<2256){
                 int width=MulDiv(rect.right,96,GetDpiForWindow(hwnd));
                 if(key){std::vector<std::wstring> parts;size_t start=0;while(start<value.size()){auto end=value.find(L'+',start);parts.push_back(value.substr(start,end==value.npos?end:end-start));if(end==value.npos)break;start=end+1;}
-                    int x=8;for(const auto& part:parts){int cap=part==L"Ctrl"?30:part==L"Shift"?34:part==L"Alt"?26:std::min(42,14+static_cast<int>(part.size())*6);Box(dc,{x,5,x+cap,27},palette.canvas,palette.line,4);T(dc,part,{x,5,x+cap,27},10,palette.ink,false,DT_CENTER|DT_VCENTER|DT_SINGLELINE);x+=cap+4;}}
-                else{rect.left+=Scale(hwnd,8);rect.right-=Scale(hwnd,28);Text(dc,value,rect,12,palette.secondary,false,DT_CENTER|DT_VCENTER|DT_SINGLELINE|DT_NOPREFIX);}
+                    int x=8;for(const auto& part:parts){int cap=part==L"Ctrl"?30:part==L"Shift"?34:part==L"Alt"?26:std::min(42,14+static_cast<int>(part.size())*6);Box(dc,{x,5,x+cap,27},palette.canvas,palette.line,4);T(dc,part,{x,5,x+cap,27},type::badge,palette.ink,DT_CENTER|DT_VCENTER|DT_SINGLELINE);x+=cap+4;}}
+                else{rect.left+=Scale(hwnd,8);rect.right-=Scale(hwnd,28);Text(dc,value,rect,type::caption,palette.secondary,DT_CENTER|DT_VCENTER|DT_SINGLELINE|DT_NOPREFIX);}
                 Glyph(dc,L"edit",width-24,8,16);
-            }else{rect.left+=Scale(hwnd,10);rect.right-=Scale(hwnd,10);Text(dc,value,rect,13,key?palette.ink:palette.secondary,false,DT_CENTER|DT_VCENTER|DT_SINGLELINE|DT_NOPREFIX);}EndPaint(hwnd,&ps);return 0;}
+            }else{rect.left+=Scale(hwnd,10);rect.right-=Scale(hwnd,10);Text(dc,value,rect,key?type::body:type::caption,key?palette.ink:palette.secondary,DT_CENTER|DT_VCENTER|DT_SINGLELINE|DT_NOPREFIX);}EndPaint(hwnd,&ps);return 0;}
         if(msg==WM_GETDLGCODE&&(wp==VK_ESCAPE||wp==VK_DELETE||wp==VK_RETURN))return DLGC_WANTALLKEYS;
         if(msg==WM_LBUTTONDOWN){SetFocus(hwnd);BeginShortcutRecording(hwnd);return 0;}
         if(msg==WM_SETFOCUS){if(!rendering)EnsureVisible(hwnd);auto result=DefSubclassProc(hwnd,msg,wp,lp);BeginShortcutRecording(hwnd);CenterShortcutCaret(hwnd);return result;}
@@ -811,7 +812,7 @@ LRESULT CALLBACK SettingsProc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
         if(page==LocalPreview||page==LocalDetails)PaintLocalIcon(buffer);
         for(const auto& glyph:settingsGlyphs)Glyph(buffer,glyph.name,glyph.x,glyph.y,glyph.size,true);
         for(const auto& icon:settingsAppIcons)DrawIconEx(buffer,Scale(hwnd,icon.x),Scale(hwnd,icon.y),icon.icon,Scale(hwnd,28),Scale(hwnd,28),0,nullptr,DI_NORMAL);
-        for(auto& copy:copies) T(buffer,copy.text,copy.rect,copy.size,copy.color,copy.bold,copy.flags);
+        for(auto& copy:copies) T(buffer,copy.text,copy.rect,copy.style,copy.color,copy.flags);
         SetViewportOrgEx(buffer,0,0,nullptr); BitBlt(dc,0,0,rect.right,rect.bottom,buffer,0,0,SRCCOPY);
         SelectObject(buffer,old); DeleteObject(bitmap); DeleteDC(buffer); EndPaint(hwnd,&ps); return 0;
     }
@@ -947,24 +948,24 @@ void RenderPage() {
     } else if(page==Statistics) {
         BuildStatistics(height);
     } else {
-        Add(204,settingsReturnPage==LocalDetails&&page==ImportedSettings?SettingsText(L"返回详情",L"Back to details").c_str():settingsReturnPage==Home&&page!=General?L"返回首页":L"返回我的",PageInset,25,122,32);
-        paneWidth=contentRight-221;paneHeight=std::max(1,height-100);
-        settingsPane=CreateWindowExW(WS_EX_CONTROLPARENT,L"ZboxSettingsPane",L"设置内容",WS_CHILD|WS_VISIBLE|WS_CLIPCHILDREN,Scale(mainWindow,221),Scale(mainWindow,HeaderHeight()+84),Scale(mainWindow,paneWidth),Scale(mainWindow,paneHeight),mainWindow,nullptr,GetModuleHandleW(nullptr),nullptr);
+        Add(204,settingsReturnPage==LocalDetails&&page==ImportedSettings?SettingsText(L"返回详情",L"Back to details").c_str():settingsReturnPage==Home&&page!=General?L"返回首页":L"返回我的",PageInset,25,SettingsBackWidth(),32);
+        paneWidth=contentRight-SettingsPaneLeft();paneHeight=std::max(1,height-100);
+        settingsPane=CreateWindowExW(WS_EX_CONTROLPARENT,L"ZboxSettingsPane",L"设置内容",WS_CHILD|WS_VISIBLE|WS_CLIPCHILDREN,Scale(mainWindow,SettingsPaneLeft()),Scale(mainWindow,HeaderHeight()+84),Scale(mainWindow,paneWidth),Scale(mainWindow,paneHeight),mainWindow,nullptr,GetModuleHandleW(nullptr),nullptr);
         Check(settingsPane!=nullptr,"Settings scroll pane");
         paneWidth=HostScrollBodyWidth(settingsPane);
         SettingsContent();
         if(settingsHeight>paneHeight)settingsScrollBar=CreateHostScrollBar(settingsPane);
-        for(size_t i=0;i<sectionNames.size();++i)Add(250+static_cast<int>(i),sectionNames[i].c_str(),PageInset,84+static_cast<int>(i)*50,164,44);
+        for(size_t i=0;i<sectionNames.size();++i)Add(250+static_cast<int>(i),sectionNames[i].c_str(),PageInset,84+static_cast<int>(i)*50,SettingsNavWidth(),44);
         auto active=std::find(sectionNames.begin(),sectionNames.end(),previousSection);
         ScrollSettings(scrollY,active==sectionNames.end()?-1:static_cast<int>(active-sectionNames.begin()));
     }
     if(HasPageSearch()) {
         const bool settingsHeader=page!=Discover&&page!=Home&&page!=My;
         const int sx=SearchRight()-SearchWidth(),sy=SearchTop(),inset=32;
-        auto dc=GetDC(mainWindow);auto oldFont=SelectObject(dc,font);TEXTMETRICW metrics{};GetTextMetricsW(dc,&metrics);SelectObject(dc,oldFont);ReleaseDC(mainWindow,dc);
+        auto dc=GetDC(mainWindow);auto oldFont=SelectObject(dc,searchFont);TEXTMETRICW metrics{};GetTextMetricsW(dc,&metrics);SelectObject(dc,oldFont);ReleaseDC(mainWindow,dc);
         int editHeight=metrics.tmHeight;
         search=CreateWindowExW(0,L"EDIT",query.c_str(),WS_CHILD|WS_VISIBLE|WS_TABSTOP|ES_AUTOHSCROLL,Scale(mainWindow,sx+inset),Scale(mainWindow,sy+HeaderHeight())+(Scale(mainWindow,SearchHeight())-editHeight)/2,Scale(mainWindow,SearchWidth()-(query.empty()?44:76)),editHeight,mainWindow,nullptr,GetModuleHandleW(nullptr),nullptr);
-        ImmAssociateContextEx(search,nullptr,IACE_DEFAULT); SendMessageW(search,WM_SETFONT,reinterpret_cast<WPARAM>(font),TRUE);
+        ImmAssociateContextEx(search,nullptr,IACE_DEFAULT); SendMessageW(search,WM_SETFONT,reinterpret_cast<WPARAM>(searchFont),TRUE);
         auto hint=page==My?SettingsText(L"搜索轻应用、来源和权限",L"Search apps and permissions"):
             ui::Localize(settingsHeader?L"搜索本页设置":L"搜索轻应用",context.english);
         SendMessageW(search,EM_SETCUEBANNER,TRUE,reinterpret_cast<LPARAM>(hint.c_str()));
@@ -1022,7 +1023,7 @@ void DrawControl(const DRAWITEMSTRUCT& item) {
 #ifdef ZBOX_HOST_VALIDATION
     if(rendering&&item.CtlType==ODT_BUTTON)++incompletePagePaints;
 #endif
-    if(item.CtlType==ODT_COMBOBOX){Fill(item.hDC,item.rcItem,item.itemState&ODS_SELECTED?palette.soft:palette.surface);if(item.itemID!=static_cast<UINT>(-1)){wchar_t label[256]{};auto length=SendMessageW(item.hwndItem,CB_GETLBTEXTLEN,item.itemID,0);if(length>=0&&length<256){SendMessageW(item.hwndItem,CB_GETLBTEXT,item.itemID,reinterpret_cast<LPARAM>(label));auto rect=item.rcItem;rect.left+=Scale(mainWindow,6);Text(item.hDC,label,rect,13,palette.ink);}}return;}
+    if(item.CtlType==ODT_COMBOBOX){Fill(item.hDC,item.rcItem,item.itemState&ODS_SELECTED?palette.soft:palette.surface);if(item.itemID!=static_cast<UINT>(-1)){wchar_t label[256]{};auto length=SendMessageW(item.hwndItem,CB_GETLBTEXTLEN,item.itemID,0);if(length>=0&&length<256){SendMessageW(item.hwndItem,CB_GETLBTEXT,item.itemID,reinterpret_cast<LPARAM>(label));auto rect=item.rcItem;rect.left+=Scale(mainWindow,6);Text(item.hDC,label,rect,type::body,palette.ink);}}return;}
     if(item.CtlID==347&&captureSettingsPreview.width){Fill(item.hDC,item.rcItem,palette.surface);auto r=item.rcItem;double scale=std::min(double(r.right-r.left)/captureSettingsPreview.width,double(r.bottom-r.top)/captureSettingsPreview.height);int w=static_cast<int>(captureSettingsPreview.width*scale),h=static_cast<int>(captureSettingsPreview.height*scale);DrawImage(item.hDC,captureSettingsPreview,{(r.right-w)/2,(r.bottom-h)/2,(r.right+w)/2,(r.bottom+h)/2});return;}
     auto dc=item.hDC; int id=static_cast<int>(item.CtlID); auto dpi=GetDpiForWindow(mainWindow);
     int w=MulDiv(item.rcItem.right,96,dpi),h=MulDiv(item.rcItem.bottom,96,dpi);
@@ -1038,20 +1039,21 @@ void DrawControl(const DRAWITEMSTRUCT& item) {
         auto fill=ui::ButtonFill(item,color,palette.ink);
         Box(dc,bounds,fill,fill,radius);
     };
-    if(page==Statistics&&id>=800&&id<=805){bool current=id-800==usageRange;buttonBox({0,0,w,h},current?palette.soft:hover?palette.canvas:palette.surface,7);T(dc,label,{3,0,w-3,h},12,current?palette.accent:palette.secondary,current,DT_CENTER|DT_VCENTER|DT_SINGLELINE);
+    if(page==Statistics&&id>=800&&id<=805){bool current=id-800==usageRange;buttonBox({0,0,w,h},current?palette.soft:hover?palette.canvas:palette.surface,7);T(dc,label,{3,0,w-3,h},type::control,current?palette.accent:palette.secondary,DT_CENTER|DT_VCENTER|DT_SINGLELINE);
     } else if(nav) {
         const auto ink=active?CatalogColors().link:hover?palette.ink:palette.secondary;
         if((hover||down)&&!active)buttonBox({0,0,w,h},palette.canvas,7);
         const auto glyph=id==200?L"home":id==201?L"compass":id==206?L"chart":L"user";
-        const int x=std::max(2,(w-25-static_cast<int>(CatalogLabel(label,14).cx))/2);
+        const auto navStyle=active?type::headline:TextStyle{type::headline.size,FW_NORMAL};
+        const int x=std::max(2,(w-25-static_cast<int>(CatalogLabel(label,navStyle).cx))/2);
         ui::Icon(dc,glyph,R(x,(h-18)/2,x+18,(h+18)/2),false,false,ink);
-        T(dc,label,{x+25,0,w,h},14,ink,active,LabelFlags);
+        T(dc,label,{x+25,0,w,h},navStyle,ink,LabelFlags);
         if(active)Box(dc,{x,h-3,w-x,h},palette.accent,palette.accent,2);
     } else if(id==FollowWechatButton){
         if(down||((item.itemState&ODS_FOCUS)&&!(item.itemState&ODS_NOFOCUSRECT)))buttonBox({0,0,w,h},palette.soft,6);
         const int iconY=(h-FooterIconSize)/2;
         ui::Icon(dc,L"wechat",R(0,iconY,FooterIconSize,iconY+FooterIconSize),false,false,palette.secondary);
-        T(dc,label,{FooterIconSize+FooterLinkGap,0,w-6,h},12,palette.secondary);
+        T(dc,label,{FooterIconSize+FooterLinkGap,0,w-6,h},type::caption,palette.secondary);
     } else if(id==GiteeRepositoryButton||id==GitHubRepositoryButton){
         if(hover||down)buttonBox({0,0,w,h},CatalogCanvas(),7);
         const bool gitee=id==GiteeRepositoryButton,dark=ui::IsDark(context);
@@ -1077,26 +1079,27 @@ void DrawControl(const DRAWITEMSTRUCT& item) {
         const bool on=toggle->second;
         Fill(dc,item.rcItem,palette.surface);
         ui::Switch(dc,R(0,(h-23)/2,w,(h+23)/2),on,IsWindowEnabled(item.hwndItem),palette.accent,palette.line,on?ui::PrimaryInk(context):ui::White);
-    } else if(id>=12000&&id<13256){buttonBox({0,0,w,h},hover?palette.soft:palette.surface,6);Glyph(dc,id<13000?L"edit":L"trash",6,(h-14)/2,14);T(dc,label,{23,0,w-3,h},12,palette.ink,false,DT_CENTER|DT_VCENTER|DT_SINGLELINE);
+    } else if(id>=12000&&id<13256){buttonBox({0,0,w,h},hover?palette.soft:palette.surface,6);Glyph(dc,id<13000?L"edit":L"trash",6,(h-14)/2,14);T(dc,label,{23,0,w-3,h},type::badge,palette.ink,DT_CENTER|DT_VCENTER|DT_SINGLELINE);
     } else if(IsShortcutClear(id)){Fill(dc,item.rcItem,palette.surface);if(hover&&IsWindowEnabled(item.hwndItem))buttonBox({0,0,w,h},palette.soft,6);Glyph(dc,L"close",(w-14)/2,(h-14)/2,14);
     } else if(id>=250&&id<=255) {
         bool chosen=id==250+section; if(chosen||hover) buttonBox({0,0,w,h},palette.soft,6);
-        auto [glyph,tint]=SettingsCategoryIcon(label);if(glyph)ui::Image(dc,std::wstring(L"settings-group-")+glyph,R(12,(h-18)/2,30,(h+18)/2),tint);int left=glyph?37:12;int labelHeight=SettingsTextHeight(label,w-left-12,13,chosen);T(dc,label,{left,(h-labelHeight)/2,w-12,(h+labelHeight)/2},13,chosen?palette.accent:palette.secondary,chosen,DT_WORDBREAK);
+        auto [glyph,tint]=SettingsCategoryIcon(label);if(glyph)ui::Image(dc,std::wstring(L"settings-group-")+glyph,R(12,(h-18)/2,30,(h+18)/2),tint);
+        T(dc,label,{glyph?37:12,0,w-12,h},chosen?type::rowTitle:type::subtitle,chosen?palette.accent:palette.secondary,LabelFlags);
     } else if(id==204||id==240) {
         if(id==240){Glyph(dc,L"close",(w-14)/2,(h-14)/2,14);return;}Glyph(dc,id==204?L"back":L"plus",0,(h-18)/2,18,true);
-        T(dc,label,{id==240?0:26,0,w,h},13,palette.accent,true);
+        T(dc,label,{id==240?0:26,0,w,h},type::control,palette.accent);
     } else if(id==292&&page==Details) {
         const bool primary=!CatalogAppEnabled(Catalog[detailIndex]);
         const auto fill=primary?(down?CatalogColors().pressed:palette.accent):
             (hover||down?CatalogCanvas():palette.surface);
         buttonBox({0,0,w,h},fill,7);
         // The host briefly disables input during a toggle; keep the action's text color until its label changes.
-        CatalogLabel(label,13,dc,{0,0,w,h},primary?ui::PrimaryInk(context):palette.ink);
+        CatalogLabel(label,type::control,dc,{0,0,w,h},primary?ui::PrimaryInk(context):palette.ink);
         return;
     } else {
         bool enabled=IsWindowEnabled(item.hwndItem);bool primary=enabled&&(id==ReplyNew||id==ColorPickerStart||id==26000||id==311||id==314||id==321||id==331||id==281||id==360||id==592||id==24003); bool danger=id==324;
         buttonBox({0,0,w,h},primary?palette.accent:hover?palette.soft:palette.canvas,7);
-        T(dc,label,{6,0,w-6,h},12,primary?ui::PrimaryInk(context):!enabled?palette.secondary:danger?RGB(189,59,69):palette.ink,primary,DT_CENTER|DT_VCENTER|DT_SINGLELINE);
+        T(dc,label,{6,0,w-6,h},type::control,primary?ui::PrimaryInk(context):!enabled?palette.secondary:danger?RGB(189,59,69):palette.ink,DT_CENTER|DT_VCENTER|DT_SINGLELINE);
     }
 }
 void Paint(HWND hwnd) {
@@ -1104,31 +1107,32 @@ void Paint(HWND hwnd) {
     const int width=MulDiv(rect.right,96,GetDpiForWindow(hwnd)),height=MulDiv(rect.bottom,96,GetDpiForWindow(hwnd))-HeaderHeight();
     auto buffer=CreateCompatibleDC(dc);auto bitmap=CreateCompatibleBitmap(dc,std::max(1L,rect.right),std::max(1L,rect.bottom));auto old=SelectObject(buffer,bitmap);
     hostBackdrop.Draw(buffer,hwnd,hwnd,context);
-    if(page==Welcome)T(buffer,L"ZBox",{0,0,width,44},12,palette.secondary,false,LabelFlags|DT_CENTER);
+    if(page==Welcome)T(buffer,L"ZBox",{0,0,width,44},type::caption,palette.secondary,LabelFlags|DT_CENTER);
     else{
         BrandIcon(buffer,PageInset,17,32);
-        T(buffer,L"ZBox",{PageInset+38,0,PageInset+104,66},21,palette.ink,true);
+        T(buffer,L"ZBox",{PageInset+38,0,PageInset+104,66},type::windowTitle,palette.ink);
     }
     Rule(buffer,0,HeaderHeight()-1,width);
     SetViewportOrgEx(buffer,0,Scale(hwnd,HeaderHeight()),nullptr);
     if(page==Welcome)PaintWelcome(buffer,width,height);
     else if(page==Home||page==Discover||page==My)PaintMarketPage(buffer,height);
     else if(page==LocalPreview||page==LocalDetails)PaintLocalPage(buffer,height);
-    else if(page==Statistics)T(buffer,SettingsText(L"使用统计",L"Statistics"),{PageInset,24,PageInset+125,60},24,palette.ink,true);
+    else if(page==Statistics)T(buffer,SettingsText(L"使用统计",L"Statistics"),{PageInset,24,PageInset+125,60},type::pageTitle,palette.ink);
     else if(page==General||page==CaptureSettings||page==PinSettings||page==CapturePinSettings||page==ImportedSettings){
         auto title=page==ImportedSettings?UsageName(importedID)+SettingsText(L"设置",L" settings"):
             page==CaptureSettings?SettingsText(L"屏幕截图设置",L"Screenshot settings"):
             page==PinSettings?SettingsText(L"贴图展示设置",L"Pinned image settings"):
             page==CapturePinSettings?SettingsText(L"截屏贴图设置",L"Capture and pin settings"):
             SettingsText(L"通用设置",L"General settings");
-        T(buffer,title,{170,22,SearchRight()-SearchWidth()-12,60},24,palette.ink,true,LabelFlags);
-        Fill(buffer,R(207,84,208,height-16),palette.line);
+        T(buffer,title,{PageInset+SettingsBackWidth()+16,22,SearchRight()-SearchWidth()-12,60},type::pageTitle,palette.ink,LabelFlags);
+        const int divider=SettingsPaneLeft()-14;
+        Fill(buffer,R(divider,84,divider+1,height-16),palette.line);
     }
     if(page==About){
         const int center=width/2;
         BrandIcon(buffer,center-28,23,56);
-        T(buffer,L"ZBox",{PageInset,86,contentRight,126},30,palette.ink,true,LabelFlags|DT_CENTER);
-        T(buffer,SettingsText(L"把常用工具，放进一个轻巧的盒子里。",L"Your everyday tools in one lightweight box."),{PageInset,132,contentRight,157},14,palette.secondary,false,LabelFlags|DT_CENTER);
+        T(buffer,L"ZBox",{PageInset,86,contentRight,126},type::display,palette.ink,LabelFlags|DT_CENTER);
+        T(buffer,SettingsText(L"把常用工具，放进一个轻巧的盒子里。",L"Your everyday tools in one lightweight box."),{PageInset,132,contentRight,157},type::detail,palette.secondary,LabelFlags|DT_CENTER);
         const auto& artwork=WechatImages();
         if(artwork.code.width&&height>445){
             const int size=std::min(180,height-362),y=288;
@@ -1136,11 +1140,11 @@ void Paint(HWND hwnd) {
             DrawImage(buffer,artwork.search,R(center-46,y+size/8,center-46+size*22/14,y+size*7/8));
         }
         Rule(buffer,PageInset,height-68,contentRight);
-        T(buffer,L"ZBox "+Wide(WindowsHost.version),{center-267,height-51,center-129,height-19},12,palette.secondary);
-        T(buffer,SettingsText(L"开源",L"Source"),{center+62,height-51,center+112,height-19},12,palette.secondary);
+        T(buffer,L"ZBox "+Wide(WindowsHost.version),{center-267,height-51,center-129,height-19},type::caption,palette.secondary);
+        T(buffer,SettingsText(L"开源",L"Source"),{center+62,height-51,center+112,height-19},type::caption,palette.secondary);
     }
     if(page==Feedback) {
-        int end=std::min(contentRight,1046);Box(buffer,{246,174,end,620});T(buffer,L"一起让 ZBox 更好用",{272,188,end-26,216},18,palette.ink,true);T(buffer,L"反馈类型",{272,220,end-26,244},13);T(buffer,L"问题描述 · 必填",{272,276,end-26,302},13);Box(buffer,{266,302,end-20,464},palette.surface,palette.line,7);T(buffer,L"联系方式 · 选填",{272,470,end-26,496},13);Box(buffer,{266,500,end-20,542},palette.surface,palette.line,7);T(buffer,L"反馈渠道尚未接入，草稿仅保存到本机。",{272,560,end-190,606},12,palette.secondary,false,DT_WORDBREAK);
+        int end=std::min(contentRight,1046);Box(buffer,{246,174,end,620});T(buffer,L"一起让 ZBox 更好用",{272,188,end-26,216},type::sectionTitle,palette.ink);T(buffer,L"反馈类型",{272,220,end-26,244},type::rowTitle);T(buffer,L"问题描述 · 必填",{272,276,end-26,302},type::rowTitle);Box(buffer,{266,302,end-20,464},palette.surface,palette.line,7);T(buffer,L"联系方式 · 选填",{272,470,end-26,496},type::rowTitle);Box(buffer,{266,500,end-20,542},palette.surface,palette.line,7);T(buffer,L"反馈渠道尚未接入，草稿仅保存到本机。",{272,560,end-190,606},type::caption,palette.secondary,DT_WORDBREAK);
     }
     if(HasPageSearch()) {
         int sy=SearchTop(),sx=SearchRight()-SearchWidth();

@@ -137,7 +137,7 @@ void DrawCaptureBadge(HDC dc,RECT client){
     const auto p=capturePin?nullptr:CapturePixel(hoverPoint);
     const std::array<std::wstring,4> parts{size,p?SampleColor(false):L"",p?SampleColor(true):L"",L"R/H"};
     const int pad=Scale(overlay,10),gap=Scale(overlay,12),swatch=Scale(overlay,16),height=Scale(overlay,30);
-    auto font=Font(12,false,GetDpiForWindow(overlay));
+    auto font=Font(type::caption,GetDpiForWindow(overlay));
     auto old=SelectObject(dc,font);
     std::array<SIZE,4> widths{};
     for(size_t i=0;i<parts.size();++i)GetTextExtentPoint32W(dc,parts[i].c_str(),static_cast<int>(parts[i].size()),&widths[i]);
@@ -215,22 +215,29 @@ void DrawMagnifier(HDC dc,RECT client){
     }
     const auto coordinates=std::to_wstring(pixel.x)+L", "+std::to_wstring(pixel.y)+L" px";
     const RECT label{x+margin,y+Scale(overlay,174),x+width-margin,y+height-Scale(overlay,4)};
-    Text(dc,L"8×",label,10,colors.ink);
-    Text(dc,coordinates,label,10,colors.ink,false,DT_RIGHT|DT_VCENTER|DT_SINGLELINE);
+    Text(dc,L"8×",label,type::caption,colors.ink,DT_LEFT|DT_VCENTER|DT_SINGLELINE,GetDpiForWindow(overlay));
+    Text(dc,coordinates,label,type::caption,colors.ink,DT_RIGHT|DT_VCENTER|DT_SINGLELINE,GetDpiForWindow(overlay));
 }
 void DrawColorFeedback(HDC dc,RECT client){
     if(colorFeedback.empty())return;
     const auto area=hasSelection?selection:client;
-    auto font=Font(13,false,GetDpiForWindow(overlay));
-    auto old=SelectObject(dc,font);
-    SIZE size{};
-    GetTextExtentPoint32W(dc,colorFeedback.c_str(),static_cast<int>(colorFeedback.size()),&size);
+    const auto dpi=GetDpiForWindow(overlay);
+    const auto title=context.english?L"Color copied":L"颜色已复制";
+    auto old=SelectObject(dc,uiFont);
+    SIZE heading{},value{};
+    GetTextExtentPoint32W(dc,title,lstrlenW(title),&heading);
+    auto font=Font(type::detail,dpi);
+    SelectObject(dc,font);
+    GetTextExtentPoint32W(dc,colorFeedback.c_str(),static_cast<int>(colorFeedback.size()),&value);
     SelectObject(dc,old);DeleteObject(font);
-    const int w=std::min<int>(size.cx+Scale(overlay,28),client.right),h=Scale(overlay,32);
+    const int pad=Scale(overlay,14),gap=Scale(overlay,8);
+    const int w=std::min<int>(heading.cx+gap+value.cx+2*pad,client.right),h=std::max(heading.cy,value.cy)+Scale(overlay,20);
     const int x=std::clamp<int>((area.left+area.right-w)/2,0,client.right-w);
     const int y=std::clamp<int>((area.top+area.bottom-h)/2,0,std::max<int>(0,client.bottom-h));
     const RECT box{x,y,x+w,y+h};
     auto colors=ui::Colors(context);
     ui::Box(dc,box,colors.surface,colors.line,Scale(overlay,8));
-    Text(dc,colorFeedback,box,13,colors.ink,false,DT_CENTER|DT_VCENTER|DT_SINGLELINE);
+    const int split=x+pad+heading.cx;
+    Text(dc,title,{x+pad,y,split,y+h},type::control,colors.ink,DT_LEFT|DT_VCENTER|DT_SINGLELINE,dpi);
+    Text(dc,colorFeedback,{split+gap,y,x+w-pad,y+h},type::detail,colors.secondary,DT_LEFT|DT_VCENTER|DT_SINGLELINE,dpi);
 }

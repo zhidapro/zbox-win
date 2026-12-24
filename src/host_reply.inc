@@ -61,18 +61,19 @@ LRESULT DrawReplyList(NMLVCUSTOMDRAW& draw){
     content.left+=Scale(mainWindow,9);
     content.right=bounds.left+ListView_GetColumnWidth(replyList,0)-Scale(mainWindow,6);
     const auto mid=(bounds.top+bounds.bottom)/2;
-    Text(dc,phrase.title,{content.left,content.top+Scale(mainWindow,3),content.right,mid+Scale(mainWindow,3)},13,palette.ink,true,flags);
-    Text(dc,phrase.text.substr(0,phrase.text.find_first_of(L"\r\n")),{content.left,mid+Scale(mainWindow,1),content.right,content.bottom-Scale(mainWindow,2)},11,palette.secondary,false,flags);
+    const auto dpi=GetDpiForWindow(mainWindow);
+    Text(dc,phrase.title,{content.left,content.top+Scale(mainWindow,3),content.right,mid+Scale(mainWindow,3)},type::rowTitle,palette.ink,flags,dpi);
+    Text(dc,phrase.text.substr(0,phrase.text.find_first_of(L"\r\n")),{content.left,mid+Scale(mainWindow,1),content.right,content.bottom-Scale(mainWindow,2)},type::caption,palette.secondary,flags,dpi);
     const wchar_t* actions[]={ReplyText(L"复制",L"Copy"),ReplyText(L"编辑",L"Edit"),L"⋯"};
     int left=bounds.left+ListView_GetColumnWidth(replyList,0);
     for(int index=1;index<=4;++index){
         const int right=left+ListView_GetColumnWidth(replyList,index);
         if(index==1){
-            Text(dc,reply::GroupName(replyLibrary,phrase.group),{left+Scale(mainWindow,3),bounds.top,right-Scale(mainWindow,5),bounds.bottom},11,palette.secondary,false,flags);
+            Text(dc,reply::GroupName(replyLibrary,phrase.group),{left+Scale(mainWindow,3),bounds.top,right-Scale(mainWindow,5),bounds.bottom},type::caption,palette.secondary,flags,dpi);
         }else{
             const RECT button{left+Scale(mainWindow,3),mid-Scale(mainWindow,13),right-Scale(mainWindow,3),mid+Scale(mainWindow,13)};
             ui::Box(dc,button,palette.surface,palette.line,Scale(mainWindow,5));
-            Text(dc,actions[index-2],button,12,palette.ink,false,DT_CENTER|DT_VCENTER|DT_SINGLELINE);
+            Text(dc,actions[index-2],button,type::badge,palette.ink,DT_CENTER|DT_VCENTER|DT_SINGLELINE,dpi);
         }
         left=right;
     }
@@ -229,6 +230,8 @@ LRESULT CALLBACK ReplyBodyProc(HWND edit,UINT message,WPARAM wp,LPARAM lp,UINT_P
 
 struct ReplyDialog {
     HWND window{},focus{};
+    HFONT labelFont{},captionFont{};
+    ~ReplyDialog(){DeleteObject(labelFont);DeleteObject(captionFont);}
     RECT titleFrame{},bodyFrame{};
     ReplyBodyScrollState bodyScroll;
     int primary=IDOK;
@@ -241,11 +244,11 @@ struct ReplyDialog {
         auto control=CreateWindowExW(0,kind,label,WS_CHILD|WS_VISIBLE|style,s(x),s(y),s(w),s(h),window,
             reinterpret_cast<HMENU>(static_cast<INT_PTR>(id)),GetModuleHandleW(nullptr),nullptr);
         Check(control!=nullptr,"reply dialog control");
-        SendMessageW(control,WM_SETFONT,reinterpret_cast<WPARAM>(face),FALSE);
+        SendMessageW(control,WM_SETFONT,reinterpret_cast<WPARAM>(id==ReplyFormError?captionFont:face),FALSE);
         return control;
     }
-    HWND Label(const wchar_t* text,int y,int width,int height=20,HFONT face=font) const{
-        return Field(L"STATIC",text,0,SS_NOPREFIX,24,y,width,height,face);
+    HWND Label(const wchar_t* text,int y,int width,int height=20,HFONT face=nullptr) const{
+        return Field(L"STATIC",text,0,SS_NOPREFIX,24,y,width,height,face?face:labelFont);
     }
     HWND GroupChoice(const std::vector<reply::Group>& groups,const std::string& selectedID,int y,int width) const{
         auto control=Field(WC_COMBOBOXW,L"",ReplyGroupField,WS_TABSTOP|CBS_DROPDOWNLIST|CBS_OWNERDRAWFIXED|CBS_HASSTRINGS|WS_VSCROLL,24,y,width,220);
@@ -326,7 +329,7 @@ LRESULT CALLBACK ReplyDialogProc(HWND window,UINT message,WPARAM wp,LPARAM lp){
                 wchar_t value[160]{};
                 SendMessageW(item.hwndItem,LB_GETTEXT,item.itemID,reinterpret_cast<LPARAM>(value));
                 auto row=item.rcItem;row.left+=Scale(window,8);row.right-=Scale(window,8);
-                Text(item.hDC,value,row,13,colors.ink,false,DT_LEFT|DT_VCENTER|DT_SINGLELINE|DT_END_ELLIPSIS|DT_NOPREFIX);
+                Text(item.hDC,value,row,type::rowTitle,colors.ink,DT_LEFT|DT_VCENTER|DT_SINGLELINE|DT_END_ELLIPSIS|DT_NOPREFIX);
             }
             if(item.itemState&ODS_FOCUS){auto focus=item.rcItem;InflateRect(&focus,-2,-2);DrawFocusRect(item.hDC,&focus);}
         }
@@ -389,6 +392,8 @@ void RunReplyDialog(HWND owner,const wchar_t* caption,int width,int height,bool 
     const auto y=std::clamp(anchor.top+(anchor.bottom-anchor.top)/(anchored?3:2)-h/2,monitor.rcWork.top,std::max(monitor.rcWork.top,monitor.rcWork.bottom-h));
     dlg.window=CreateWindowExW(extended,cls.lpszClassName,caption,style,x,y,w,h,owner,nullptr,instance,&dlg);
     Check(dlg.window!=nullptr,"reply dialog window");
+    dlg.labelFont=Font(type::control,GetDpiForWindow(dlg.window));
+    dlg.captionFont=Font(type::caption,GetDpiForWindow(dlg.window));
     try{setup(dlg);}catch(...){DestroyWindow(dlg.window);throw;}
     const auto previous=GetFocus();
     EnableWindow(owner,FALSE);ui::ThemeWindow(dlg.window,context);ShowWindow(dlg.window,SW_SHOW);SetFocus(dlg.focus);
@@ -518,11 +523,11 @@ void ChooseReplyGroup(HWND owner,const std::string& excluded,const wchar_t* titl
     DrawTextW(dc,body.c_str(),-1,&bounds,DT_CALCRECT|DT_WORDBREAK|DT_NOPREFIX|DT_EDITCONTROL);
     SelectObject(dc,old);ReleaseDC(owner,dc);
     const int bodyHeight=std::max(20,MulDiv(bounds.bottom,96,GetDpiForWindow(owner))+2);
-    HFONT heading=Font(17,true,GetDpiForWindow(owner));
+    HFONT heading=Font(type::sectionTitle,GetDpiForWindow(owner));
     RunReplyDialog(owner,title,width,205+bodyHeight,true,[&](ReplyDialog& dlg){
         dlg.primary=IDCANCEL;
         dlg.Label(title,24,inner,26,heading);
-        dlg.Label(body.c_str(),58,inner,bodyHeight);
+        dlg.Label(body.c_str(),58,inner,bodyHeight,font);
         dlg.Label(ReplyText(L"目标分组",L"Destination group"),66+bodyHeight,inner);
         auto choice=dlg.GroupChoice(groups,"",90+bodyHeight,inner);
         dlg.Field(L"STATIC",L"",ReplyFormError,SS_NOPREFIX,24,121+bodyHeight,inner,18);
@@ -548,7 +553,7 @@ void ManageReplyGroups(){
         dlg.Field(L"BUTTON",ReplyText(L"重命名",L"Rename"),ReplyGroupRename,WS_TABSTOP|BS_OWNERDRAW,152,213,88,32);
         dlg.Field(L"BUTTON",ReplyText(L"删除",L"Delete"),ReplyGroupDelete,WS_TABSTOP|BS_OWNERDRAW,248,213,68,32);
         dlg.Field(L"BUTTON",ReplyText(L"关闭",L"Close"),IDCANCEL,WS_TABSTOP|BS_OWNERDRAW,324,213,112,32);
-        auto groupHint=dlg.Label(L"",255,inner);
+        auto groupHint=dlg.Label(L"",255,inner,20,dlg.captionFont);
         const auto refresh=[&,list,groupHint](size_t row){
             SendMessageW(list,LB_RESETCONTENT,0,0);
             for(const auto& group:replyLibrary.groups){

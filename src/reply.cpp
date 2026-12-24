@@ -12,7 +12,7 @@ constexpr UINT Request=WM_APP+1,ParentClosed=WM_APP+2;
 enum Control { Search=100, Phrases, Paste, Copy, GroupFilter, Preview, PreviewLabel, Status, Empty, Manage };
 HWND window{},search{},list{},groupFilter{},preview{};
 ui::LightAppTitleBar titleBar;
-HFONT font{};
+HFONT font{},previewLabelFont{},statusFont{};
 HIMAGELIST rowSpacing{};
 std::unique_ptr<NativeEndpoint> endpoint;
 PluginManifest manifest;
@@ -108,11 +108,18 @@ void Layout(){
     MoveWindow(GetDlgItem(window,Paste),rect.right-s(100),rect.bottom-s(44),s(84),s(32),TRUE);
 }
 void ApplyMetrics(){
-    const auto face=Font(13,false,GetDpiForWindow(window));
+    const auto dpi=GetDpiForWindow(window);
+    const auto face=Font(type::body,dpi);
     EnumChildWindows(window,[](HWND child,LPARAM value)->BOOL{SendMessageW(child,WM_SETFONT,value,FALSE);return TRUE;},reinterpret_cast<LPARAM>(face));
     if(font)DeleteObject(font);
     font=face;
-    const auto spacing=ImageList_Create(1,Scale(window,44),ILC_COLOR32,0,1);
+    if(previewLabelFont)DeleteObject(previewLabelFont);
+    if(statusFont)DeleteObject(statusFont);
+    previewLabelFont=Font(type::tableHeader,dpi);
+    statusFont=Font(type::caption,dpi);
+    SendDlgItemMessageW(window,PreviewLabel,WM_SETFONT,reinterpret_cast<WPARAM>(previewLabelFont),FALSE);
+    SendDlgItemMessageW(window,Status,WM_SETFONT,reinterpret_cast<WPARAM>(statusFont),FALSE);
+    const auto spacing=ImageList_Create(1,Scale(window,52),ILC_COLOR32,0,1);
     ListView_SetImageList(list,spacing,LVSIL_SMALL);
     if(rowSpacing)ImageList_Destroy(rowSpacing);
     rowSpacing=spacing;
@@ -205,12 +212,13 @@ LRESULT DrawPhrase(NMLVCUSTOMDRAW& draw){
     line.left+=Scale(window,9);line.right-=Scale(window,row<9?36:8);
     const auto mid=(line.top+line.bottom)/2;
     constexpr UINT flags=DT_LEFT|DT_SINGLELINE|DT_VCENTER|DT_END_ELLIPSIS|DT_NOPREFIX;
-    Text(draw.nmcd.hdc,phrase.title,{line.left,line.top+Scale(window,3),line.right,mid+Scale(window,3)},13,colors.ink,true,flags);
-    Text(draw.nmcd.hdc,reply::GroupName(library,phrase.group),{line.left,mid+Scale(window,1),line.right,line.bottom-Scale(window,2)},11,colors.secondary,false,flags);
+    const auto dpi=GetDpiForWindow(window);
+    Text(draw.nmcd.hdc,phrase.title,{line.left,line.top+Scale(window,3),line.right,mid+Scale(window,3)},type::rowTitle,colors.ink,flags,dpi);
+    Text(draw.nmcd.hdc,reply::GroupName(library,phrase.group),{line.left,mid+Scale(window,1),line.right,line.bottom-Scale(window,2)},type::caption,colors.secondary,flags,dpi);
     if(row<9){
         const RECT badge{bounds.right-Scale(window,30),mid-Scale(window,10),bounds.right-Scale(window,8),mid+Scale(window,10)};
         ui::Box(draw.nmcd.hdc,badge,colors.surface,colors.line,Scale(window,4));
-        Text(draw.nmcd.hdc,std::to_wstring(row+1),badge,11,colors.ink,false,DT_CENTER|DT_VCENTER|DT_SINGLELINE);
+        Text(draw.nmcd.hdc,std::to_wstring(row+1),badge,type::badge,colors.ink,DT_CENTER|DT_VCENTER|DT_SINGLELINE,dpi);
     }
     if(active&&GetFocus()==list){auto focus=bounds;InflateRect(&focus,-2,-2);DrawFocusRect(draw.nmcd.hdc,&focus);}
     return CDRF_SKIPDEFAULT;
@@ -282,11 +290,11 @@ LRESULT CALLBACK WindowProc(HWND hwnd,UINT message,WPARAM wp,LPARAM lp){
             if(item.CtlID==GroupFilter)reply::DrawChoice(hwnd,item,colors);
             else if((item.CtlID==Paste||item.CtlID==Copy)&&(item.itemState&ODS_DISABLED)){
                 ui::Box(item.hDC,item.rcItem,colors.canvas,colors.canvas,Scale(hwnd,6));
-                Text(item.hDC,item.CtlID==Paste?Tr(L"粘贴  ↵",L"Paste  ↵"):Tr(L"复制",L"Copy"),item.rcItem,13,colors.secondary,false,DT_CENTER|DT_SINGLELINE|DT_VCENTER);
+                Text(item.hDC,item.CtlID==Paste?Tr(L"粘贴  ↵",L"Paste  ↵"):Tr(L"复制",L"Copy"),item.rcItem,type::control,colors.secondary,DT_CENTER|DT_SINGLELINE|DT_VCENTER);
             }else if(item.CtlID==Paste){
                 auto fill=ui::ButtonFill(item,colors.accent,ui::PrimaryInk(theme));
                 ui::Box(item.hDC,item.rcItem,fill,fill,Scale(hwnd,6));
-                Text(item.hDC,Tr(L"粘贴  ↵",L"Paste  ↵"),item.rcItem,13,ui::PrimaryInk(theme),true,DT_CENTER|DT_SINGLELINE|DT_VCENTER);
+                Text(item.hDC,Tr(L"粘贴  ↵",L"Paste  ↵"),item.rcItem,type::control,ui::PrimaryInk(theme),DT_CENTER|DT_SINGLELINE|DT_VCENTER);
             }else ui::DrawButton(hwnd,item,theme);
             return TRUE;
         }
@@ -407,7 +415,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int){
             if(IsDialogMessageW(window,&message))continue;
             TranslateMessage(&message);DispatchMessageW(&message);
         }
-        endpoint.reset();DestroyWindow(window);if(rowSpacing)ImageList_Destroy(rowSpacing);DeleteObject(font);ui::ClearImages();
+        endpoint.reset();DestroyWindow(window);if(rowSpacing)ImageList_Destroy(rowSpacing);DeleteObject(font);DeleteObject(previewLabelFont);DeleteObject(statusFont);ui::ClearImages();
         return 0;
     }catch(...){return 1;}
 }

@@ -248,6 +248,23 @@ void ExerciseSelectionMask(HWND window){
     SendMessageW(window,WM_RBUTTONDOWN,0,MAKELPARAM(320,340));
     RequirePreview(!hasSelection&&!windowMode,"right-click returns to region selection");
 }
+void CheckCaptureHint(HWND window){
+    RECT client{},close{};
+    GetClientRect(window,&client);
+    GetWindowRect(GetDlgItem(window,125),&close);
+    MapWindowPoints(nullptr,window,reinterpret_cast<POINT*>(&close),2);
+    const auto text=HintTextBounds(hintBar);
+    auto measured=text;
+    auto dc=GetDC(window);
+    auto old=SelectObject(dc,captionFont);
+    DrawTextW(dc,CaptureHint(),-1,&measured,DT_CALCRECT|DT_WORDBREAK|DT_NOPREFIX);
+    SelectObject(dc,old);ReleaseDC(window,dc);
+    RequirePreview(!IsRectEmpty(&text)&&measured.right<=text.right&&measured.bottom<=text.bottom,"capture hint fits without truncation");
+    RequirePreview(hintBar.left>=0&&hintBar.right<=client.right&&hintBar.top>=propertyBar.bottom&&hintBar.bottom<=client.bottom,
+        "capture hint fits below toolbar");
+    RequirePreview(text.right<=close.left&&close.right<=hintBar.right&&close.top>=hintBar.top&&close.bottom<=hintBar.bottom,
+        "capture hint close button has separate space");
+}
 void ExerciseFeedback(HWND window){
     context.english=false;SetWindowPos(window,nullptr,0,0,1100,760,SWP_NOMOVE|SWP_NOZORDER|SWP_NOACTIVATE);SelectArea({100,100,800,430});ChooseTool(RectTool);
     for(auto [point,cursor]:std::initializer_list<std::pair<POINT,LPCWSTR>>{{{100,100},IDC_SIZENWSE},{{450,100},IDC_SIZENS},{{800,100},IDC_SIZENESW},{{800,250},IDC_SIZEWE},{{800,430},IDC_SIZENWSE},{{450,430},IDC_SIZENS},{{100,430},IDC_SIZENESW},{{100,250},IDC_SIZEWE}}){SendMessageW(window,WM_MOUSEMOVE,0,MAKELPARAM(point.x,point.y));RequirePreview(GetCursor()==LoadCursorW(nullptr,cursor),"selection edge cursor");}
@@ -737,6 +754,7 @@ int main(int argc,char** argv){HWND window{};try{
     for(bool english:{false,true})for(int logicalWidth:{640,800,1024,1440}){
         context.english=english;SetWindowPos(window,nullptr,0,0,Scale(window,logicalWidth),Scale(window,760),SWP_NOMOVE|SWP_NOZORDER|SWP_NOACTIVATE);
         for(auto value:{RectTool,OvalTool,Line,Arrow,Pencil,Mosaic,Label,Step,Highlight}){tool=Select;ChooseTool(value);LONG top=-1,right=propertyBar.left;for(auto control:propertyControls){RECT r{};GetWindowRect(control,&r);MapWindowPoints(nullptr,window,reinterpret_cast<POINT*>(&r),2);if(top<0)top=r.top;RequirePreview(r.top==top,"property row wrapped");RequirePreview(r.left>=right&&r.right<=propertyBar.right,"property clipped or overlaps");right=r.right;} if(value==Label&&logicalWidth==1024){UpdateWindow(window);SavePreview(window,english?L"text-options-en.png":L"text-options-zh.png");}}
+        CheckCaptureHint(window);
     }
     ExerciseAnnotationEditing(window);ExerciseFeedback(window);ExerciseOCRLayout(window);ExerciseCapturePng();DestroyWindow(window);std::cout<<"PASS all tools paint during input; Chinese/English single-row options at 640/800/1024/1440 DIP\n";return 0;
 }catch(const std::exception& e){if(window)DestroyWindow(window);std::cerr<<"FAIL "<<e.what()<<'\n';return 1;}}

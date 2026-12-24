@@ -79,8 +79,8 @@
                     }
                     y+=grid.row*((static_cast<int>(grid.visible.size())+grid.columns-1)/grid.columns);
                     closePanel();
-                    int h=SettingsTextHeight(note,right,12);
-                    CopyAt(note,0,y,right,h,12,palette.secondary,false,DT_WORDBREAK);
+                    int h=SettingsTextHeight(note,right,type::detail);
+                    CopyAt(note,0,y,right,h,type::detail,palette.secondary,DT_WORDBREAK);
                     y+=h+22;
                 }
             }

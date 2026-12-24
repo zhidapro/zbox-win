@@ -32,9 +32,21 @@ std::string Utf8(const std::wstring& text);
 std::filesystem::path ExeDirectory();
 std::wstring RandomPipeName();
 std::wstring Argument(const wchar_t* name);
+struct TextStyle { int size, weight; };
+namespace type {
+inline constexpr TextStyle display{28, FW_SEMIBOLD}, pageTitle{24, FW_SEMIBOLD},
+    windowTitle{20, FW_SEMIBOLD}, sectionTitle{17, FW_SEMIBOLD},
+    headline{15, FW_MEDIUM}, rowTitle{14, FW_MEDIUM},
+    reading{14, FW_NORMAL}, subtitle{14, FW_NORMAL},
+    body{13, FW_NORMAL}, detail{13, FW_NORMAL},
+    control{13, FW_MEDIUM}, tableHeader{13, FW_MEDIUM},
+    caption{12, FW_NORMAL}, badge{12, FW_MEDIUM};
+}
+HFONT Font(TextStyle style, UINT dpi = 96);
 HFONT Font(int size, bool bold = false, UINT dpi = 96);
 int Scale(HWND window, int value);
 HWND Button(HWND parent, int id, const wchar_t* text, int x, int y, int w, int h, DWORD style = 0);
+void Text(HDC dc, const std::wstring& text, RECT rect, TextStyle style, COLORREF color, UINT flags = DT_LEFT | DT_VCENTER | DT_SINGLELINE, UINT dpi = 0);
 void Text(HDC dc, const std::wstring& text, RECT rect, int size = 14, COLORREF color = RGB(32,41,56), bool bold = false, UINT flags = DT_LEFT | DT_VCENTER | DT_SINGLELINE);
 void Fill(HDC dc, RECT rect, COLORREF color);
 void RoundBox(HDC dc, RECT rect, COLORREF fill, COLORREF border, int radius = 10);

@@ -113,8 +113,8 @@ void PaintResultButton(HWND hwnd,const DRAWITEMSTRUCT& item){
     const bool enabled=!(item.itemState&ODS_DISABLED);
     const auto background=ui::ButtonFill(item,enabled?colors.accent:colors.canvas,ui::PrimaryInk(context));
     ui::Box(item.hDC,item.rcItem,background,background,Scale(hwnd,6));
-    Text(item.hDC,WindowText(item.hwndItem),item.rcItem,13,
-         enabled?ui::PrimaryInk(context):colors.secondary,false,DT_CENTER|DT_VCENTER|DT_SINGLELINE);
+    Text(item.hDC,WindowText(item.hwndItem),item.rcItem,type::control,
+         enabled?ui::PrimaryInk(context):colors.secondary,DT_CENTER|DT_VCENTER|DT_SINGLELINE);
 }
 void CompleteRecognition(){
     auto work=resultWork;
@@ -171,7 +171,7 @@ LRESULT CALLBACK ResultsProc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
         auto colors=ui::Colors(context);
         auto dc=reinterpret_cast<HDC>(wp);
         auto background=reinterpret_cast<HWND>(lp)==resultStatus?colors.surface:colors.canvas;
-        SetTextColor(dc,colors.ink);
+        SetTextColor(dc,reinterpret_cast<HWND>(lp)==resultStatus?colors.secondary:colors.ink);
         SetBkColor(dc,background);
         SetDCBrushColor(dc,background);
         return reinterpret_cast<LRESULT>(GetStockObject(DC_BRUSH));
@@ -219,7 +219,7 @@ void OpenResults(){
     Check(resultWindow!=nullptr,"OCR result window");
     try{
         resultTitleBar.Attach(resultWindow,{});
-        resultFont=Font(15,false,GetDpiForWindow(resultWindow));
+        resultFont=Font(type::reading,GetDpiForWindow(resultWindow));
         auto edit=[&]{
             auto control=CreateWindowExW(WS_EX_CLIENTEDGE,L"EDIT",L"",
                 WS_CHILD|WS_VISIBLE|WS_TABSTOP|WS_VSCROLL|ES_MULTILINE|ES_AUTOVSCROLL|ES_WANTRETURN,
@@ -233,7 +233,7 @@ void OpenResults(){
         resultText=edit();
         resultStatus=CreateWindowExW(0,L"STATIC",L"",WS_CHILD|WS_VISIBLE,0,0,1,1,resultWindow,nullptr,cls.hInstance,nullptr);
         Check(resultStatus!=nullptr,"OCR result status");
-        SendMessageW(resultStatus,WM_SETFONT,reinterpret_cast<WPARAM>(uiFont),TRUE);
+        SendMessageW(resultStatus,WM_SETFONT,reinterpret_cast<WPARAM>(captionFont),TRUE);
         const wchar_t* zh[]={L"全选",L"合并换行",L"重新识别",L"复制文字",L"关闭"};
         const wchar_t* en[]={L"Select all",L"Merge lines",L"Recognize again",L"Copy text",L"Close"};
         auto addAction=[&](int id,const wchar_t* title){

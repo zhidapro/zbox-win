@@ -37,15 +37,22 @@ std::wstring Argument(const wchar_t* name) {
     if (args) LocalFree(args);
     return result;
 }
-HFONT Font(int size, bool bold, UINT dpi) { return CreateFontW(-MulDiv(size, dpi, 96), 0, 0, 0, bold ? FW_SEMIBOLD : FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH, L"Microsoft YaHei UI"); }
+HFONT Font(TextStyle style, UINT dpi) { return CreateFontW(-MulDiv(style.size, dpi, 96), 0, 0, 0, style.weight, FALSE, FALSE, FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH, L"Microsoft YaHei UI"); }
+HFONT Font(int size, bool bold, UINT dpi) { return Font({size, bold ? FW_SEMIBOLD : FW_NORMAL}, dpi); }
 int Scale(HWND window, int value) { return MulDiv(value, GetDpiForWindow(window), 96); }
 HWND Button(HWND parent, int id, const wchar_t* text, int x, int y, int w, int h, DWORD style) {
     return CreateWindowExW(0, L"BUTTON", text, WS_CHILD | WS_VISIBLE | WS_TABSTOP | style,
         Scale(parent,x), Scale(parent,y), Scale(parent,w), Scale(parent,h), parent, reinterpret_cast<HMENU>(static_cast<INT_PTR>(id)), GetModuleHandleW(nullptr), nullptr);
 }
 void Text(HDC dc, const std::wstring& text, RECT rect, int size, COLORREF color, bool bold, UINT flags) {
-    auto window = WindowFromDC(dc);
-    auto font = Font(size, bold, window ? GetDpiForWindow(window) : GetDpiForSystem());
+    Text(dc, text, rect, {size, bold ? FW_SEMIBOLD : FW_NORMAL}, color, flags);
+}
+void Text(HDC dc, const std::wstring& text, RECT rect, TextStyle style, COLORREF color, UINT flags, UINT dpi) {
+    if (!dpi) {
+        auto window = WindowFromDC(dc);
+        dpi = window ? GetDpiForWindow(window) : GetDpiForSystem();
+    }
+    auto font = Font(style, dpi);
     auto old = SelectObject(dc, font);
     SetBkMode(dc, TRANSPARENT); SetTextColor(dc, color);
     DrawTextW(dc, text.c_str(), static_cast<int>(text.size()), &rect, flags);

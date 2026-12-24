@@ -81,7 +81,7 @@ INT_PTR CALLBACK UpdateDialogProc(HWND dialog,UINT message,WPARAM w,LPARAM l){
             wchar_t label[128]{};GetWindowTextW(item.hwndItem,label,ARRAYSIZE(label));
             Fill(item.hDC,item.rcItem,palette.surface);
             bool title=item.CtlID==IDC_UPDATE_TITLE;
-            Text(item.hDC,label,item.rcItem,title?17:13,title?palette.ink:palette.secondary,title);
+            Text(item.hDC,label,item.rcItem,title?type::sectionTitle:type::detail,title?palette.ink:palette.secondary);
         }else ui::DrawReminderButton(dialog,item,context,item.CtlID==IDOK);
         return TRUE;
     }

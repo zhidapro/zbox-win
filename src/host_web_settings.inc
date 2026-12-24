@@ -202,8 +202,8 @@ void PaintFeed(HWND hwnd,HDC dc,int index,bool preview=false){
         ui::ImageFile(dc,IoPath(file),R(28,11,54,37),ink,background);
     }catch(const std::exception&){Glyph(dc,L"globe",30,13,22);}
     constexpr UINT flags=DT_LEFT|DT_VCENTER|DT_SINGLELINE|DT_END_ELLIPSIS;
-    T(dc,SettingsText(feed.zh,feed.en),{62,3,w-3,25},13,palette.ink,true,flags);
-    T(dc,feed.domain,{62,24,w-3,44},11,palette.secondary,false,flags);
+    T(dc,SettingsText(feed.zh,feed.en),{62,3,w-3,25},type::rowTitle,palette.ink,flags);
+    T(dc,feed.domain,{62,24,w-3,44},type::caption,palette.secondary,flags);
 }
 LRESULT CALLBACK PreviewProc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp,UINT_PTR id,DWORD_PTR index){
     if(msg==WM_ERASEBKGND)return 1;

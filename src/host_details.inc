@@ -31,12 +31,10 @@ CatalogActionColors CatalogColors(){
     }
 }
 
-// Use the same medium-weight face to measure and draw localized badge and button labels.
-SIZE CatalogLabel(const std::wstring& text,int size,HDC dc=nullptr,RECT rect={},COLORREF ink=0){
+// Measure and draw localized labels with the same style.
+SIZE CatalogLabel(const std::wstring& text,TextStyle style,HDC dc=nullptr,RECT rect={},COLORREF ink=0){
     auto contextDC=dc?dc:GetDC(mainWindow);
-    LOGFONTW face{};GetObjectW(font,sizeof(face),&face);
-    face.lfWeight=FW_MEDIUM;face.lfHeight=-Scale(mainWindow,size);
-    auto labelFont=CreateFontIndirectW(&face);auto old=SelectObject(contextDC,labelFont);
+    auto labelFont=Font(style,GetDpiForWindow(mainWindow));auto old=SelectObject(contextDC,labelFont);
     SIZE measured{};GetTextExtentPoint32W(contextDC,text.c_str(),static_cast<int>(text.size()),&measured);
     if(dc){
         auto bounds=R(rect.left,rect.top,rect.right,rect.bottom);
@@ -51,7 +49,7 @@ SIZE CatalogLabel(const std::wstring& text,int size,HDC dc=nullptr,RECT rect={},
 
 void DrawCatalogBadge(HDC dc,const CatalogApp& app,RECT area,bool alignRight){
     const auto text=CatalogAppStatus(app);
-    const auto size=CatalogLabel(text,11);
+    const auto size=CatalogLabel(text,type::badge);
     const auto width=std::min(size.cx+12,area.right-area.left);
     const auto x=alignRight?area.right-width:area.left;
     const auto y=(area.top+area.bottom-size.cy-12)/2;
@@ -59,7 +57,7 @@ void DrawCatalogBadge(HDC dc,const CatalogApp& app,RECT area,bool alignRight){
     const auto fill=enabled?palette.soft:CatalogCanvas();
     const auto ink=enabled?CatalogColors().link:palette.secondary;
     Box(dc,{x,y,x+width,y+size.cy+12},fill,fill,4);
-    CatalogLabel(text,11,dc,{x+6,y,x+width-6,y+size.cy+12},ink);
+    CatalogLabel(text,type::badge,dc,{x+6,y,x+width-6,y+size.cy+12},ink);
 }
 
 void LoadDetailManifest(){
@@ -159,8 +157,8 @@ void AppendDetailPreview(){
     constexpr int left=38;
     const int right=paneWidth-left;
     const auto title=SettingsText(L"界面预览",L"Preview");
-    const int labelHeight=SettingsTextHeight(title,right-left,18,true);
-    CopyAt(title,left,settingsHeight,right,labelHeight,18,palette.ink,true,DT_WORDBREAK);
+    const int labelHeight=SettingsTextHeight(title,right-left,type::sectionTitle);
+    CopyAt(title,left,settingsHeight,right,labelHeight,type::sectionTitle,palette.ink,DT_WORDBREAK);
     const int w=std::min(right-left,static_cast<int>(release->screenshotWidth));
     const int h=MulDiv(w,release->screenshotHeight,release->screenshotWidth);
     const int y=settingsHeight+labelHeight+14;
@@ -189,35 +187,35 @@ void BuildDetails(int width,int height){
     const int right=paneWidth-38;
     constexpr UINT wrapped=DT_WORDBREAK;
     int y=32;
-    const auto line=[&](const std::wstring& text,int size,COLORREF ink,bool bold=false){
-        const int h=SettingsTextHeight(text,right-left,size,bold);
-        CopyAt(text,left,y,right,h,size,ink,bold,wrapped);
+    const auto line=[&](const std::wstring& text,TextStyle style,COLORREF ink){
+        const int h=SettingsTextHeight(text,right-left,style);
+        CopyAt(text,left,y,right,h,style,ink,wrapped);
         y+=h;
     };
     auto back=detailOrigin==Home?SettingsText(L"返回首页",L"Back to Home"):detailOrigin==My?SettingsText(L"返回我的",L"Back to My"):SettingsText(L"返回发现",L"Back to Discover");
     Add(204,back.c_str(),left,y,180,30,BS_OWNERDRAW,settingsPane);
     y+=30+gap;
     const auto name=localize(manifest?Wide(manifest->name):std::wstring(app.name));
-    line(name,27,palette.ink,true);
+    line(name,type::pageTitle,palette.ink);
     y+=7;
     auto detailsSummary=SettingsText(app.detailSummary,app.englishDetailSummary);
     if(manifest&&(!context.english||!*app.englishName)&&manifest->summary&&!manifest->summary->empty()&&Wide(*manifest->summary)!=app.detailSummary)
         detailsSummary=localize(Wide(*manifest->summary));
-    line(detailsSummary,13,palette.secondary);
+    line(detailsSummary,type::subtitle,palette.secondary);
     y+=gap;
 
     const auto state=CatalogAppStatus(app);
     const auto notice=[&](const std::wstring& text){
         constexpr int padding=16, icon=16, iconGap=10;
         const int start=left+padding+icon+iconGap;
-        const int h=SettingsTextHeight(text,right-padding-start,12);
+        const int h=SettingsTextHeight(text,right-padding-start,type::caption);
         surfaces.push_back({{left,y,right,y+std::max(icon,h)+2*padding},palette.soft,false,8});
         settingsGlyphs.push_back({L"info",left+padding,y+padding+(std::max(icon,h)-icon)/2,icon});
-        CopyAt(text,start,y+padding,right-padding,h,12,palette.secondary,false,wrapped);
+        CopyAt(text,start,y+padding,right-padding,h,type::caption,palette.secondary,wrapped);
         y+=std::max(icon,h)+2*padding;
     };
     if(!readable){
-        line(state,12,palette.secondary);
+        line(state,type::detail,palette.secondary);
         y+=gap;
         notice(SettingsText(L"暂时无法读取此轻应用的信息。",L"This light app’s information is temporarily unavailable."));
         settingsHeight=y+24;
@@ -229,8 +227,8 @@ void BuildDetails(int width,int height){
     const bool showSettings=present&&(!enabled||std::string_view(app.homeEntry)!="settings");
     const bool transferring=MarketPending(app.id);
     const auto toggleLabel=enabled?SettingsText(L"停用轻应用",L"Disable light app"):SettingsText(L"启用轻应用",L"Enable light app");
-    const int actionWidth=CatalogLabel(toggleLabel,13).cx+28;
-    const int badgeWidth=CatalogLabel(state,11).cx+12;
+    const int actionWidth=CatalogLabel(toggleLabel,type::control).cx+28;
+    const int badgeWidth=CatalogLabel(state,type::badge).cx+12;
     auto badge=CreateWindowExW(0,L"STATIC",state.c_str(),WS_CHILD|WS_VISIBLE|SS_OWNERDRAW,
         Scale(mainWindow,left),Scale(mainWindow,y),Scale(mainWindow,badgeWidth),Scale(mainWindow,36),settingsPane,
         reinterpret_cast<HMENU>(static_cast<INT_PTR>(DetailStatus)),GetModuleHandleW(nullptr),nullptr);
@@ -259,7 +257,7 @@ void BuildDetails(int width,int height){
         notice(!marketNotice.empty()?marketNotice:SettingsText(L"当前没有可安装的版本，请在「我的」中检查更新。",L"No release is available. Check for updates in My."));
         y+=gap;
     }
-    line(SettingsText(L"基本信息",L"Basic information"),18,palette.ink,true);
+    line(SettingsText(L"基本信息",L"Basic information"),type::sectionTitle,palette.ink);
     y+=gap;
 
     const auto minimum=release?release->minimumHostVersion:manifest?manifest->minimumHostVersion.value_or(""):std::string(app.minimumHostVersion);
@@ -300,38 +298,38 @@ void BuildDetails(int width,int height){
     y+=inset;
     int rowIndex=0;
     for(const auto& [key,value]:rows){
-        const int labelHeight=SettingsTextHeight(key,labelWidth,12);
-        const int valueHeight=SettingsTextHeight(value,valueWidth,13);
-        CopyAt(key,labelX,y,labelX+labelWidth,labelHeight,12,palette.secondary,false,wrapped);
+        const int labelHeight=SettingsTextHeight(key,labelWidth,type::detail);
+        const int valueHeight=SettingsTextHeight(value,valueWidth,type::body);
+        CopyAt(key,labelX,y,labelX+labelWidth,labelHeight,type::detail,palette.secondary,wrapped);
         AddDetailValue(rowIndex++,value,valueX,y,valueWidth,valueHeight);
         y+=std::max(labelHeight,valueHeight)+12;
     }
     y+=inset-12;
     Card(left,cardTop,right,y,palette.canvas);
     y+=gap;
-    line(SettingsText(L"详细介绍",L"About this app"),18,palette.ink,true);
+    line(SettingsText(L"详细介绍",L"About this app"),type::sectionTitle,palette.ink);
     y+=gap;
-    line(SettingsText(app.introduction,app.englishIntroduction),13,palette.ink);
+    line(SettingsText(app.introduction,app.englishIntroduction),type::body,palette.ink);
     y+=gap;
     if(release){
         auto& permissions=context.english?release->englishPermissions:release->permissions;
         if(!permissions.empty()){
-            line(SettingsText(L"权限与用途",L"Permissions"),18,palette.ink,true);y+=12;
-            for(auto& use:permissions){line(Wide(use),13,palette.secondary);y+=8;}
+            line(SettingsText(L"权限与用途",L"Permissions"),type::sectionTitle,palette.ink);y+=12;
+            for(auto& use:permissions){line(Wide(use),type::body,palette.ink);y+=8;}
             y+=12;
         }
         auto& notes=context.english&&!release->englishNotes.empty()?release->englishNotes:release->notes;
         if(!notes.empty()){
-            line(SettingsText(L"更新说明",L"Release notes")+L" · "+Wide(release->version),18,palette.ink,true);y+=12;
-            line(Wide(notes),13,palette.secondary);y+=gap;
+            line(SettingsText(L"更新说明",L"Release notes")+L" · "+Wide(release->version),type::sectionTitle,palette.ink);y+=12;
+            line(Wide(notes),type::body,palette.ink);y+=gap;
         }
     }
-    line(SettingsText(L"支持的操作",L"Available actions"),18,palette.ink,true);
+    line(SettingsText(L"支持的操作",L"Available actions"),type::sectionTitle,palette.ink);
     y+=gap;
     const auto addAction=[&](std::string_view id,const std::wstring& title,bool requiresUI){
         line(DetailActionTitle(app.id,name,id,title)+L" · "+(requiresUI
             ?SettingsText(L"需要操作界面",L"Requires an interface")
-            :SettingsText(L"无需操作界面",L"Runs without an interface")),13,palette.ink);
+            :SettingsText(L"无需操作界面",L"Runs without an interface")),type::body,palette.ink);
         y+=gap;
     };
     if(manifest){for(const auto& action:manifest->actions)addAction(action.id,Wide(action.title),action.requiresUI);}

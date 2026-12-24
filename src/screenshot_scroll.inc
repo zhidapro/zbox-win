@@ -33,7 +33,9 @@ const int scrollActions[]={130,119,131,108,107};
 const wchar_t* ScrollTitle(int id){switch(id){case 130:return autoScroll?(context.english?L"Pause auto scroll":L"暂停自动滚轮"):(context.english?L"Auto scroll":L"自动滚轮");case 119:return context.english?L"Recognize text":L"文字识别";case 131:return context.english?L"Back to annotation":L"返回标注";case 108:return context.english?L"Save capture":L"保存截图";default:return context.english?L"Copy and finish":L"完成并复制";}}
 void UpdateScrollControls(){if(!scrollToolbar)return;for(int id:scrollActions){auto button=GetDlgItem(scrollToolbar,id);SetWindowTextW(button,ScrollTitle(id));TOOLINFOW tip{sizeof(tip)};tip.uFlags=TTF_IDISHWND|TTF_SUBCLASS;tip.hwnd=scrollToolbar;tip.uId=reinterpret_cast<UINT_PTR>(button);tip.lpszText=const_cast<wchar_t*>(ScrollTitle(id));if(scrollTooltip)SendMessageW(scrollTooltip,TTM_UPDATETIPTEXTW,0,reinterpret_cast<LPARAM>(&tip));}RedrawWindow(scrollToolbar,nullptr,nullptr,RDW_INVALIDATE|RDW_ALLCHILDREN|RDW_UPDATENOW);}
 void CreateScrollButtons(){
-    scrollTooltip=CreateWindowExW(WS_EX_TOPMOST,TOOLTIPS_CLASSW,nullptr,WS_POPUP|TTS_ALWAYSTIP,0,0,0,0,scrollToolbar,nullptr,GetModuleHandleW(nullptr),nullptr);SendMessageW(scrollTooltip,TTM_SETMAXTIPWIDTH,0,300);
+    scrollTooltip=CreateWindowExW(WS_EX_TOPMOST,TOOLTIPS_CLASSW,nullptr,WS_POPUP|TTS_ALWAYSTIP,0,0,0,0,scrollToolbar,nullptr,GetModuleHandleW(nullptr),nullptr);
+    SendMessageW(scrollTooltip,WM_SETFONT,reinterpret_cast<WPARAM>(captionFont),FALSE);
+    SendMessageW(scrollTooltip,TTM_SETMAXTIPWIDTH,0,Scale(scrollToolbar,300));
     int x=7;for(int id:scrollActions){auto button=Button(scrollToolbar,id,ScrollTitle(id),x,7,34,34,BS_OWNERDRAW);SendMessageW(button,WM_SETFONT,reinterpret_cast<WPARAM>(uiFont),TRUE);TOOLINFOW tip{sizeof(tip)};tip.uFlags=TTF_IDISHWND|TTF_SUBCLASS;tip.hwnd=scrollToolbar;tip.uId=reinterpret_cast<UINT_PTR>(button);tip.lpszText=const_cast<wchar_t*>(ScrollTitle(id));SendMessageW(scrollTooltip,TTM_ADDTOOLW,0,reinterpret_cast<LPARAM>(&tip));x+=39;if(id==130||id==119)x+=6;}
     UpdateScrollControls();
 }
@@ -103,7 +105,14 @@ RECT ScrollPreviewViewport(HWND hwnd){
     RECT r{};
     GetClientRect(hwnd,&r);
     const int inset=Scale(hwnd,14);
-    return {inset,Scale(hwnd,87),r.right-inset,r.bottom-inset};
+    auto dc=GetDC(hwnd);
+    auto font=Font(type::caption,GetDpiForWindow(hwnd));
+    auto old=SelectObject(dc,font);
+    RECT status{inset,0,r.right-inset,0};
+    DrawTextW(dc,scrollStatus.c_str(),-1,&status,DT_CALCRECT|DT_WORDBREAK|DT_NOPREFIX);
+    SelectObject(dc,old);DeleteObject(font);ReleaseDC(hwnd,dc);
+    const auto top=std::max<LONG>(Scale(hwnd,87),Scale(hwnd,48)+status.bottom);
+    return {inset,top,r.right-inset,r.bottom-inset};
 }
 int ScrollPreviewLimit(HWND hwnd){
     if(!stitcher)return 0;
@@ -216,9 +225,9 @@ void PaintScrollPreview(HWND hwnd,HDC dc,RECT client){
     const auto colors=ui::Colors(context);
     const int inset=Scale(hwnd,14);
     ui::Box(dc,client,colors.surface,ui::DialogBorder(context),Scale(hwnd,10));
-    Text(dc,context.english?L"Scrolling capture":L"长截图",{inset,Scale(hwnd,10),client.right-inset,Scale(hwnd,38)},15,colors.ink,true);
-    Text(dc,scrollStatus,{inset,Scale(hwnd,43),client.right-inset,Scale(hwnd,82)},11,colors.secondary,false,DT_LEFT|DT_WORDBREAK);
+    Text(dc,context.english?L"Scrolling capture":L"长截图",{inset,Scale(hwnd,10),client.right-inset,Scale(hwnd,38)},type::sectionTitle,colors.ink);
     const auto viewport=ScrollPreviewViewport(hwnd);
+    Text(dc,scrollStatus,{inset,Scale(hwnd,43),client.right-inset,viewport.top-Scale(hwnd,5)},type::caption,colors.secondary,DT_LEFT|DT_WORDBREAK|DT_NOPREFIX);
     if(IsRectEmpty(&viewport))return;
     Fill(dc,viewport,colors.canvas);
     auto saved=SaveDC(dc);

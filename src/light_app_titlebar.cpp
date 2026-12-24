@@ -89,7 +89,7 @@ void LightAppTitleBar::Paint(HDC dc) const {
     if (icon) DrawIconEx(dc, Scale(window_, 14), Scale(window_, 12), icon, Scale(window_, 20), Scale(window_, 20), 0, nullptr, DI_NORMAL);
     wchar_t title[256]{};
     GetWindowTextW(window_, title, ARRAYSIZE(title));
-    auto font = Font(12, false, GetDpiForWindow(window_));
+    auto font = Font(type::badge, GetDpiForWindow(window_));
     auto old = SelectObject(dc, font);
     SetBkMode(dc, TRANSPARENT);
     SetTextColor(dc, colors.ink);

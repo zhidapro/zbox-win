@@ -334,7 +334,7 @@ def fresh():
         assert sentinel.read_text(encoding="utf-8") == "kept"
     local = folder / "batch" / "Local"
     root = local / "zBox"
-    package = next((mirror / "packages" / "official.recording").glob("*.zbox"))
+    package = mirror / "packages" / "official.recording" / (versions["official.recording"] + ".zbox")
     original = package.read_bytes()
     package.write_bytes(original[:20]+bytes([original[20]^1])+original[21:])
     with host(exe, local, mirror) as (h, proc):

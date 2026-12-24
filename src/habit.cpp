@@ -74,7 +74,7 @@ void Calendar(Surface& s,int width){
     const int legend=top+126+(count/7)*42+10;
     const int cardHeight=legend-top+82;
     s.Card(24,top,CalendarWidth,cardHeight);
-    s.Label(CalendarDate(weekView?weekAnchor:month,L"yyyy'年'M'月'",L"MMMM yyyy"),42,top+14,190,28,16,true,CLR_INVALID,Ellipsis);
+    s.Label(CalendarDate(weekView?weekAnchor:month,L"yyyy'年'M'月'",L"MMMM yyyy"),42,top+14,190,28,type::sectionTitle,CLR_INVALID,Ellipsis);
     for(int id:{1010,1011}){
         const auto arrow=id==1010?L"‹":L"›";
         s.Btn(id,arrow,arrow,id==1010?240:272,top+14,24,27);
@@ -87,7 +87,7 @@ void Calendar(Surface& s,int width){
     s.buttons[1015]={.look=ButtonLook::Soft,.selected=weekView,.background=p.soft};
     const wchar_t* dayZh[]={L"一",L"二",L"三",L"四",L"五",L"六",L"日"};
     const wchar_t* dayEn[]={L"M",L"T",L"W",L"T",L"F",L"S",L"S"};
-    for(int i=0;i<7;++i)s.Label(context.english?dayEn[i]:dayZh[i],42+i*37,top+100,32,22,10,false,p.secondary,Centered);
+    for(int i=0;i<7;++i)s.Label(context.english?dayEn[i]:dayZh[i],42+i*37,top+100,32,22,type::caption,p.secondary,Centered);
     std::map<std::string,unsigned> dots;
     for(const auto& row:calendarRecords)
         dots[row.day]|=row.status=="completed"?2u:row.status=="ignored"?4u:1u;
@@ -99,7 +99,7 @@ void Calendar(Surface& s,int width){
         const int id=1100+i;
         s.Btn(id,label.c_str(),label.c_str(),42+(i%7)*37,top+126+(i/7)*42,32,37,day==selectedDay);
         const auto ink=day==today?p.accent:!weekView&&day.substr(0,7)!=month.substr(0,7)?Mix(p.surface,p.secondary,56):p.ink;
-        s.buttons[id]={.look=ButtonLook::Date,.ink=ink,.background=p.surface,.dateDots=dots[day]};
+        s.buttons[id]={.look=ButtonLook::Date,.ink=ink,.background=p.surface,.dateDots=dots[day],.style=day==today?type::control:type::body};
     }
     s.Block(42,legend,254,1,p.line);
     const std::wstring keys[]={Tr(L"待提醒",L"Upcoming"),Tr(L"已完成",L"Completed"),Tr(L"已忽略",L"Skipped")};
@@ -107,7 +107,7 @@ void Calendar(Surface& s,int width){
     for(int i=0;i<3;++i){
         const int x=42+i*84;
         s.Block(x,legend+19,6,6,keyColors[i],3);
-        s.Label(keys[i],x+9,legend+10,74,24,10,false,keyColors[i]);
+        s.Label(keys[i],x+9,legend+10,74,24,type::caption,keyColors[i]);
     }
     s.Btn(1012,L"回到今天",L"Today",37,legend+39,84,30);
     s.Btn(1013,L"取消日期选择",L"Clear selection",183,legend+39,116,30);
@@ -115,15 +115,15 @@ void Calendar(Surface& s,int width){
     const int todayY=top+cardHeight+16;
     const Statistics todayStats(store->Occurrences(today,today));
     s.Card(24,todayY,CalendarWidth,124);
-    s.Label(Tr(L"今天的小积累",L"Today, so far"),42,todayY+14,168,24,13,true);
-    s.Label(CalendarDate(today,L"M/d",L"M/d"),235,todayY+14,61,24,10,false,p.secondary,RightAligned);
+    s.Label(Tr(L"今天的小积累",L"Today, so far"),42,todayY+14,168,24,type::headline);
+    s.Label(CalendarDate(today,L"M/d",L"M/d"),235,todayY+14,61,24,type::caption,p.secondary,RightAligned);
     const wchar_t* todayLabels[]={L"提醒",L"完成",L"忽略"};
     const wchar_t* todayEnglish[]={L"Reminded",L"Done",L"Skipped"};
     const int todayValues[]={todayStats.reminded,todayStats.completed,todayStats.ignored};
     for(int i=0;i<3;++i){
         const int x=42+i*90;
-        s.Label(Tr(todayLabels[i],todayEnglish[i]),x,todayY+52,76,18,10,false,p.secondary);
-        s.Label(std::to_wstring(todayValues[i]),x,todayY+73,76,30,22,true);
+        s.Label(Tr(todayLabels[i],todayEnglish[i]),x,todayY+52,76,18,type::caption,p.secondary);
+        s.Label(std::to_wstring(todayValues[i]),x,todayY+73,76,30,{22,FW_SEMIBOLD});
     }
     s.leftHeight=todayY+148;
 
@@ -131,16 +131,16 @@ void Calendar(Surface& s,int width){
         CalendarDate(selectedDay,L"M'月'd'日'dddd",L"dddd, MMM d");
     const bool wrap=area<550;
     const int filterX=wrap?right:right+area-312,filterY=top+(wrap?38:0);
-    s.Label(heading,right,top,wrap?area:area-324,32,16,true,CLR_INVALID,Ellipsis);
+    s.Label(heading,right,top,wrap?area:area-324,32,type::sectionTitle,CLR_INVALID,Ellipsis);
     s.Btn(1016,L"已完成/忽略",L"Handled",filterX,filterY,98,30);
     s.Btn(1017,L"已过期",L"Overdue",filterX+106,filterY,86,30);
-    s.buttons[1016]={.look=ButtonLook::Filter,.selected=handled};
-    s.buttons[1017]={.look=ButtonLook::Filter,.selected=expired};
+    s.buttons[1016]={.look=ButtonLook::Filter,.selected=handled,.style=type::caption};
+    s.buttons[1017]={.look=ButtonLook::Filter,.selected=expired,.style=type::caption};
     GroupChoice(s,filterX+200,filterY,112,30);
     for(int id:{1016,1017,1020})EnableWindow(s.controls.at(id).window,!selectedDay.empty());
     s.Label(selectedDay.empty()?Tr(L"仅当前日历范围内，从现在起的未完成提醒",L"Pending reminders from now, within this period"):
         Tr(L"按计划时间排列 · 点击事项查看记录",L"By scheduled time · Open an item to see its log"),
-        right,filterY+38,area,22,11,false,p.secondary,Ellipsis);
+        right,filterY+38,area,22,type::caption,p.secondary,Ellipsis);
     const auto rangeStart=selectedDay.empty()?(weekView?begin:month):selectedDay;
     const auto rangeEnd=selectedDay.empty()?(weekView?end:MonthEnd(month)):selectedDay;
     const auto records=store->Occurrences(rangeStart,rangeEnd);
@@ -161,7 +161,7 @@ void Calendar(Surface& s,int width){
     auto drawRows=[&](const std::wstring& title,const std::vector<Occurrence>& rows){
         if(rows.empty())return;
         constexpr int rowHeight=67;
-        s.Label(title+L" · "+std::to_wstring(rows.size()),right,y,area,20,10,false,p.secondary);
+        s.Label(title+L" · "+std::to_wstring(rows.size()),right,y,area,20,type::badge,p.secondary);
         y+=25;
         s.Card(right,y,area,int(rows.size())*rowHeight);
         for(const auto& row:rows){
@@ -170,23 +170,23 @@ void Calendar(Surface& s,int width){
             const bool overdue=row.nextAt<now&&row.status=="pending";
             const bool done=row.status=="completed";
             const int nameX=right+111,nameWidth=area-275;
-            if(selectedDay.empty())s.Label(CalendarDate(row.day,L"M/d",L"M/d"),right+12,y+13,44,16,9,false,p.secondary);
-            s.Label(Wide(row.time),right+12,y+(selectedDay.empty()?28:18),46,27,11,false,p.secondary);
+            if(selectedDay.empty())s.Label(CalendarDate(row.day,L"M/d",L"M/d"),right+12,y+11,44,19,type::caption,p.secondary);
+            s.Label(Wide(row.time),right+12,y+(selectedDay.empty()?28:18),46,27,type::caption,p.secondary);
             s.Glyph(row.habit.kind,right+61,y+14,38);
             const auto name=Wide(row.habit.name);
-            s.Btn(4500+index,name.c_str(),name.c_str(),nameX,y+9,std::min(nameWidth,std::max(58,MulDiv(MeasureText(s.window,name,13).cx,96,GetDpiForWindow(s.window))+12)),25);
-            s.buttons[4500+index]={.look=ButtonLook::Link,.ink=p.ink,.background=p.surface};
+            s.Btn(4500+index,name.c_str(),name.c_str(),nameX,y+9,std::min(nameWidth,std::max(58,MulDiv(MeasureText(s.window,name,type::rowTitle).cx,96,GetDpiForWindow(s.window))+12)),25);
+            s.buttons[4500+index]={.look=ButtonLook::Link,.ink=p.ink,.background=p.surface,.style=type::rowTitle};
             auto description=GroupLabel(row.habit.group)+L" · "+Progress(row.habit,row.day,records).Label();
             if(overdue)description+=Tr(L" · 已过期",L" · Overdue");
             if(row.snoozes)description+=Tr(L" · 已延后",L" · Snoozed");
-            s.Label(description,nameX,y+35,nameWidth,22,11,false,p.secondary,Ellipsis);
+            s.Label(description,nameX,y+35,nameWidth,22,type::caption,p.secondary,Ellipsis);
             const auto action=row.status!="pending"?(done?Tr(L"已完成",L"Done"):Tr(L"已忽略",L"Skipped")):
                 overdue?Tr(L"补记",L"Log"):row.habit.goal=="each"?Tr(L"完成",L"Done"):L"+"+Wide(Number(row.habit.increment)+" "+row.habit.unit);
             const int actions=right+area-146;
             s.Btn(2000+index,action.c_str(),action.c_str(),actions,y+19,99,28);
             s.buttons[2000+index]={.look=row.status=="pending"?ButtonLook::Regular:ButtonLook::Link,
                 .icon=row.status!="pending"&&!done?nullptr:L"check",
-                .ink=done?ProgressColor(p):row.status=="ignored"?p.secondary:p.ink,.background=p.surface};
+                .ink=done?ProgressColor(p):row.status=="ignored"?p.secondary:p.ink,.background=p.surface,.style=row.status=="pending"?type::badge:type::caption};
             EnableWindow(s.controls.at(2000+index).window,row.day<=today);
             s.Btn(1500+index,L"更多操作",L"More actions",right+area-38,y+18,28,30);
             s.buttons[1500+index]={.look=ButtonLook::Link,.iconOnly=true,.icon=L"more",.ink=p.secondary,.background=p.surface};
@@ -201,15 +201,15 @@ void Calendar(Surface& s,int width){
         s.Card(right,y,area,228);
         s.Glyph("book",right+(area-48)/2,y+30,48);
         s.Label(habits.empty()?Tr(L"从一个小习惯开始",L"Start a small ritual"):Tr(L"这段时间，留给自己",L"A little space for yourself"),
-            right+16,y+89,area-32,30,17,true,CLR_INVALID,Centered);
+            right+16,y+89,area-32,30,type::headline,CLR_INVALID,Centered);
         s.Label(Tr(L"试试其他日期或筛选，也可以新建一个习惯。",L"Try another date or filter, or create a habit."),
-            right+20,y+125,area-40,26,12,false,p.secondary,Centered|DT_END_ELLIPSIS);
+            right+20,y+125,area-40,26,type::caption,p.secondary,Centered|DT_END_ELLIPSIS);
         s.Btn(1040,L"新建习惯",L"New habit",right+(area-126)/2,y+166,126,32,true);
         s.buttons[1040].background=p.surface;
         y+=242;
     }
     s.Label(Tr(L"打卡会累加当日目标；忽略只影响本次提醒。",L"Check-ins add to your goal. Skipping affects this occurrence only."),
-        right,y,area,24,10,false,p.secondary,Ellipsis);
+        right,y,area,24,type::caption,p.secondary,Ellipsis);
     s.contentHeight=y+48;
 }
 void Habits(Surface& s,int width){
@@ -255,31 +255,31 @@ void Habits(Surface& s,int width){
         const double ratio=std::clamp(progress.target>0?progress.value/progress.target:0.,0.,1.);
         s.Card(cx,cy,cell,cardHeight);
         s.Glyph(habit.kind,cx+18,cy+18,38);
-        s.Label(GroupLabel(habit.group),cx+62,cy+19,cell-80,38,10,false,p.secondary,RightAligned|DT_END_ELLIPSIS);
-        s.Label(Wide(habit.name),cx+18,cy+66,cell-36,26,14,true,CLR_INVALID,Ellipsis);
+        s.Label(GroupLabel(habit.group),cx+62,cy+19,cell-80,38,type::caption,p.secondary,RightAligned|DT_END_ELLIPSIS);
+        s.Label(Wide(habit.name),cx+18,cy+66,cell-36,26,type::headline,CLR_INVALID,Ellipsis);
         std::wstring schedule=Frequency(habit)+L" · ";
         for(size_t j=0;j<habit.times.size();++j){
             if(j)schedule+=L" / ";
             schedule+=Wide(habit.times[j]);
         }
-        s.Label(schedule,cx+18,cy+97,cell-36,39,11,false,p.secondary,DT_WORDBREAK|DT_END_ELLIPSIS);
+        s.Label(schedule,cx+18,cy+97,cell-36,39,type::caption,p.secondary,DT_WORDBREAK|DT_END_ELLIPSIS);
         s.Block(cx+18,cy+141,cell-36,6,p.soft,3);
         s.Block(cx+18,cy+141,std::max(6,int((cell-36)*ratio)),6,ProgressColor(p),3);
-        s.Label(progress.Label(),cx+18,cy+160,cell-105,25,11,false,p.secondary,Ellipsis);
+        s.Label(progress.Label(),cx+18,cy+160,cell-105,25,type::caption,p.secondary,Ellipsis);
         const auto state=habit.archived?Tr(L"已归档",L"Archived"):habit.paused?Tr(L"已暂停",L"Paused"):
             std::to_wstring(int(ratio*100))+L"%";
-        s.Label(state,cx+cell-92,cy+160,74,25,11,false,p.secondary,RightAligned);
+        s.Label(state,cx+cell-92,cy+160,74,25,type::caption,p.secondary,RightAligned);
         s.Block(cx+18,cy+191,cell-36,1,p.line);
         s.Btn(3500+int(i),L"记录与详情",L"History & details",cx+14,cy+197,context.english?139:124,28);
-        s.buttons[3500+int(i)]={.look=ButtonLook::Link,.icon=L"clock",.background=p.surface};
+        s.buttons[3500+int(i)]={.look=ButtonLook::Link,.icon=L"clock",.background=p.surface,.style=type::caption};
         s.Btn(3000+int(i),L"编辑",L"Edit",cx+cell-80,cy+197,62,28);
-        s.buttons[3000+int(i)]={.icon=L"edit",.background=p.surface};
+        s.buttons[3000+int(i)]={.icon=L"edit",.background=p.surface,.style=type::badge};
     }
     s.contentHeight=start+((int(displayHabits.size())+columns-1)/columns)*(cardHeight+16)+8;
     if(displayHabits.empty()){
         s.Card(24,start,width-48,230);
         s.Glyph("book",(width-48)/2,start+38,48);
-        s.Label(Tr(L"还没有这样的习惯",L"No habits here yet"),48,start+102,width-96,30,17,true,CLR_INVALID,Centered);
+        s.Label(Tr(L"还没有这样的习惯",L"No habits here yet"),48,start+102,width-96,30,type::headline,CLR_INVALID,Centered);
         s.Btn(1040,L"新建习惯",L"New habit",(width-126)/2,start+150,126,32,true);
         s.buttons[1040].background=p.surface;
         s.contentHeight=start+254;
@@ -290,11 +290,11 @@ void Stats(Surface&s,int width){
     const auto teal=ProgressColor(p);
     if(selectedDay.empty()||selectedDay>Day())selectedDay=Day();
     s.Label(statsByHabit?Tr(L"每个习惯，都看得更清楚",L"A closer look at each habit"):
-        Tr(L"每天，都有一点进步",L"Small steps add up"),24,ContentTop,width-472,30,17,true);
+        Tr(L"每天，都有一点进步",L"Small steps add up"),24,ContentTop,width-472,30,type::sectionTitle);
     s.Label(Tr(L"提醒按首次送达去重；延后重弹不重复计数。",L"Reminders count unique occurrences, excluding repeat snoozes."),
-        24,ContentTop+33,width-48,20,11,false,p.secondary,Ellipsis);
+        24,ContentTop+33,width-48,20,type::caption,p.secondary,Ellipsis);
     s.Btn(1310,L"‹",L"‹",width-370,ContentTop,30);
-    s.Label(Wide(selectedDay),width-330,ContentTop,114,32,13,false,p.ink,Centered);
+    s.Label(Wide(selectedDay),width-330,ContentTop,114,32,type::reading,p.ink,Centered);
     s.Btn(1311,L"›",L"›",width-206,ContentTop,30);
     EnableWindow(s.controls[1311].window,selectedDay<Day());
     s.Btn(1302,L"导出 CSV",L"Export CSV",width-162,ContentTop,138,32);
@@ -319,13 +319,13 @@ void Stats(Surface&s,int width){
             const auto& habit=habits[index];
             statHabit=habit.id;
             if(!statRange)from=std::min(selectedDay,store->FirstDay(statHabit).value_or(selectedDay));
-            s.Label(Tr(L"选择习惯",L"Choose habit"),width-330,ContentTop+65,88,34,11,false,p.secondary);
+            s.Label(Tr(L"选择习惯",L"Choose habit"),width-330,ContentTop+65,88,34,type::caption,p.secondary);
             s.Choice(1303,names,index,width-236,ContentTop+65,212,34);
             s.Card(24,metricsY,width-48,68);
             s.Glyph(habit.kind,42,metricsY+15,38);
-            s.Label(Wide(habit.name),92,metricsY+12,width-518,24,14,true,CLR_INVALID,Ellipsis);
-            s.Label(Frequency(habit)+L" · "+Wide(Number(habit.target)+" "+habit.unit),92,metricsY+36,width-518,20,11,false,p.secondary,Ellipsis);
-            s.Label(Wide(from+" – "+selectedDay),width-430,metricsY+18,204,32,11,false,p.secondary,RightAligned);
+            s.Label(Wide(habit.name),92,metricsY+12,width-518,24,type::headline,CLR_INVALID,Ellipsis);
+            s.Label(Frequency(habit)+L" · "+Wide(Number(habit.target)+" "+habit.unit),92,metricsY+36,width-518,20,type::caption,p.secondary,Ellipsis);
+            s.Label(Wide(from+" – "+selectedDay),width-430,metricsY+18,204,32,type::caption,p.secondary,RightAligned);
             s.Choice(1304,{Tr(L"最近 7 天",L"Last 7 days"),Tr(L"最近 30 天",L"Last 30 days"),Tr(L"全部历史",L"All history")},
                 statRange==7?0:statRange==30?1:2,width-204,metricsY+16,162,34);
             metricsY+=86;
@@ -341,26 +341,26 @@ void Stats(Surface&s,int width){
         if(occurrence.day>=from)statsRows.push_back(occurrence);
     }
     Statistics total(statsRows);int values[]={total.reminded,total.completed,total.ignored,total.snoozed};const wchar_t*zh[]={L"提醒次数",L"完成次数",L"忽略次数",L"延后次数"};const wchar_t*en[]={L"Reminded",L"Completed",L"Skipped",L"Snoozed"};int cell=(width-84)/4;
-    for(int i=0;i<4;++i){int x=24+i*(cell+12);s.Card(x,metricsY,cell,94);s.Label(Tr(zh[i],en[i]),x+18,metricsY+15,cell-36,23,11,false,p.secondary);s.Label(std::to_wstring(values[i]),x+18,metricsY+45,cell-36,36,30,true);}
-    int chartY=metricsY+120,chartWidth=width-365,heatX=width-309;s.Card(24,chartY,chartWidth,298);s.Label(Tr(L"近 7 天的节奏",L"Your last 7 days"),42,chartY+14,chartWidth-36,26,16,true);s.Label(Tr(L"点击查看当天记录",L"Select a day to see its records"),42,chartY+47,chartWidth-36,20,11,false,p.secondary);
+    for(int i=0;i<4;++i){int x=24+i*(cell+12);s.Card(x,metricsY,cell,94);s.Label(Tr(zh[i],en[i]),x+18,metricsY+15,cell-36,23,type::caption,p.secondary);s.Label(std::to_wstring(values[i]),x+18,metricsY+45,cell-36,36,{30,FW_SEMIBOLD});}
+    int chartY=metricsY+120,chartWidth=width-365,heatX=width-309;s.Card(24,chartY,chartWidth,298);s.Label(Tr(L"近 7 天的节奏",L"Your last 7 days"),42,chartY+14,chartWidth-36,26,type::headline);s.Label(Tr(L"点击查看当天记录",L"Select a day to see its records"),42,chartY+47,chartWidth-36,20,type::caption,p.secondary);
     calendarDays.clear();int chartCell=(chartWidth-48)/7,peak=1;std::vector<std::array<int,3>> counts;
     for(int i=0;i<7;++i){auto day=AddDays(selectedDay,i-6);calendarDays.push_back(day);std::vector<Occurrence> rows;for(auto occurrence:byDay[day])rows.push_back(*occurrence);Statistics n(rows);counts.push_back({n.reminded,n.completed,n.ignored});peak=std::max({peak,n.reminded,n.completed,n.ignored});}
-    for(int i=0;i<7;++i){int x=48+i*chartCell;for(int j=0;j<3;++j){int bar=112*counts[i][j]/peak;if(bar)s.Block(x+chartCell/2-20+j*14,chartY+208-bar,11,bar,j==0?p.accent:j==1?teal:p.secondary,3);}auto label=Wide(calendarDays[i].substr(5));s.Btn(1400+i,label.c_str(),label.c_str(),x,chartY+220,chartCell-4,27);s.buttons[1400+i]={.look=ButtonLook::Link,.ink=p.secondary,.background=p.surface};}
+    for(int i=0;i<7;++i){int x=48+i*chartCell;for(int j=0;j<3;++j){int bar=112*counts[i][j]/peak;if(bar)s.Block(x+chartCell/2-20+j*14,chartY+208-bar,11,bar,j==0?p.accent:j==1?teal:p.secondary,3);}auto label=Wide(calendarDays[i].substr(5));s.Btn(1400+i,label.c_str(),label.c_str(),x,chartY+220,chartCell-4,27);s.buttons[1400+i]={.look=ButtonLook::Link,.ink=p.secondary,.background=p.surface,.style=type::caption};}
     const std::wstring legend[]={Tr(L"提醒",L"Reminded"),Tr(L"完成",L"Done"),Tr(L"忽略",L"Skipped")};
     const COLORREF series[]={p.accent,teal,p.secondary};
     for(int i=0;i<3;++i){
         const int x=42+i*84;
         s.Block(x,chartY+268,7,7,series[i],2);
-        s.Label(legend[i],x+12,chartY+260,70,22,10,false,p.secondary);
+        s.Label(legend[i],x+12,chartY+260,70,22,type::caption,p.secondary);
     }
-    s.Card(heatX,chartY,285,298);s.Label(Tr(L"当月习惯达成",L"This month’s habit goals"),heatX+18,chartY+14,249,26,14,true);s.Label(Tr(L"颜色越深，达标习惯越多",L"Darker days mean more goals met"),heatX+18,chartY+47,249,22,11,false,p.secondary);
+    s.Card(heatX,chartY,285,298);s.Label(Tr(L"当月习惯达成",L"This month’s habit goals"),heatX+18,chartY+14,249,26,type::headline);s.Label(Tr(L"颜色越深，达标习惯越多",L"Darker days mean more goals met"),heatX+18,chartY+47,249,22,type::caption,p.secondary);
     int offset=(Weekday(first)+5)%7,days=std::stoi(MonthEnd(first).substr(8));
-    for(int i=0;i<days;++i){auto day=AddDays(first,i);double progress=0;int planned=0;for(auto&h:habits){if(statsByHabit&&h.id!=statHabit)continue;double amount=0;int completed=0,records=0;for(auto o:byDay[day])if(h.Shares(o->habit)){++records;if(o->status=="completed"){amount+=o->amount;++completed;}}if(records){++planned;double percent=h.goal=="each"?double(completed)/std::max(size_t(1),h.times.size()):amount/h.target;progress+=statsByHabit?std::min(1.,percent):percent>=1?1:0;}}if(planned)progress/=planned;auto label=std::to_wstring(i+1);int pos=i+offset;s.Btn(1450+i,label.c_str(),label.c_str(),heatX+18+(pos%7)*36,chartY+83+(pos/7)*29,31,25);bool future=day>selectedDay;EnableWindow(s.controls[1450+i].window,!future);double alpha=future?.03:.08+progress*.75;auto mix=[&](int a,int b){return int(a+(b-a)*alpha);};s.buttons[1450+i]={.look=ButtonLook::Date,.fill=RGB(mix(GetRValue(p.surface),GetRValue(teal)),mix(GetGValue(p.surface),GetGValue(teal)),mix(GetBValue(p.surface),GetBValue(teal))),.background=p.surface};}
-    s.Label(Tr(L"未来日期不参与达成率计算。",L"Future days are excluded from progress."),heatX+18,chartY+264,249,24,10,false,p.secondary,DT_WORDBREAK);
-    int y=chartY+322;s.Label(statsByHabit?Tr(L"每天的提醒记录",L"Daily reminder history"):Tr(L"当天习惯",L"Habits on this day"),24,y,width-48,28,16,true);y+=40;
-    int metricX=width-340;s.Label(statsByHabit?Tr(L"日期",L"Date"):Tr(L"习惯",L"Habit"),24,y,200,22,11,false,p.secondary);s.Label(Tr(L"完成量 / 目标",L"Progress / goal"),width-510,y,160,22,11,false,p.secondary);for(int i=0;i<4;++i)s.Label(Tr(zh[i],en[i]),metricX+i*78,y,74,22,10,false,p.secondary);y+=32;
+    for(int i=0;i<days;++i){auto day=AddDays(first,i);double progress=0;int planned=0;for(auto&h:habits){if(statsByHabit&&h.id!=statHabit)continue;double amount=0;int completed=0,records=0;for(auto o:byDay[day])if(h.Shares(o->habit)){++records;if(o->status=="completed"){amount+=o->amount;++completed;}}if(records){++planned;double percent=h.goal=="each"?double(completed)/std::max(size_t(1),h.times.size()):amount/h.target;progress+=statsByHabit?std::min(1.,percent):percent>=1?1:0;}}if(planned)progress/=planned;auto label=std::to_wstring(i+1);int pos=i+offset;s.Btn(1450+i,label.c_str(),label.c_str(),heatX+18+(pos%7)*36,chartY+83+(pos/7)*29,31,25);bool future=day>selectedDay;EnableWindow(s.controls[1450+i].window,!future);double alpha=future?.03:.08+progress*.75;auto mix=[&](int a,int b){return int(a+(b-a)*alpha);};s.buttons[1450+i]={.look=ButtonLook::Date,.fill=RGB(mix(GetRValue(p.surface),GetRValue(teal)),mix(GetGValue(p.surface),GetGValue(teal)),mix(GetBValue(p.surface),GetBValue(teal))),.background=p.surface,.style=type::caption};}
+    s.Label(Tr(L"未来日期不参与达成率计算。",L"Future days are excluded from progress."),heatX+18,chartY+264,249,24,type::caption,p.secondary,DT_WORDBREAK);
+    int y=chartY+322;s.Label(statsByHabit?Tr(L"每天的提醒记录",L"Daily reminder history"):Tr(L"当天习惯",L"Habits on this day"),24,y,width-48,28,type::sectionTitle);y+=40;
+    int metricX=width-340;s.Label(statsByHabit?Tr(L"日期",L"Date"):Tr(L"习惯",L"Habit"),24,y,200,22,type::tableHeader,p.secondary);s.Label(Tr(L"完成量 / 目标",L"Progress / goal"),width-510,y,160,22,type::tableHeader,p.secondary);for(int i=0;i<4;++i)s.Label(Tr(zh[i],en[i]),metricX+i*78,y,74,22,type::tableHeader,p.secondary);y+=32;
     displayRows.clear();displayHabits.clear();
-    auto row=[&](int id,const std::wstring& title,const Habit& h,const std::string& day){std::vector<Occurrence> rows;double amount=0;int completed=0;for(auto o:byDay[day])if(h.Shares(o->habit)){rows.push_back(*o);if(o->status=="completed"){amount+=o->amount;++completed;}}Statistics n(rows);s.Btn(id,title.c_str(),title.c_str(),24,y,std::min(std::max(110,MulDiv(MeasureText(s.window,title,13).cx,96,GetDpiForWindow(s.window))+14),width-550),34);s.buttons[id]={.look=ButtonLook::Link};s.Block(24,y+37,width-48,1,p.line);s.Label(h.goal=="each"?std::to_wstring(completed)+L" / "+std::to_wstring(h.times.size()):Wide(Number(amount)+" / "+Number(h.target)+" "+h.unit),width-510,y,160,34,12);int values[]={n.reminded,n.completed,n.ignored,n.snoozed};for(int i=0;i<4;++i)s.Label(std::to_wstring(values[i]),metricX+i*78,y,74,34,12);y+=46;};
+    auto row=[&](int id,const std::wstring& title,const Habit& h,const std::string& day){std::vector<Occurrence> rows;double amount=0;int completed=0;for(auto o:byDay[day])if(h.Shares(o->habit)){rows.push_back(*o);if(o->status=="completed"){amount+=o->amount;++completed;}}Statistics n(rows);s.Btn(id,title.c_str(),title.c_str(),24,y,std::min(std::max(110,MulDiv(MeasureText(s.window,title,type::body).cx,96,GetDpiForWindow(s.window))+14),width-550),34);s.buttons[id]={.look=ButtonLook::Link,.style=type::body};s.Block(24,y+37,width-48,1,p.line);s.Label(h.goal=="each"?std::to_wstring(completed)+L" / "+std::to_wstring(h.times.size()):Wide(Number(amount)+" / "+Number(h.target)+" "+h.unit),width-510,y,160,34,type::body);int values[]={n.reminded,n.completed,n.ignored,n.snoozed};for(int i=0;i<4;++i)s.Label(std::to_wstring(values[i]),metricX+i*78,y,74,34,type::body);y+=46;};
     if(statsByHabit){auto h=std::find_if(habits.begin(),habits.end(),[](auto&h){return h.id==statHabit;});if(h!=habits.end()){for(auto day=selectedDay;day>=from&&calendarDays.size()<3661;day=AddDays(day,-1)){int id=8000+int(calendarDays.size());calendarDays.push_back(day);row(id,Wide(day),*h,day);}}}else{for(auto&h:habits){displayHabits.push_back(h);row(5000+int(displayHabits.size())-1,Wide(h.name),h,selectedDay);}}
     s.contentHeight=y+24;
 }
@@ -391,8 +391,8 @@ void BuildMain(){
     s.splitX=tab==0?CalendarRight-12:0;
     groups=store->Groups();
     const auto p=ui::Colors(context);
-    s.Label(Tr(L"习惯提醒",L"Habit Reminders"),84,22,width-460,32,23,true);
-    s.Label(Tr(L"给日常一点温柔的秩序",L"A little rhythm for everyday life"),84,54,width-460,22,12,false,p.secondary);
+    s.Label(Tr(L"习惯提醒",L"Habit Reminders"),84,22,width-460,32,type::windowTitle);
+    s.Label(Tr(L"给日常一点温柔的秩序",L"A little rhythm for everyday life"),84,54,width-460,22,type::caption,p.secondary);
     const bool paused=store->Metadata("pausedDay")==Day();
     const bool dark=ui::IsDark(context);
     s.Btn(1005,paused?L"恢复提醒":L"暂停今天",paused?L"Resume reminders":L"Pause today",width-310,30,154,32);
@@ -405,7 +405,7 @@ void BuildMain(){
     const wchar_t* icons[]={L"grid",L"clipboard",L"chart"};
     s.Block(24,132,width-48,1,p.line);
     for(int i=0,x=24;i<3;++i){
-        const int tabWidth=MulDiv(MeasureText(s.window,Tr(tabZh[i],tabEn[i]),13).cx,96,GetDpiForWindow(s.window))+34;
+        const int tabWidth=MulDiv(MeasureText(s.window,Tr(tabZh[i],tabEn[i]),type::control).cx,96,GetDpiForWindow(s.window))+34;
         s.Btn(1001+i,tabZh[i],tabEn[i],x,96,tabWidth,36);
         s.buttons[1001+i]={.look=ButtonLook::Tab,.selected=tab==i,.icon=icons[i]};
         x+=tabWidth+20;
@@ -434,10 +434,10 @@ void PaintMain(HWND window,HDC dc){
         const auto dot=preferences.background&&!paused?ProgressColor(p):p.secondary;
         const int y=client.bottom-Scale(window,20);
         ui::Box(dc,{Scale(window,24),y,Scale(window,30),y+Scale(window,6)},dot,dot,Scale(window,3));
-        Text(dc,status,{Scale(window,38),client.bottom-Scale(window,31),client.right-Scale(window,320),client.bottom-Scale(window,3)},11,p.secondary);
+        Text(dc,status,{Scale(window,38),client.bottom-Scale(window,31),client.right-Scale(window,320),client.bottom-Scale(window,3)},type::caption,p.secondary);
         Text(dc,Tr(L"本地保存 · 跟随 ZBox 外观",L"Saved locally · Follows ZBox appearance"),
             {client.right-Scale(window,340),client.bottom-Scale(window,31),client.right-Scale(window,24),client.bottom-Scale(window,3)},
-            11,p.secondary,false,DT_RIGHT|DT_VCENTER|DT_SINGLELINE);
+            type::caption,p.secondary,DT_RIGHT|DT_VCENTER|DT_SINGLELINE);
     }
     const RECT bar{0,0,client.right,Scale(window,Header)};
     if(RectVisible(dc,&bar))titleBar.Paint(dc);
@@ -476,10 +476,10 @@ void ShowReminder(const Occurrence* row,const std::vector<Occurrence>& missed,bo
     popup.Theme();
     const auto dpi=GetDpiForWindow(reminder);
     int y=padding;
-    auto label=[&](const std::wstring& text,int size,bool bold,COLORREF ink,int gap){
-        const auto measured=MeasureText(reminder,text,size,bold,innerWidth);
-        const int height=std::max(size+3,(int(measured.cy)*96+int(dpi)-1)/int(dpi)+1);
-        popup.Label(text,padding,y,innerWidth,height,size,bold,ink,DT_WORDBREAK|DT_EDITCONTROL);
+    auto label=[&](const std::wstring& text,TextStyle style,COLORREF ink,int gap){
+        const auto measured=MeasureText(reminder,text,style,innerWidth);
+        const int height=std::max(style.size+3,(int(measured.cy)*96+int(dpi)-1)/int(dpi)+1);
+        popup.Label(text,padding,y,innerWidth,height,style,ink,DT_WORDBREAK|DT_EDITCONTROL);
         y+=height+gap;
     };
     std::wstring secondary,primary;
@@ -487,15 +487,15 @@ void ShowReminder(const Occurrence* row,const std::vector<Occurrence>& missed,bo
         const auto count=std::to_wstring(missed.size());
         const auto heading=context.english?count+(missed.size()==1?L" reminder was missed":L" reminders were missed"):
             L"有 "+count+L" 条错过的提醒";
-        label(heading,17,true,palette.ink,8);
+        label(heading,type::sectionTitle,palette.ink,8);
         label(Tr(L"休眠或安静时段的记录仍然保留，可在日历中补记。",
-            L"History is kept across sleep and quiet hours. You can log progress in the calendar."),13,false,palette.secondary,20);
+            L"History is kept across sleep and quiet hours. You can log progress in the calendar."),type::detail,palette.secondary,20);
         secondary=Tr(L"稍后查看",L"Later");
         primary=Tr(L"查看记录",L"View records");
     }else{
-        label(Wide(row->habit.name),17,true,palette.ink,8);
+        label(Wide(row->habit.name),type::sectionTitle,palette.ink,8);
         label(row->habit.note.empty()?Tr(L"给自己一点时间，完成这个小习惯。",
-            L"Take a moment for this little habit."):Wide(row->habit.note),13,false,palette.secondary,8);
+            L"Take a moment for this little habit."):Wide(row->habit.note),type::detail,palette.secondary,8);
         const Schedule queued(*store,preferences,double(time(nullptr)));
         const auto waiting=std::count_if(queued.due.begin(),queued.due.end(),[&](const auto& item){return item.id!=row->id;});
         auto hint=Tr(L"习惯提醒",L"Habit Reminders")+L" · "+Wide(row->time)+L" · "+Wide(Number(row->habit.increment)+" "+row->habit.unit);
@@ -503,20 +503,20 @@ void ShowReminder(const Occurrence* row,const std::vector<Occurrence>& missed,bo
             const auto count=std::to_wstring(waiting);
             hint+=context.english?L" · "+count+L" more waiting":L" · 还有 "+count+L" 条待处理";
         }
-        label(hint,11,false,palette.secondary,12);
-        popup.Label(Tr(L"稍后提醒",L"Later"),padding,y,56,26,12,false,palette.secondary);
+        label(hint,type::caption,palette.secondary,12);
+        popup.Label(Tr(L"稍后提醒",L"Later"),padding,y,56,26,type::caption,palette.secondary);
         const wchar_t* snoozeZh[]={L"5分钟",L"10分钟",L"30分钟",L"1小时"};
         const wchar_t* snoozeEn[]={L"5 min",L"10 min",L"30 min",L"1 hr"};
         for(int i=0;i<4;++i){
             popup.Btn(10+i,snoozeZh[i],snoozeEn[i],padding+64+i*74,y,66,26);
-            popup.buttons[10+i].fill=palette.canvas;
+            popup.buttons[10+i]={.fill=palette.canvas,.style=type::badge};
         }
         y+=26+16;
         secondary=Tr(L"忽略本次",L"Skip this time");
         primary=Tr(L"立刻完成",L"Complete now");
     }
     const int buttonHeight=summary?32:28;
-    const auto textWidth=std::max(MeasureText(reminder,secondary,13).cx,MeasureText(reminder,primary,13).cx);
+    const auto textWidth=std::max(MeasureText(reminder,secondary,type::control).cx,MeasureText(reminder,primary,type::control).cx);
     const int buttonWidth=std::max(summary?112:88,MulDiv(textWidth,96,dpi)+24);
     popup.Btn(2,secondary.c_str(),secondary.c_str(),panelWidth-padding-buttonWidth*2-10,y,buttonWidth,buttonHeight);
     popup.Btn(1,primary.c_str(),primary.c_str(),panelWidth-padding-buttonWidth,y,buttonWidth,buttonHeight,true);

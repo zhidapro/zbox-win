@@ -13,12 +13,12 @@ void DrawReminderButton(HWND window,const DRAWITEMSTRUCT& item,const ReminderCon
     auto rect=item.rcItem;
     if(item.itemState&ODS_SELECTED)OffsetRect(&rect,0,Scale(window,1));
     const auto ink=(item.itemState&ODS_DISABLED)?colors.secondary:primary?PrimaryInk(context):colors.ink;
-    Text(item.hDC,label,rect,13,ink,false,DT_CENTER|DT_VCENTER|DT_SINGLELINE|DT_NOPREFIX);
+    Text(item.hDC,label,rect,type::control,ink,DT_CENTER|DT_VCENTER|DT_SINGLELINE|DT_NOPREFIX);
 }
 namespace {
 using Palette=ThemePalette;
 struct Dialog {
-    HWND window{},owner{},primary{},secondary{},checkbox{};ReminderOption* option=nullptr;std::array<HWND,3> labels{};std::array<HFONT,3> fonts{};
+    HWND window{},owner{},primary{},secondary{},checkbox{};ReminderOption* option=nullptr;std::array<HWND,3> labels{};std::array<HFONT,4> fonts{};
     ReminderContext context;std::wstring app;const ReminderContent* custom=nullptr;bool statusOnly=false,done=false,confirmed=false;UINT dpi=96;HBRUSH brush{};Palette colors{};
     ~Dialog(){for(auto font:fonts)if(font)DeleteObject(font);if(brush)DeleteObject(brush);}
     int S(int x)const{return MulDiv(x,dpi,96);}
@@ -32,9 +32,11 @@ struct Dialog {
         SetWindowTextW(window,text[0].c_str());SetWindowTextW(primary,statusOnly?(en?L"Back":L"返回"):(en?L"Keep app running":L"保留轻应用"));
         if(secondary)SetWindowTextW(secondary,en?L"End and disable":L"结束并停用");
         if(custom){const auto& copy=en?custom->english:custom->chinese;text={copy.title,copy.body,copy.detail};SetWindowTextW(window,copy.title.c_str());SetWindowTextW(primary,copy.safe.c_str());if(secondary)SetWindowTextW(secondary,copy.action.c_str());}
-        for(size_t i=0;i<fonts.size();++i){if(fonts[i])DeleteObject(fonts[i]);fonts[i]=Font(i==0?17:i==1?13:11,i==0,dpi);SendMessageW(labels[i],WM_SETFONT,reinterpret_cast<WPARAM>(fonts[i]),FALSE);SetWindowTextW(labels[i],text[i].c_str());}
-        SendMessageW(primary,WM_SETFONT,reinterpret_cast<WPARAM>(fonts[1]),FALSE);if(secondary)SendMessageW(secondary,WM_SETFONT,reinterpret_cast<WPARAM>(fonts[1]),FALSE);
-        HDC dc=GetDC(window);auto old=SelectObject(dc,fonts[1]);int buttonWidth=S(112);
+        constexpr TextStyle styles[]={type::sectionTitle,type::detail,type::caption,type::control};
+        for(size_t i=0;i<fonts.size();++i){if(fonts[i])DeleteObject(fonts[i]);fonts[i]=Font(styles[i],dpi);}
+        for(size_t i=0;i<labels.size();++i){SendMessageW(labels[i],WM_SETFONT,reinterpret_cast<WPARAM>(fonts[i]),FALSE);SetWindowTextW(labels[i],text[i].c_str());}
+        SendMessageW(primary,WM_SETFONT,reinterpret_cast<WPARAM>(fonts[3]),FALSE);if(secondary)SendMessageW(secondary,WM_SETFONT,reinterpret_cast<WPARAM>(fonts[3]),FALSE);
+        HDC dc=GetDC(window);auto old=SelectObject(dc,fonts[3]);int buttonWidth=S(112);
         for(auto button:{primary,secondary})if(button){wchar_t caption[128]{};GetWindowTextW(button,caption,128);SIZE size{};GetTextExtentPoint32W(dc,caption,lstrlenW(caption),&size);buttonWidth=std::max(buttonWidth,static_cast<int>(size.cx)+S(24));}
         int width=std::max(S(400),S(48)+(secondary?2*buttonWidth+S(10):buttonWidth)),y=S(24);
         for(size_t i=0;i<labels.size();++i){ShowWindow(labels[i],text[i].empty()?SW_HIDE:SW_SHOW);if(text[i].empty())continue;if(i)y+=S(8);SelectObject(dc,fonts[i]);RECT r{0,0,width-S(48),0};DrawTextW(dc,text[i].c_str(),-1,&r,DT_CALCRECT|DT_WORDBREAK|DT_NOPREFIX);MoveWindow(labels[i],S(24),y,width-S(48),r.bottom,TRUE);y+=r.bottom;}y+=S(20);
@@ -58,7 +60,7 @@ LRESULT CALLBACK Procedure(HWND window,UINT message,WPARAM w,LPARAM l){
     case WM_SETFOCUS:if(d->primary)SetFocus(d->primary);return 0;
     case WM_CLOSE:d->done=true;return 0;
     case WM_COMMAND:if(HIWORD(w)==BN_CLICKED&&(LOWORD(w)==IDOK||LOWORD(w)==IDCANCEL)){d->confirmed=LOWORD(w)==IDOK&&!d->statusOnly;d->done=true;}return 0;
-    case WM_CTLCOLORBTN:case WM_CTLCOLORSTATIC:{auto dc=reinterpret_cast<HDC>(w);SetBkColor(dc,d->colors.surface);SetTextColor(dc,reinterpret_cast<HWND>(l)==d->labels[2]?d->colors.secondary:d->colors.ink);return reinterpret_cast<LRESULT>(d->brush);}
+    case WM_CTLCOLORBTN:case WM_CTLCOLORSTATIC:{auto dc=reinterpret_cast<HDC>(w);SetBkColor(dc,d->colors.surface);SetTextColor(dc,(reinterpret_cast<HWND>(l)==d->labels[1]||reinterpret_cast<HWND>(l)==d->labels[2])?d->colors.secondary:d->colors.ink);return reinterpret_cast<LRESULT>(d->brush);}
     case WM_ERASEBKGND:PaintDialogBackground(window,reinterpret_cast<HDC>(w),d->context);return 1;
     case WM_DRAWITEM:{
         const auto& item=*reinterpret_cast<const DRAWITEMSTRUCT*>(l);

@@ -67,18 +67,18 @@ void PaintWelcome(HDC dc,int width,int height){
     UINT align=LabelFlags|(welcomeCompact?DT_LEFT:DT_CENTER);
     BrandIcon(dc,welcomeCompact?left:width/2-29,welcomeCompact?23:17,welcomeCompact?46:58);
     int y=welcomeCompact?15:80;
-    T(dc,SettingsText(L"欢迎使用 ZBox",L"Welcome to ZBox"),{start,y,right,y+36},welcomeCompact?22:27,palette.ink,true,align);
+    T(dc,SettingsText(L"欢迎使用 ZBox",L"Welcome to ZBox"),{start,y,right,y+36},welcomeCompact?type::pageTitle:type::display,palette.ink,align);
     T(dc,SettingsText(L"选择你常用的轻应用，之后也可以随时在「发现」中添加。",L"Choose your favorite light apps. You can always add more in Discover."),
-      {start,y+38,right,y+62},14,palette.secondary,false,align);
+      {start,y+38,right,y+62},type::subtitle,palette.secondary,align);
     y=welcomeCompact?83:157;
     const bool all=welcomeExpanded||std::none_of(marketCatalog.releases.begin(),marketCatalog.releases.end(),
         [](const auto& entry){return entry.second.recommended||entry.second.preselected;});
-    T(dc,all?SettingsText(L"全部轻应用",L"All light apps"):SettingsText(L"推荐轻应用",L"Recommended light apps"),{left,y,right-220,y+32},16,palette.ink,true);
+    T(dc,all?SettingsText(L"全部轻应用",L"All light apps"):SettingsText(L"推荐轻应用",L"Recommended light apps"),{left,y,right-220,y+32},type::sectionTitle,palette.ink);
     Rule(dc,0,height-76,width);
     if(MarketActive()){
         const int percent=std::min(100u,MarketProgress());
         auto text=SettingsText(L"正在安装轻应用",L"Installing light apps")+L" · "+std::to_wstring(percent)+L"%";
-        T(dc,text,{left,height-56,left+240,height-20},14,palette.ink,true);
+        T(dc,text,{left,height-56,left+240,height-20},type::control,palette.ink);
         const int x=left+242,end=right-180;
         Box(dc,{x,height-41,end,height-35},palette.line,palette.line,3);
         if(percent>0)Box(dc,{x,height-41,x+(end-x)*percent/100,height-35},palette.accent,palette.accent,3);
@@ -87,17 +87,19 @@ void PaintWelcome(HDC dc,int width,int height){
     uint64_t bytes=0;
     for(const auto& id:welcomeSelection)if(auto item=MarketRelease(id))bytes+=item->bytes;
     auto count=std::to_wstring(welcomeSelection.size());
-    T(dc,context.english?count+L" selected":L"已选 "+count+L" 款",{left,height-56,left+94,height-20},14,palette.ink,true);
-    T(dc,SettingsText(L"预计下载 ",L"Download ")+(bytes?MarketSize(bytes):L"0 KB"),{left+96,height-56,left+237,height-20},12,palette.secondary);
+    T(dc,context.english?count+L" selected":L"已选 "+count+L" 款",{left,height-56,left+94,height-20},type::control,palette.ink);
+    T(dc,SettingsText(L"预计下载 ",L"Download ")+(bytes?MarketSize(bytes):L"0 KB"),{left+96,height-56,left+237,height-20},type::caption,palette.secondary);
 }
 
-void DrawShortcut(HDC dc,const std::wstring& label,RECT area,int size,bool unavailable,bool centered=false){
+COLORREF MutedText(){return ui::IsDark(context)?RGB(154,168,187):RGB(104,117,138);}
+void DrawShortcut(HDC dc,const std::wstring& label,RECT area,bool configured,bool unavailable,bool centered=false){
+    const auto style=centered&&!unavailable?type::badge:configured&&!centered?type::detail:type::caption;
     LOGFONTW face{};GetObjectW(font,sizeof(face),&face);
-    face.lfHeight=-Scale(mainWindow,size);
+    face.lfHeight=-Scale(mainWindow,style.size);face.lfWeight=style.weight;
     face.lfStrikeOut=unavailable;
     const auto keyFont=CreateFontIndirectW(&face);
     auto old=SelectObject(dc,keyFont);
-    SetBkMode(dc,TRANSPARENT);SetTextColor(dc,palette.secondary);
+    SetBkMode(dc,TRANSPARENT);SetTextColor(dc,unavailable||!configured||centered?MutedText():palette.secondary);
     auto rect=R(area.left,area.top,area.right,area.bottom);
     DrawTextW(dc,label.c_str(),-1,&rect,LabelFlags|DT_NOPREFIX|(centered?DT_CENTER:DT_LEFT));
     SelectObject(dc,old);DeleteObject(keyFont);
@@ -107,17 +109,17 @@ void PaintMarketPage(HDC dc,int height){
     const int l=PageInset,r=contentRight,footer=height-PageFooterHeight;
     const bool home=page==Home,discover=page==Discover;
     auto title=home?SettingsText(L"轻应用",L"Light apps"):discover?SettingsText(L"发现",L"Discover"):SettingsText(L"我的轻应用",L"My light apps");
-    T(dc,title,{l,24,page==My&&HasPageSearch()?SearchRight()-SearchWidth()-12:r-410,60},24,palette.ink,true,LabelFlags);
+    T(dc,title,{l,24,page==My&&HasPageSearch()?SearchRight()-SearchWidth()-12:r-410,60},type::pageTitle,palette.ink,LabelFlags);
     Rule(dc,l,footer,r);
     if(home){
-        int countX=l+CatalogLabel(title,24).cx+13;
-        T(dc,std::to_wstring(homeResults),{countX,28,countX+90,60},16,palette.secondary);
+        int countX=l+CatalogLabel(title,type::pageTitle).cx+8;
+        T(dc,std::to_wstring(homeResults),{countX,28,countX+90,60},type::subtitle,MutedText());
         if(homeResults&&!query.empty())
-            T(dc,SettingsText(L"已安装",L"Installed")+L" · "+std::to_wstring(homeResults),{l,HomeHeadingTop,r,HomeTop()},14,palette.secondary,true);
+            T(dc,SettingsText(L"已安装",L"Installed")+L" · "+std::to_wstring(homeResults),{l,HomeHeadingTop,r,HomeTop()},type::tableHeader,palette.secondary);
         for(auto& [row,name]:homeGroups){
             const int y=HomeRowY(row);
             if(y>=HomeTop()&&y+HomeSuggestionHeight<=footer){
-                T(dc,name,{l,y,r,y+HomeSuggestionHeight},14,palette.secondary,true);
+                T(dc,name,{l,y,r,y+HomeSuggestionHeight},type::tableHeader,palette.secondary);
                 Rule(dc,l,y+HomeSuggestionHeight-1,r);
             }
         }
@@ -132,37 +134,37 @@ void PaintMarketPage(HDC dc,int height){
                     Box(dc,{x-28,top,x+28,top+56},palette.canvas,palette.line,13);
                     CatalogIcon(dc,i==-1?"official.json":i==0?"official.screenshot":"official.pin",false,R(x-20,top+8,x+20,top+48));
                 }
-                T(dc,head,{l,y-40,r,y-4},21,palette.ink,true,LabelFlags|DT_CENTER);
-                T(dc,hint,{l,y+3,r,y+28},14,palette.secondary,false,LabelFlags|DT_CENTER);
-            }else T(dc,SettingsText(L"没有找到相关轻应用，请尝试其他关键词。",L"No matching tools. Try another keyword."),{l,HomeHeadingTop,r,HomeHeadingTop+HomeHeadingHeight},14,palette.secondary);
+                T(dc,head,{l,y-40,r,y-4},type::windowTitle,palette.ink,LabelFlags|DT_CENTER);
+                T(dc,hint,{l,y+3,r,y+28},type::subtitle,palette.secondary,LabelFlags|DT_CENTER);
+            }else T(dc,SettingsText(L"没有找到相关轻应用，请尝试其他关键词。",L"No matching tools. Try another keyword."),{l,HomeHeadingTop,r,HomeHeadingTop+HomeHeadingHeight},type::detail,palette.secondary);
         }
         if(homeResults>1){
             Glyph(dc,L"grid",l+6,footer+22,16);
-            T(dc,SettingsText(L"拖动可调整顺序",L"Drag to reorder"),{l+31,footer,l+231,height},12,palette.secondary);
+            T(dc,SettingsText(L"拖动可调整顺序",L"Drag to reorder"),{l+31,footer,l+231,height},type::detail,MutedText());
         }
         auto shortcut=ShortcutTitle("host");
         if(!shortcut.empty()){
             auto wake=SettingsText(L"唤醒 ZBox",L"Open ZBox");
-            int tagW=CatalogLabel(shortcut,12).cx+24;
+            const bool unavailable=ShortcutUnavailable("host");
+            int tagW=CatalogLabel(shortcut,unavailable?type::caption:type::badge).cx+24;
             const int x=r-5-tagW;
             Glyph(dc,L"keyboard",x-108,footer+22,16);
-            T(dc,wake,{x-85,footer,x-6,height},12,palette.secondary);
-            const bool unavailable=ShortcutUnavailable("host");
+            T(dc,wake,{x-85,footer,x-6,height},type::detail,MutedText());
             if(!unavailable)Box(dc,{x,footer+17,r-5,footer+42},palette.canvas,palette.line,5);
-            DrawShortcut(dc,shortcut,{x,footer,r-5,height},12,unavailable,true);
+            DrawShortcut(dc,shortcut,{x,footer,r-5,height},true,unavailable,true);
         }
     }else{
         Glyph(dc,L"info",l+5,footer+21,16);
         auto hint=discover?SettingsText(L"点击轻应用名称查看详情",L"Click a light app’s name for details"):SettingsText(L"停用后保留轻应用的设置和数据",L"Disabling a light app keeps its settings and data");
-        T(dc,hint,{l+28,footer,r-275,height},13,palette.secondary,false,LabelFlags);
+        T(dc,hint,{l+28,footer,r-275,height},type::detail,palette.secondary,LabelFlags);
         if(page==My&&installedHeadings){
             InstalledColumns col(r-l);
             Box(dc,{l,134,r,170},palette.canvas,palette.canvas,7);
-            T(dc,SettingsText(L"轻应用",L"Light app"),{l+16,134,l+col.current,170},13,palette.secondary);
-            T(dc,SettingsText(L"当前版本",L"Current version"),{l+col.current,134,l+col.update,170},13,palette.secondary);
-            T(dc,SettingsText(L"版本更新",L"Updates"),{l+col.update,134,l+col.state,170},13,palette.secondary);
-            T(dc,SettingsText(L"启用状态",L"Status"),{l+col.state,134,l+col.actions,170},13,palette.secondary);
-            T(dc,SettingsText(L"操作",L"Actions"),{l+col.actions,134,r,170},13,palette.secondary,false,LabelFlags|DT_CENTER);
+            T(dc,SettingsText(L"轻应用",L"Light app"),{l+16,134,l+col.current,170},type::tableHeader,palette.secondary);
+            T(dc,SettingsText(L"当前版本",L"Current version"),{l+col.current,134,l+col.update,170},type::tableHeader,palette.secondary);
+            T(dc,SettingsText(L"版本更新",L"Updates"),{l+col.update,134,l+col.state,170},type::tableHeader,palette.secondary);
+            T(dc,SettingsText(L"启用状态",L"Status"),{l+col.state,134,l+col.actions,170},type::tableHeader,palette.secondary);
+            T(dc,SettingsText(L"操作",L"Actions"),{l+col.actions,134,r,170},type::tableHeader,palette.secondary,LabelFlags|DT_CENTER);
         }
     }
 }
@@ -183,18 +185,17 @@ void DrawHomeCard(HDC dc,const std::string& id,const std::wstring& label,RECT bo
     CatalogIcon(dc,id,hover,R(padding,mid-icon/2,padding+icon,mid-icon/2+icon));
     const bool local=localApp::Imported(id);
     const int nameY=preferences.showHomeShortcuts||local?mid-11:mid;
-    const int nameSize=compact?14:context.english?15:16;
-    T(dc,label,{left,nameY-12,right,nameY+12},nameSize,palette.ink,true,LabelFlags);
+    T(dc,label,{left,nameY-12,right,nameY+12},type::headline,palette.ink,LabelFlags);
     int shortcutLeft=left;
     if(local){
         auto origin=SettingsText(L"本地",L"Local");
         if(preferences.showHomeShortcuts)origin+=L" · ";
-        shortcutLeft+=CatalogLabel(origin,13).cx+2;
-        T(dc,origin,{left,mid+2,shortcutLeft,mid+22},13,CatalogColors().link);
+        shortcutLeft+=CatalogLabel(origin,type::caption).cx+2;
+        T(dc,origin,{left,mid+3,shortcutLeft,mid+23},type::caption,CatalogColors().link);
     }
     if(preferences.showHomeShortcuts){
         const auto key=HomeShortcut(id);
-        DrawShortcut(dc,key.label,{shortcutLeft,mid+2,right,mid+22},compact?13:14,key.unavailable);
+        DrawShortcut(dc,key.label,{shortcutLeft,mid+3,right,mid+23},key.configured,key.unavailable);
     }
 }
 
@@ -217,9 +218,9 @@ bool DrawMarketControl(const DRAWITEMSTRUCT& item,const std::wstring& label,int 
         auto fill=checked||hover?palette.soft:palette.surface;
         Box(dc,{1,1,w-1,h-1},fill,checked||hover||down?palette.accent:palette.line,11);
         CatalogIcon(dc,app.id,hover,R(15,(h-42)/2,57,(h+42)/2));
-        T(dc,label,{67,h/2-21,w-44,h/2},14,palette.ink,true,LabelFlags);
+        T(dc,label,{67,h/2-21,w-44,h/2},type::headline,palette.ink,LabelFlags);
         auto caption=installed?SettingsText(L"已安装",L"Installed"):!MarketAvailable(app.id)?MarketError(app.id):AppCaption(app.id,true);
-        T(dc,caption,{67,h/2+1,w-44,h/2+21},12,palette.secondary,false,LabelFlags);
+        T(dc,caption,{67,h/2+1,w-44,h/2+21},welcomeExpanded?type::caption:type::detail,palette.secondary,LabelFlags);
         Box(dc,{w-34,h/2-9,w-16,h/2+9},checked?palette.accent:fill,checked?palette.accent:palette.secondary,9);
         if(checked)ui::Icon(dc,L"check",R(w-32,h/2-7,w-18,h/2+7),false,true,primaryInk);
     }else if(details||importedDetails||title){
@@ -232,26 +233,26 @@ bool DrawMarketControl(const DRAWITEMSTRUCT& item,const std::wstring& label,int 
             int end=w-8;
             if(localApp::Imported(app)){
                 const auto badge=SettingsText(L"本地",L"Local");
-                const int x=end-static_cast<int>(CatalogLabel(badge,12).cx)-18;
+                const int x=end-static_cast<int>(CatalogLabel(badge,type::badge).cx)-18;
                 Box(dc,{x,h/2-11,end,h/2+11},palette.soft,palette.soft,5);
-                T(dc,badge,{x,0,end,h},12,link,false,LabelFlags|DT_CENTER);
+                T(dc,badge,{x,0,end,h},type::badge,link,LabelFlags|DT_CENTER);
                 end=x-6;
             }
-            T(dc,label,{50,0,end,h},14,palette.ink,true,LabelFlags);
+            T(dc,label,{50,0,end,h},type::rowTitle,palette.ink,LabelFlags);
             return true;
         }
         const int left=7+size+13;
         const auto subtitle=MarketFailed(app)||(!AppInstalled(app)&&!MarketAvailable(app))?MarketError(app):AppCaption(app);
         const auto category=details?CategoryName(Catalog[id-1000].category):SettingsText(L"本地导入",L"Imported");
-        int divider=left+CatalogLabel(label,15).cx+16;
+        int divider=left+CatalogLabel(label,type::headline).cx+16;
         const int top=page==Home?3:14;
-        const bool showCategory=page!=Home&&divider+CatalogLabel(category,12).cx+22<=w;
-        T(dc,label,{left,top,showCategory?divider-5:w-4,top+23},15,palette.ink,true,LabelFlags);
+        const bool showCategory=page!=Home&&divider+CatalogLabel(category,type::caption).cx+22<=w;
+        T(dc,label,{left,top,showCategory?divider-5:w-4,top+23},type::headline,palette.ink,LabelFlags);
         if(showCategory){
             Fill(dc,R(divider,top+5,divider+1,top+18),palette.line);
-            T(dc,category,{divider+12,top,w-4,top+23},12,palette.secondary,false,LabelFlags);
+            T(dc,category,{divider+12,top,w-4,top+23},type::caption,palette.secondary,LabelFlags);
         }
-        T(dc,subtitle,{left,top+25,w-4,h-4},page==Home?12:13,palette.secondary,false,
+        T(dc,subtitle,{left,top+25,w-4,h-4},page==Home?type::caption:type::detail,palette.secondary,
           page==Home?LabelFlags:DT_WORDBREAK|DT_END_ELLIPSIS);
     }else if((id>=30800&&id<30900)||(id>=31000&&id<32000)){
         if(hover||down)Box(dc,{0,0,w,h},palette.soft,palette.soft,6);
@@ -261,7 +262,7 @@ bool DrawMarketControl(const DRAWITEMSTRUCT& item,const std::wstring& label,int 
         const bool chosen=id<300?marketFilter==id-260:id<30610?welcomeCategory==id-30601:installedFilter==id-30610;
         auto fill=chosen?palette.soft:hover?palette.line:palette.canvas;
         Box(dc,{0,0,w,h},fill,fill,7);
-        T(dc,label,{5,0,w-5,h},13,chosen?link:palette.secondary,chosen,LabelFlags|DT_CENTER);
+        T(dc,label,{5,0,w-5,h},type::control,chosen?link:palette.secondary,LabelFlags|DT_CENTER);
     }else if(action||local||(id>=30100&&id<30200)||(id>=30300&&id<30400)||(id>=30500&&id<=30509)||id==30600||id==30613||
              id==205||id==203||id==212||(page==My&&id>=800&&id<900)){
         const bool emptyLink=id==30613&&page==Home;
@@ -277,11 +278,11 @@ bool DrawMarketControl(const DRAWITEMSTRUCT& item,const std::wstring& label,int 
                              id==203?L"settings":id==212?L"info":id==30613&&!emptyLink?L"user":nullptr;
         int left=4;UINT align=DT_CENTER;
         if(glyph){
-            int x=std::max(5,(w-22-static_cast<int>(CatalogLabel(label,13).cx))/2);
+            int x=std::max(5,(w-22-static_cast<int>(CatalogLabel(label,type::control).cx))/2);
             ui::Icon(dc,glyph,R(x,(h-16)/2,x+16,(h+16)/2),false,false,ink);
             left=x+22;align=DT_LEFT;
         }
-        T(dc,label,{left,0,w-4,h},13,ink,primary,LabelFlags|align);
+        T(dc,label,{left,0,w-4,h},type::control,ink,LabelFlags|align);
     }else return false;
     return true;
 }

@@ -50,8 +50,8 @@ struct Pin {
     std::string usageID;
     bool counted=false;
     HWND toolbar{},zoomSlider{},alphaSlider{};
-    HBRUSH toolbarBrush{};HFONT toolbarFont{};
-    ~Pin() { if(toolbarBrush)DeleteObject(toolbarBrush);if(toolbarFont)DeleteObject(toolbarFont);if(view) UnmapViewOfFile(view); }
+    HBRUSH toolbarBrush{};HFONT toolbarFont{},valueFont{};
+    ~Pin() { if(toolbarBrush)DeleteObject(toolbarBrush);if(toolbarFont)DeleteObject(toolbarFont);if(valueFont)DeleteObject(valueFont);if(view) UnmapViewOfFile(view); }
     const BYTE* Pixels() const { return view ? view : owned.pixels.data(); }
 };
 void SetPinsHidden(bool value,int show=SW_SHOWNOACTIVATE){hidden=value;for(auto window:windows){ShowWindow(window,value?SW_HIDE:show);auto pin=reinterpret_cast<Pin*>(GetWindowLongPtrW(window,GWLP_USERDATA));if(pin&&pin->toolbar)ShowWindow(pin->toolbar,value?SW_HIDE:SW_SHOWNOACTIVATE);}}
@@ -79,18 +79,21 @@ void RefreshControls(Pin& p,UINT dpi) {
         if(p.toolbarBrush)DeleteObject(p.toolbarBrush);
         p.toolbarBrush=brush;
     }
-    if(auto font=Font(11,false,dpi)){
-        auto old=std::exchange(p.toolbarFont,font);
-        for(int id=TopLabel;id<=SettingsButton;++id)SendDlgItemMessageW(p.toolbar,id,WM_SETFONT,reinterpret_cast<WPARAM>(font),FALSE);
-        if(old)DeleteObject(old);
-    }
+    auto setFont=[&](HFONT& current,TextStyle style,int first,int second){
+        if(auto font=Font(style,dpi)){
+            for(int id:{first,second})SendDlgItemMessageW(p.toolbar,id,WM_SETFONT,reinterpret_cast<WPARAM>(font),FALSE);
+            if(auto old=std::exchange(current,font))DeleteObject(old);
+        }
+    };
+    setFont(p.toolbarFont,type::badge,TopLabel,OpacityLabel);
+    setFont(p.valueFont,type::caption,ZoomLabel,AlphaLabel);
     SetWindowTextW(p.toolbar,context.english?L"Pinned image controls":L"贴图工具栏");
     SyncTop(p);
     SetWindowTextW(p.zoomSlider,context.english?L"Zoom":L"缩放");
     SetDlgItemTextW(p.toolbar,OpacityLabel,context.english?L"Opacity":L"透明度");
     SetWindowTextW(p.alphaSlider,context.english?L"Opacity":L"透明度");
     SetDlgItemTextW(p.toolbar,SettingsButton,context.english?L"Open light app settings":L"打开轻应用设置");
-    const int positions[][2]={{32,42},{76,110},{194,44},{253,53},{307,86},{401,38},{439,32}};
+    const int positions[][2]={{32,48},{82,104},{194,44},{253,53},{307,86},{401,38},{439,32}};
     auto batch=BeginDeferWindowPos(SettingsButton);
     for(int id=TopLabel;batch&&id<=SettingsButton;++id){
         if(auto child=GetDlgItem(p.toolbar,id))batch=DeferWindowPos(batch,child,nullptr,MulDiv(positions[id-1][0],dpi,96),
@@ -273,7 +276,8 @@ LRESULT CALLBACK PinToolbarProc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
     case WM_CTLCOLORSTATIC:if(p->toolbarBrush){
         const auto dc=reinterpret_cast<HDC>(wp);
         const auto palette=ui::Colors(context);
-        SetTextColor(dc,GetDlgCtrlID(reinterpret_cast<HWND>(lp))==TopLabel?palette.ink:palette.secondary);
+        const auto id=GetDlgCtrlID(reinterpret_cast<HWND>(lp));
+        SetTextColor(dc,id==TopLabel||id==OpacityLabel?palette.ink:palette.secondary);
         SetBkColor(dc,palette.surface);
         return reinterpret_cast<LRESULT>(p->toolbarBrush);
     }break;
@@ -484,7 +488,7 @@ LRESULT CALLBACK EmptyProc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
         if(msg==WM_DRAWITEM){ui::DrawButton(hwnd,*reinterpret_cast<DRAWITEMSTRUCT*>(lp),context);return TRUE;}
         if(msg==WM_EXITSIZEMOVE||(msg==WM_DESTROY&&windows.empty()))RememberPosition(hwnd);
         if((msg==WM_SHOWWINDOW&&!wp)||(msg==WM_SIZE&&wp==SIZE_MINIMIZED)){if(endpoint&&emptyCounted){endpoint->Usage("empty",false);emptyCounted=false;}}
-        if(msg==WM_PAINT){if(endpoint&&!emptyCounted&&IsWindowVisible(hwnd)&&!IsIconic(hwnd)){endpoint->Usage("empty",true);emptyCounted=true;}PAINTSTRUCT ps{};auto dc=BeginPaint(hwnd,&ps);RECT r{};GetClientRect(hwnd,&r);auto palette=ui::Colors(context);Fill(dc,r,palette.surface);Text(dc,context.english?L"No pinned images":L"暂无贴图",{Scale(hwnd,24),Scale(hwnd,header+20),r.right-Scale(hwnd,24),Scale(hwnd,header+50)},17,palette.ink,true);Text(dc,context.english?L"No image in the clipboard. Choose a local image.":L"剪贴板中没有图片，可选择本地图片作为贴图。",{Scale(hwnd,24),Scale(hwnd,header+56),r.right-Scale(hwnd,24),Scale(hwnd,header+100)},13,palette.secondary,false,DT_WORDBREAK);emptyTitleBar.Paint(dc);EndPaint(hwnd,&ps);return 0;}
+        if(msg==WM_PAINT){if(endpoint&&!emptyCounted&&IsWindowVisible(hwnd)&&!IsIconic(hwnd)){endpoint->Usage("empty",true);emptyCounted=true;}PAINTSTRUCT ps{};auto dc=BeginPaint(hwnd,&ps);RECT r{};GetClientRect(hwnd,&r);auto palette=ui::Colors(context);Fill(dc,r,palette.surface);Text(dc,context.english?L"No pinned images":L"暂无贴图",{Scale(hwnd,24),Scale(hwnd,header+20),r.right-Scale(hwnd,24),Scale(hwnd,header+50)},type::windowTitle,palette.ink);Text(dc,context.english?L"No image in the clipboard. Choose a local image.":L"剪贴板中没有图片，可选择本地图片作为贴图。",{Scale(hwnd,24),Scale(hwnd,header+56),r.right-Scale(hwnd,24),Scale(hwnd,header+100)},type::detail,palette.secondary,DT_WORDBREAK);emptyTitleBar.Paint(dc);EndPaint(hwnd,&ps);return 0;}
         if(msg==WM_COMMAND){if(LOWORD(wp)==1){auto path=PickImage(hwnd);if(!path.empty()){OpenImage(LoadImageFile(path),0);DestroyWindow(hwnd);}}else if(LOWORD(wp)==2)DestroyWindow(hwnd);return 0;}
         if(msg==WM_NCDESTROY){if(endpoint&&emptyCounted){try{endpoint->Usage("empty",false);emptyCounted=false;}catch(...){}}emptyWindow=nullptr;if(windows.empty()&&!closing)PostMessageW(controller,PinIdle,0,0);}
     }catch(const std::exception& e){ui::ConfirmReminder(hwnd,{{L"无法打开图片",Wide(e.what()),L"",L"",L"返回"},{L"Cannot open image",Wide(e.what()),L"",L"",L"Back"}},context);}

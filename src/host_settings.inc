@@ -1,11 +1,11 @@
 std::wstring SettingsText(const wchar_t* zh,const wchar_t* en){return context.english?en:zh;}
 std::wstring UsageName(const std::string& id);
-int SettingsTextHeight(const std::wstring& text,int width,int size,bool bold=false){
-    if(text.empty())return 0;auto dc=GetDC(mainWindow);auto face=Font(size,bold,GetDpiForWindow(mainWindow));auto old=SelectObject(dc,face);RECT rect{0,0,Scale(mainWindow,std::max(1,width)),0};DrawTextW(dc,text.c_str(),-1,&rect,DT_CALCRECT|DT_WORDBREAK|DT_NOPREFIX);SelectObject(dc,old);DeleteObject(face);ReleaseDC(mainWindow,dc);return MulDiv(rect.bottom,96,GetDpiForWindow(mainWindow));
+int SettingsTextHeight(const std::wstring& text,int width,TextStyle style){
+    if(text.empty())return 0;auto dc=GetDC(mainWindow);auto face=Font(style,GetDpiForWindow(mainWindow));auto old=SelectObject(dc,face);RECT rect{0,0,Scale(mainWindow,std::max(1,width)),0};DrawTextW(dc,text.c_str(),-1,&rect,DT_CALCRECT|DT_WORDBREAK|DT_NOPREFIX);SelectObject(dc,old);DeleteObject(face);ReleaseDC(mainWindow,dc);return MulDiv(rect.bottom,96,GetDpiForWindow(mainWindow));
 }
 LRESULT CALLBACK SettingsChoiceProc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp,UINT_PTR,DWORD_PTR){
     if(msg==WM_MOUSEWHEEL&&(GetDlgCtrlID(hwnd)==591||(GetDlgCtrlID(hwnd)>=28200&&GetDlgCtrlID(hwnd)<=28205)||(GetDlgCtrlID(hwnd)>=localApp::Field&&GetDlgCtrlID(hwnd)<localApp::Field+32))&&!SendMessageW(hwnd,CB_GETDROPPEDSTATE,0,0))return SendMessageW(GetParent(hwnd),msg,wp,lp);
-    if(msg==WM_PAINT){PAINTSTRUCT ps{};auto dc=BeginPaint(hwnd,&ps);RECT rect{};GetClientRect(hwnd,&rect);int w=MulDiv(rect.right,96,GetDpiForWindow(mainWindow)),h=MulDiv(rect.bottom,96,GetDpiForWindow(mainWindow));Fill(dc,rect,palette.surface);Box(dc,{0,0,w,h},palette.surface,GetFocus()==hwnd?palette.accent:palette.line,6);wchar_t label[256]{};GetWindowTextW(hwnd,label,256);T(dc,label,{10,0,w-28,h},13,palette.ink);auto pen=CreatePen(PS_SOLID,Scale(mainWindow,1),palette.secondary);auto previous=SelectObject(dc,pen);MoveToEx(dc,Scale(mainWindow,w-21),Scale(mainWindow,h/2-2),nullptr);LineTo(dc,Scale(mainWindow,w-17),Scale(mainWindow,h/2+2));LineTo(dc,Scale(mainWindow,w-13),Scale(mainWindow,h/2-2));SelectObject(dc,previous);DeleteObject(pen);EndPaint(hwnd,&ps);return 0;}
+    if(msg==WM_PAINT){PAINTSTRUCT ps{};auto dc=BeginPaint(hwnd,&ps);RECT rect{};GetClientRect(hwnd,&rect);int w=MulDiv(rect.right,96,GetDpiForWindow(mainWindow)),h=MulDiv(rect.bottom,96,GetDpiForWindow(mainWindow));Fill(dc,rect,palette.surface);Box(dc,{0,0,w,h},palette.surface,GetFocus()==hwnd?palette.accent:palette.line,6);wchar_t label[256]{};GetWindowTextW(hwnd,label,256);T(dc,label,{10,0,w-28,h},type::body,palette.ink);auto pen=CreatePen(PS_SOLID,Scale(mainWindow,1),palette.secondary);auto previous=SelectObject(dc,pen);MoveToEx(dc,Scale(mainWindow,w-21),Scale(mainWindow,h/2-2),nullptr);LineTo(dc,Scale(mainWindow,w-17),Scale(mainWindow,h/2+2));LineTo(dc,Scale(mainWindow,w-13),Scale(mainWindow,h/2-2));SelectObject(dc,previous);DeleteObject(pen);EndPaint(hwnd,&ps);return 0;}
     if(msg==WM_SETFOCUS&&!rendering)EnsureVisible(hwnd);if(msg==WM_SETFOCUS||msg==WM_KILLFOCUS)InvalidateRect(hwnd,nullptr,FALSE);
     if(msg==WM_NCDESTROY)RemoveWindowSubclass(hwnd,SettingsChoiceProc,3);
     return DefSubclassProc(hwnd,msg,wp,lp);
@@ -73,15 +73,15 @@ void SettingsContent(){
     auto sub=[&](const wchar_t* zh,const wchar_t* en){closePanel();subTitle=SettingsText(zh,en);subSearch=std::wstring(zh)+L" "+en;};
     auto row=[&](const wchar_t* zh,const wchar_t* en,const wchar_t* detailZh,const wchar_t* detailEn,int controlWidth=0,const std::function<void(int,int)>& control={},int minimumHeight=63){
         if(!ContainsText(groupSearch+L" "+subSearch+L" "+zh+L" "+en+L" "+detailZh+L" "+detailEn,query))return;
-        if(pendingGroup){if(!sectionOffsets.empty()){surfaces.push_back({{0,y,right,y+1},palette.line,true});y+=28;}sectionOffsets.push_back(y);sectionNames.push_back(groupTitle);CopyAt(groupTitle,0,y,right,30,18,palette.ink,true);y+=38;if(!groupSubtitle.empty()){int h=SettingsTextHeight(groupSubtitle,right,12);CopyAt(groupSubtitle,0,y,right,h,12,palette.secondary,false,DT_WORDBREAK);y+=h;}y+=24;pendingGroup=false;}
-        if(!subTitle.empty()){CopyAt(subTitle,0,y,right,22,13,palette.ink,true);y+=32;subTitle.clear();}
+        if(pendingGroup){if(!sectionOffsets.empty()){surfaces.push_back({{0,y,right,y+1},palette.line,true});y+=28;}sectionOffsets.push_back(y);sectionNames.push_back(groupTitle);CopyAt(groupTitle,0,y,right,30,type::sectionTitle,palette.ink);y+=38;if(!groupSubtitle.empty()){int h=SettingsTextHeight(groupSubtitle,right,type::detail);CopyAt(groupSubtitle,0,y,right,h,type::detail,palette.secondary,DT_WORDBREAK);y+=h;}y+=24;pendingGroup=false;}
+        if(!subTitle.empty()){CopyAt(subTitle,0,y,right,22,type::tableHeader,palette.secondary);y+=32;subTitle.clear();}
         if(panel<0){panel=static_cast<int>(surfaces.size());Card(0,y,right,y);}else{surfaces.push_back({{19,y,right-19,y+1},palette.line,true});++y;}
-        auto title=SettingsText(zh,en),detail=SettingsText(detailZh,detailEn);int end=right-19-(controlWidth?controlWidth+20:0),titleH=SettingsTextHeight(title,end-19,14,true),detailH=SettingsTextHeight(detail,end-19,12),textH=titleH+(detailH?detailH+4:0),height=std::max(minimumHeight,textH+26),top=y+(height-textH)/2;
-        CopyAt(title,19,top,end,titleH,14,palette.ink,true,DT_WORDBREAK);if(detailH)CopyAt(detail,19,top+titleH+4,end,detailH,12,palette.secondary,false,DT_WORDBREAK);if(control)control(right-19-controlWidth,y+(height-32)/2);y+=height;++matchCount;
+        auto title=SettingsText(zh,en),detail=SettingsText(detailZh,detailEn);int end=right-19-(controlWidth?controlWidth+20:0),titleH=SettingsTextHeight(title,end-19,type::rowTitle),detailH=SettingsTextHeight(detail,end-19,type::detail),textH=titleH+(detailH?detailH+4:0),height=std::max(minimumHeight,textH+26),top=y+(height-textH)/2;
+        CopyAt(title,19,top,end,titleH,type::rowTitle,palette.ink,DT_WORDBREAK);if(detailH)CopyAt(detail,19,top+titleH+4,end,detailH,type::detail,palette.secondary,DT_WORDBREAK);if(control)control(right-19-controlWidth,y+(height-32)/2);y+=height;++matchCount;
     };
     auto action=[&](int id,const wchar_t* zh,const wchar_t* en,bool enabled=true){return [&,id,label=SettingsText(zh,en),enabled](int x,int top){Add(id,label.c_str(),x,top,160,32,BS_OWNERDRAW,settingsPane);if(!enabled)settingUnavailable.insert(id);};};
     auto toggle=[&](int id,bool checked,const wchar_t* zh,const wchar_t* en,bool enabled=true){return [&,id,checked,label=SettingsText(zh,en),enabled](int x,int top){toggleValues[id]=checked;Add(id,id==302?AutostartLabel(context.english,loginStartupAvailable,loginStartup):label.c_str(),x,top+4,40,24,BS_OWNERDRAW,settingsPane);if(!enabled)settingUnavailable.insert(id);};};
-    auto badge=[&](const wchar_t* zh,const wchar_t* en){return [&,label=SettingsText(zh,en)](int x,int top){CopyAt(label,x,top,right-19,32,12,palette.secondary,false,DT_RIGHT|DT_VCENTER|DT_SINGLELINE);};};
+    auto badge=[&](const wchar_t* zh,const wchar_t* en){return [&,label=SettingsText(zh,en)](int x,int top){CopyAt(label,x,top,right-19,32,type::badge,palette.secondary,DT_RIGHT|DT_VCENTER|DT_SINGLELINE);};};
     auto shortcutGroup=[&]{group(L"应用快捷键",L"App shortcuts",L"点击录入；× 或 Esc 取消，未录入时 × 清除；Delete 清除。",L"Click to record; × or Esc cancels recording. Otherwise × clears. Delete also clears.");};
     auto shortcut=[&](int number,const char* id,const wchar_t* zh,const wchar_t* en){row(zh,en,L"停用轻应用后，释放对应快捷键。",L"Released when this light app is disabled.",224,[&,number,id,title=SettingsText(zh,en)](int x,int top){ShortcutControl(number,id,title,x,top);});};
     #include "host_switch_settings.inc"
@@ -100,7 +100,7 @@ void SettingsContent(){
         group(L"基础设置",L"Basic settings",L"管理屏幕取色的启用状态与使用偏好。",L"Manage the screen color picker and its preferences.");
         row(L"启用轻应用",L"Enable light app",L"停用后释放对应快捷键，保留已保存的设置。",L"Disabling releases the shortcut and keeps saved settings.",128,[&](int x,int top){
             const auto label=enabled?SettingsText(L"已启用",L"Enabled"):SettingsText(L"已停用",L"Disabled");
-            CopyAt(label,x,top,x+76,32,12,palette.secondary,false,DT_RIGHT|DT_VCENTER|DT_SINGLELINE);
+            CopyAt(label,x,top,x+76,32,type::badge,palette.secondary,DT_RIGHT|DT_VCENTER|DT_SINGLELINE);
             toggle(350,enabled,L"启用轻应用",L"Enable light app")(x+88,top);
         });
         sub(L"屏幕取色",L"Screen color picker");
@@ -138,7 +138,7 @@ void SettingsContent(){
     }else{
         bool imported=page==ImportedSettings,pinPage=page==PinSettings,capturePinPage=page==CapturePinSettings;std::string id=imported?importedID:pinPage?"official.pin":capturePinPage?"official.capture-pin":"official.screenshot";auto state=registeredApps.find(id);bool installed=state!=registeredApps.end(),enabled=installed&&state->second.enabled;auto name=UsageName(id);
         group(L"基础设置",L"Basic settings",(L"管理"+name+L"的启用状态与使用偏好。").c_str(),(L"Manage "+name+L" and its preferences.").c_str());
-        row(L"启用轻应用",L"Enable light app",L"停用后释放快捷键与监听，保留已保存的设置。",L"Disabling releases shortcuts and listeners and keeps saved settings.",138,[&](int x,int top){CopyAt(enabled?SettingsText(L"已启用",L"Enabled"):SettingsText(L"已停用",L"Disabled"),x,top,x+86,32,11,enabled?palette.accent:palette.secondary);auto number=imported?350:pinPage?320:capturePinPage?330:310;toggle(number,enabled,L"启用轻应用",L"Enable light app")(x+98,top);});
+        row(L"启用轻应用",L"Enable light app",L"停用后释放快捷键与监听，保留已保存的设置。",L"Disabling releases shortcuts and listeners and keeps saved settings.",138,[&](int x,int top){CopyAt(enabled?SettingsText(L"已启用",L"Enabled"):SettingsText(L"已停用",L"Disabled"),x,top,x+86,32,type::badge,enabled?palette.accent:palette.secondary);auto number=imported?350:pinPage?320:capturePinPage?330:310;toggle(number,enabled,L"启用轻应用",L"Enable light app")(x+98,top);});
         if(pinPage){sub(L"创建贴图",L"Create pinned images");row(L"从剪贴板图片创建",L"Create from the clipboard",L"仅在点击时读取图片，不采集剪贴板历史。",L"Read an image only when clicked; no clipboard history is collected.",160,action(321,L"创建贴图",L"Create pin",enabled));row(L"从本地图片创建",L"Create from a local image",L"通过系统文件选择器选择图片。",L"Choose an image with the system file picker.",160,action(322,L"选择图片",L"Choose image",enabled));}
         else if(capturePinPage){sub(L"截屏贴图",L"Capture and pin");row(L"截取屏幕区域",L"Capture a region",L"拖动框选，松手后立即生成置顶贴图。",L"Drag to select a region. Release to pin it above other windows.",160,action(331,L"开始截屏贴图",L"Capture and pin",enabled));row(L"移动与缩放",L"Move and zoom",L"拖动图片移动，滚轮缩放；右键可复制图片。",L"Drag to move, scroll to zoom; right-click to copy the image.");row(L"退出贴图",L"Close a pin",L"贴图获得焦点时按 Esc 关闭，多张贴图可分别关闭。",L"Press Esc with the pin focused. Each pin closes separately.",64,badge(L"Esc",L"Esc"));}
         else if(id=="official.diff"){sub(L"使用方式",L"Usage");row(L"使用方式",L"Usage",L"行差异、行内高亮、跳转和忽略空白；输入仅保留在当前会话。",L"Line and inline differences, navigation and whitespace options. Session-only inputs.",160,action(351,L"打开",L"Open",enabled));}
@@ -243,6 +243,6 @@ void SettingsContent(){
             shortcut(5,id.c_str(),open.c_str(),open.c_str());
         }else if(pinPage){shortcut(1,id.c_str(),L"打开或唤起贴图窗口",L"Open pinned images");shortcut(2,"official.pin:clipboard",L"从剪贴板创建贴图",L"Pin from clipboard");shortcut(3,"official.pin:toggle",L"隐藏 / 显示全部",L"Hide / show all");}else shortcut(imported?5:4,id.c_str(),capturePinPage?L"开始截屏贴图":imported?L"打开轻应用":L"开始截图",capturePinPage?L"Capture and pin":imported?L"Open light app":L"Start capture");
     }
-    closePanel();if(sectionOffsets.empty()){CopyAt(SettingsText(L"没有匹配的设置。清除搜索可显示全部内容。",L"No matching settings. Clear the search to show everything."),0,0,right,80,13,palette.secondary,false,DT_WORDBREAK);y=80;}
+    closePanel();if(sectionOffsets.empty()){CopyAt(SettingsText(L"没有匹配的设置。清除搜索可显示全部内容。",L"No matching settings. Clear the search to show everything."),0,0,right,80,type::detail,palette.secondary,DT_WORDBREAK);y=80;}
     settingsHeight=y+16;
 }

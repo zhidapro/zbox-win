@@ -12,11 +12,11 @@ function Action($id,$inputFields,$outputFields,$requiresUI=$true){
 
 # Windows Web light apps use independently versioned manifests.
 $webApps = @(
-    @('json','JSON助手','1.9.19'), @('sql','SQL助手','1.0.4'), @('diff','文本比对','1.8.19'),
-    @('wechat-editor','公众号排版','2.0.5'), @('calendar','中华日历','1.0.14'),
-    @('image-workbench','图像处理','1.0.18'), @('translator','外语翻译','1.0.15'),
-    @('hot-news','热点新闻','1.2.1'), @('prompt-library','提示词库','1.0.1'),
-    @('network-assistant','网络助手','1.1.1'), @('timestamp','Unix时间戳','1.0.3')
+    @('json','JSON助手','1.9.20'), @('sql','SQL助手','1.0.5'), @('diff','文本比对','1.8.20'),
+    @('wechat-editor','公众号排版','2.0.6'), @('calendar','中华日历','1.0.15'),
+    @('image-workbench','图像处理','1.0.19'), @('translator','外语翻译','1.0.16'),
+    @('hot-news','热点新闻','1.2.2'), @('prompt-library','提示词库','1.0.2'),
+    @('network-assistant','网络助手','1.1.2'), @('timestamp','Unix时间戳','1.0.4')
 )
 $catalog=Get-Content -Raw -LiteralPath (Join-Path $root 'resources/catalog.json') | ConvertFrom-Json
 foreach($webApp in $webApps){
@@ -100,7 +100,7 @@ try{foreach($item in $items){$entry=$zip.CreateEntry($item[0],[IO.Compression.Co
 }
 foreach($id in @('official.screenshot','official.pin','official.capture-pin')){
     $pin=$id -eq 'official.pin'
-    $version=switch($id){'official.screenshot'{'1.16.2'} 'official.pin'{'1.8.31'} 'official.capture-pin'{'3.5.32'}}
+    $version=switch($id){'official.screenshot'{'1.16.3'} 'official.pin'{'1.8.32'} 'official.capture-pin'{'3.5.33'}}
     if(!$version){throw "Missing version source for $id"}
     $outputs=if($pin){[ordered]@{status='Window status'}}else{[ordered]@{status='Capture result';handle='Owned shared image handle';width='Pixel width';height='Pixel height'}}
     $actions=@((Action 'open' ([ordered]@{}) $outputs))
@@ -140,7 +140,7 @@ try{foreach($item in $items){$entry=$zip.CreateEntry($item[0],[IO.Compression.Co
 
 # Desktop layout uses the same installer, endpoint and independently versioned manifest.
 $id='official.layout'
-$manifest=[ordered]@{schemaVersion=2;id=$id;name='桌面排列';version='1.0.25';hostProtocol=1;minimumHostVersion='0.1.0';platforms=@('windows-x86_64');runtime='native';entry='zbox-layout.exe';icon='icon.png';hoverIcon='icon-hover.png';capabilities=@('window.arrange');preparesClose=$false;background=[ordered]@{action='listen';enabledSetting='hoverEnabled'};actions=@((Action 'open' ([ordered]@{}) ([ordered]@{status='Window status'})),(Action 'select-target' ([ordered]@{window=[ordered]@{description='Target HWND';required=$true};pid=[ordered]@{description='Target process';required=$true}}) ([ordered]@{status='Selection status'}) $false),(Action 'layout' ([ordered]@{action=[ordered]@{description='Declared layout action';required=$true};window=[ordered]@{description='Target HWND';required=$true};pid=[ordered]@{description='Target process';required=$true}}) ([ordered]@{status='Layout result'}) $false),(Action 'listen' ([ordered]@{}) ([ordered]@{status='Listener status'}) $false),(Action 'settings' ([ordered]@{}) ([ordered]@{status='Listener status'}) $false))}
+$manifest=[ordered]@{schemaVersion=2;id=$id;name='桌面排列';version='1.0.26';hostProtocol=1;minimumHostVersion='0.1.0';platforms=@('windows-x86_64');runtime='native';entry='zbox-layout.exe';icon='icon.png';hoverIcon='icon-hover.png';capabilities=@('window.arrange');preparesClose=$false;background=[ordered]@{action='listen';enabledSetting='hoverEnabled'};actions=@((Action 'open' ([ordered]@{}) ([ordered]@{status='Window status'})),(Action 'select-target' ([ordered]@{window=[ordered]@{description='Target HWND';required=$true};pid=[ordered]@{description='Target process';required=$true}}) ([ordered]@{status='Selection status'}) $false),(Action 'layout' ([ordered]@{action=[ordered]@{description='Declared layout action';required=$true};window=[ordered]@{description='Target HWND';required=$true};pid=[ordered]@{description='Target process';required=$true}}) ([ordered]@{status='Layout result'}) $false),(Action 'listen' ([ordered]@{}) ([ordered]@{status='Listener status'}) $false),(Action 'settings' ([ordered]@{}) ([ordered]@{status='Listener status'}) $false))}
 $items=@();$items+=,@($manifest.entry,[IO.File]::ReadAllBytes((Join-Path $BuildDirectory $manifest.entry)))
 foreach($suffix in @('','-hover')){$items+=,@(('icon'+$suffix+'.png'),[IO.File]::ReadAllBytes((Join-Path $root ('assets/visual-identity/tools/png/layout'+$suffix+'-120.png'))))}
 $items+=,@('manifest.json',[Text.UTF8Encoding]::new($false).GetBytes(($manifest|ConvertTo-Json -Depth 12 -Compress)))
@@ -149,7 +149,7 @@ try{foreach($item in $items){$entry=$zip.CreateEntry($item[0],[IO.Compression.Co
 
 # Clipboard history: collection starts only after explicit host enablement.
 $id='official.clipboard'
-$manifest=[ordered]@{schemaVersion=2;id=$id;name='多剪切板';version='1.0.25';hostProtocol=1;minimumHostVersion='0.1.0';platforms=@('windows-x86_64');runtime='native';entry='zbox-clipboard.exe';icon='icon.png';hoverIcon='icon-hover.png';capabilities=@('clipboard.history','clipboard.write','target.paste');preparesClose=$false;background=[ordered]@{action='listen';enabledSetting='collectionEnabled'};actions=@((Action 'open' ([ordered]@{}) ([ordered]@{status='Panel status'})),(Action 'listen' ([ordered]@{}) ([ordered]@{status='Collection status'}) $false),(Action 'settings' ([ordered]@{}) ([ordered]@{status='Settings status'}) $false),(Action 'paste.result' ([ordered]@{failed=[ordered]@{description='Paste failed';required=$true};message=[ordered]@{description='User feedback';required=$true}}) ([ordered]@{status='Feedback status'}) $false))}
+$manifest=[ordered]@{schemaVersion=2;id=$id;name='多剪切板';version='1.0.26';hostProtocol=1;minimumHostVersion='0.1.0';platforms=@('windows-x86_64');runtime='native';entry='zbox-clipboard.exe';icon='icon.png';hoverIcon='icon-hover.png';capabilities=@('clipboard.history','clipboard.write','target.paste');preparesClose=$false;background=[ordered]@{action='listen';enabledSetting='collectionEnabled'};actions=@((Action 'open' ([ordered]@{}) ([ordered]@{status='Panel status'})),(Action 'listen' ([ordered]@{}) ([ordered]@{status='Collection status'}) $false),(Action 'settings' ([ordered]@{}) ([ordered]@{status='Settings status'}) $false),(Action 'paste.result' ([ordered]@{failed=[ordered]@{description='Paste failed';required=$true};message=[ordered]@{description='User feedback';required=$true}}) ([ordered]@{status='Feedback status'}) $false))}
 $items=@();$items+=,@($manifest.entry,[IO.File]::ReadAllBytes((Join-Path $BuildDirectory $manifest.entry)))
 foreach($suffix in @('','-hover')){$items+=,@(('icon'+$suffix+'.png'),[IO.File]::ReadAllBytes((Join-Path $root ('assets/visual-identity/tools/png/clipboard'+$suffix+'-120.png'))))}
 $items+=,@('manifest.json',[Text.UTF8Encoding]::new($false).GetBytes(($manifest|ConvertTo-Json -Depth 12 -Compress)))
@@ -157,7 +157,7 @@ $file=[IO.File]::Open((Join-Path $out ($id+'.zbox')),[IO.FileMode]::Create);$zip
 try{foreach($item in $items){$entry=$zip.CreateEntry($item[0],[IO.Compression.CompressionLevel]::Optimal);$entry.LastWriteTime=[DateTimeOffset]::new(2020,1,1,0,0,0,[TimeSpan]::Zero);$stream=$entry.Open();try{$stream.Write($item[1],0,$item[1].Length)}finally{$stream.Dispose()}}}finally{$zip.Dispose();$file.Dispose()}
 # Quick replies settings own phrase data; the native endpoint only reads the shared library.
 $id='official.reply'
-$manifest=[ordered]@{schemaVersion=2;id=$id;name='快捷回复';version='1.1.14';hostProtocol=1;minimumHostVersion='0.1.5';platforms=@('windows-x86_64');runtime='native';entry='zbox-reply.exe';icon='icon.png';hoverIcon='icon-hover.png';capabilities=@('clipboard.writeText','target.paste');preparesClose=$false;actions=@((Action 'open' ([ordered]@{}) ([ordered]@{status='Panel status'})),(Action 'settings' ([ordered]@{}) ([ordered]@{status='Reload status'}) $false),(Action 'paste.result' ([ordered]@{failed=[ordered]@{description='Paste failed';required=$true};message=[ordered]@{description='User feedback';required=$true}}) ([ordered]@{status='Feedback status'}) $false))}
+$manifest=[ordered]@{schemaVersion=2;id=$id;name='快捷回复';version='1.1.15';hostProtocol=1;minimumHostVersion='0.1.5';platforms=@('windows-x86_64');runtime='native';entry='zbox-reply.exe';icon='icon.png';hoverIcon='icon-hover.png';capabilities=@('clipboard.writeText','target.paste');preparesClose=$false;actions=@((Action 'open' ([ordered]@{}) ([ordered]@{status='Panel status'})),(Action 'settings' ([ordered]@{}) ([ordered]@{status='Reload status'}) $false),(Action 'paste.result' ([ordered]@{failed=[ordered]@{description='Paste failed';required=$true};message=[ordered]@{description='User feedback';required=$true}}) ([ordered]@{status='Feedback status'}) $false))}
 $items=@();$items+=,@($manifest.entry,[IO.File]::ReadAllBytes((Join-Path $BuildDirectory $manifest.entry)))
 foreach($suffix in @('','-hover')){$items+=,@(('icon'+$suffix+'.png'),[IO.File]::ReadAllBytes((Join-Path $root ('assets/visual-identity/tools/png/reply'+$suffix+'-120.png'))))}
 $items+=,@('manifest.json',[Text.UTF8Encoding]::new($false).GetBytes(($manifest|ConvertTo-Json -Depth 12 -Compress)))
@@ -169,7 +169,7 @@ $id='official.daily-reminder'
 $actions=@((Action 'open' ([ordered]@{}) ([ordered]@{state='Reminder state'})))
 foreach($action in @('reminders.start','reminders.pauseToday','reminders.resume','settings')){$actions+=Action $action ([ordered]@{}) ([ordered]@{state='Reminder state'}) $false}
 $actions+=Action 'settings.result' ([ordered]@{error=[ordered]@{description='Settings error, empty on success';required=$true}}) ([ordered]@{state='Settings state'}) $false
-$manifest=[ordered]@{schemaVersion=2;id=$id;name='习惯提醒';version='1.0.28';hostProtocol=1;minimumHostVersion='0.1.0';platforms=@('windows-x86_64');runtime='native';entry='zbox-habit.exe';icon='icon.png';hoverIcon='icon-hover.png';capabilities=@('settings.write');preparesClose=$true;background=[ordered]@{action='reminders.start';enabledSetting='backgroundReminders'};actions=$actions}
+$manifest=[ordered]@{schemaVersion=2;id=$id;name='习惯提醒';version='1.0.29';hostProtocol=1;minimumHostVersion='0.1.0';platforms=@('windows-x86_64');runtime='native';entry='zbox-habit.exe';icon='icon.png';hoverIcon='icon-hover.png';capabilities=@('settings.write');preparesClose=$true;background=[ordered]@{action='reminders.start';enabledSetting='backgroundReminders'};actions=$actions}
 $items=@();$items+=,@($manifest.entry,[IO.File]::ReadAllBytes((Join-Path $BuildDirectory $manifest.entry)))
 foreach($suffix in @('','-hover')){$items+=,@(('icon'+$suffix+'.png'),[IO.File]::ReadAllBytes((Join-Path $root ('assets/visual-identity/tools/png/daily-reminder'+$suffix+'-120.png'))))}
 foreach($kind in @('water','stand','run','meditate','book','words')){$items+=,@(('glyphs/'+$kind+'.png'),[IO.File]::ReadAllBytes((Join-Path $root ('resources/habit-reminder/'+$kind+'.png'))))}
@@ -194,7 +194,7 @@ $id='official.recorder'
 $actions=@(foreach($action in @('open','recorder.start','recorder.pause-toggle','recorder.stop')){
     Action $action ([ordered]@{}) ([ordered]@{state='Recorder state'})
 })
-$manifest=[ordered]@{schemaVersion=2;id=$id;name='录音机';version='1.0.15';hostProtocol=1;minimumHostVersion='0.1.0';platforms=@('windows-x86_64');runtime='native';entry='zbox-recorder.exe';icon='icon.png';hoverIcon='icon-hover.png';capabilities=@('audio.capture');preparesClose=$true;actions=$actions}
+$manifest=[ordered]@{schemaVersion=2;id=$id;name='录音机';version='1.0.16';hostProtocol=1;minimumHostVersion='0.1.0';platforms=@('windows-x86_64');runtime='native';entry='zbox-recorder.exe';icon='icon.png';hoverIcon='icon-hover.png';capabilities=@('audio.capture');preparesClose=$true;actions=$actions}
 $items=@();$items+=,@($manifest.entry,[IO.File]::ReadAllBytes((Join-Path $BuildDirectory $manifest.entry)))
 foreach($suffix in @('','-hover')){$items+=,@(('icon'+$suffix+'.png'),[IO.File]::ReadAllBytes((Join-Path $root ('assets/visual-identity/tools/png/recorder'+$suffix+'-120.png'))))}
 $items+=,@('manifest.json',[Text.UTF8Encoding]::new($false).GetBytes(($manifest|ConvertTo-Json -Depth 12 -Compress)))
@@ -203,7 +203,7 @@ try{foreach($item in $items){$entry=$zip.CreateEntry($item[0],[IO.Compression.Co
 
 # Screen color picker uses the same installer and independent native endpoint.
 $id='official.colorpicker'
-$manifest=[ordered]@{schemaVersion=2;id=$id;name='屏幕取色';version='1.0.11';hostProtocol=1;minimumHostVersion='0.1.5';platforms=@('windows-x86_64');runtime='native';entry='zbox-colorpicker.exe';icon='icon.png';hoverIcon='icon-hover.png';capabilities=@('screen.capture','clipboard.writeText');preparesClose=$true;actions=@(Action 'open' ([ordered]@{}) ([ordered]@{state='Picker state'}))}
+$manifest=[ordered]@{schemaVersion=2;id=$id;name='屏幕取色';version='1.0.12';hostProtocol=1;minimumHostVersion='0.1.5';platforms=@('windows-x86_64');runtime='native';entry='zbox-colorpicker.exe';icon='icon.png';hoverIcon='icon-hover.png';capabilities=@('screen.capture','clipboard.writeText');preparesClose=$true;actions=@(Action 'open' ([ordered]@{}) ([ordered]@{state='Picker state'}))}
 $items=@();$items+=,@($manifest.entry,[IO.File]::ReadAllBytes((Join-Path $BuildDirectory $manifest.entry)))
 foreach($suffix in @('','-hover')){$items+=,@(('icon'+$suffix+'.png'),[IO.File]::ReadAllBytes((Join-Path $root ('assets/visual-identity/tools/png/colorpicker'+$suffix+'-120.png'))))}
 $items+=,@('manifest.json',[Text.UTF8Encoding]::new($false).GetBytes(($manifest|ConvertTo-Json -Depth 12 -Compress)))

@@ -60,9 +60,9 @@ void AddMarketAction(int index,int x,int y,int w,int h){
 int MarketNotice(int top,const std::wstring& text,bool refresh=false){
     if(text.empty())return top;
     int right=paneWidth-(refresh?175:16);
-    const int h=std::max(48,SettingsTextHeight(text,right-16,13)+24);
+    const int h=std::max(48,SettingsTextHeight(text,right-16,type::body)+24);
     surfaces.push_back({{0,top,paneWidth,top+h},palette.soft,false,8});
-    CopyAt(text,16,top+12,right,h-24,13,palette.secondary,false,DT_WORDBREAK|DT_NOPREFIX);
+    CopyAt(text,16,top+12,right,h-24,type::detail,palette.secondary,DT_WORDBREAK|DT_NOPREFIX);
     if(refresh){
         Add(30507,MarketRefreshing()?SettingsText(L"检查中…",L"Checking…").c_str():SettingsText(L"刷新目录",L"Refresh").c_str(),
             right+15,top+(h-32)/2,144,32,BS_OWNERDRAW,settingsPane);
@@ -79,7 +79,7 @@ void BuildCategories(int id,int x,int y){
     for(int i=0;i<5;++i){
         int count=0;for(const auto& app:Catalog)if(!i||app.category==i)++count;
         auto label=CategoryName(i)+L"  "+std::to_wstring(count);
-        int w=CatalogLabel(label,13).cx+27;
+        int w=CatalogLabel(label,type::control).cx+27;
         Add(id+i,label.c_str(),x,y,w,35);x+=w+2;
     }
 }
@@ -171,7 +171,7 @@ void BuildDiscover(int height){
         const auto* info=MarketRelease(id);
         const auto subtitle=info&&(!AppInstalled(id)||HasMarketUpdate(id))?MarketSize(info->bytes):
             enabled?SettingsText(L"已安装",L"Installed"):AppInstalled(id)?SettingsText(L"已停用",L"Disabled"):SettingsText(L"不可用",L"Unavailable");
-        CopyAt(subtitle,actionX,top+51,actionX+actionWidth,20,11,palette.secondary,false,LabelFlags|DT_CENTER);
+        CopyAt(subtitle,actionX,top+51,actionX+actionWidth,20,type::caption,palette.secondary,LabelFlags|DT_CENTER);
         surfaces.push_back({{x,top+itemHeight-1,x+card,top+itemHeight},palette.line,true});
     };
     for(auto index:catalogMatches)place(static_cast<int>(index),Catalog[index].id,Catalog[index].name,false);
@@ -183,7 +183,7 @@ void BuildDiscover(int height){
         }
     }
     marketResults=slot;
-    if(!slot)CopyAt(SettingsText(L"没有找到相关轻应用。",L"No matching light apps."),0,y,paneWidth,60,14,palette.secondary,false,LabelFlags|DT_CENTER);
+    if(!slot)CopyAt(SettingsText(L"没有找到相关轻应用。",L"No matching light apps."),0,y,paneWidth,60,type::detail,palette.secondary,LabelFlags|DT_CENTER);
     FinishMarketPane(y+((slot+1)/2)*itemHeight+1);
 }
 bool MatchesInstalled(const std::string& id){
@@ -218,7 +218,7 @@ void BuildInstalled(int height){
     int x=PageInset;
     for(int i=0;i<3;++i){
         auto text=titles[i]+L"  "+std::to_wstring(groups[i].size());
-        int w=CatalogLabel(text,13).cx+28;
+        int w=CatalogLabel(text,type::control).cx+28;
         Add(30610+i,text.c_str(),x,84,w,35);x+=w+2;
     }
     bool updates=!groups[1].empty();
@@ -245,21 +245,21 @@ void BuildInstalled(int height){
     int y=MarketNotice(0,marketNotice);
     for(int index:pending){
         const auto& app=Catalog[index];
-        CopyAt(UsageName(app.id),12,y,212,48,14,palette.ink,true,LabelFlags);
-        CopyAt(MarketError(app.id),218,y,paneWidth-154,48,12,palette.secondary,false,LabelFlags);
+        CopyAt(UsageName(app.id),12,y,212,48,type::rowTitle,palette.ink,LabelFlags);
+        CopyAt(MarketError(app.id),218,y,paneWidth-154,48,type::caption,palette.secondary,LabelFlags);
         AddMarketAction(index,paneWidth-140,y+9,130,30);
         y+=48;
     }
     if(list.empty()){
         if(!query.empty()){
-            CopyAt(SettingsText(L"没有找到相关轻应用。",L"No matching light apps."),0,y,paneWidth,60,14,palette.secondary);
+            CopyAt(SettingsText(L"没有找到相关轻应用。",L"No matching light apps."),0,y,paneWidth,60,type::detail,palette.secondary);
         }else if(!groups[0].empty()){
             CopyAt(installedFilter==1?SettingsText(L"暂无可用更新。",L"No updates available."):SettingsText(L"没有已停用的轻应用。",L"No disabled light apps."),
-                   0,y,paneWidth,60,14,palette.secondary);
+                   0,y,paneWidth,60,type::detail,palette.secondary);
         }else if(pending.empty()){
             y=std::max(y,paneHeight/2-77);
-            CopyAt(SettingsText(L"还没有安装轻应用",L"No light apps installed"),0,y,paneWidth,36,21,palette.ink,true,LabelFlags|DT_CENTER);
-            CopyAt(SettingsText(L"安装后可以在这里管理版本、启停和设置。",L"Install light apps to manage them here."),0,y+41,paneWidth,24,14,palette.secondary,false,LabelFlags|DT_CENTER);
+            CopyAt(SettingsText(L"还没有安装轻应用",L"No light apps installed"),0,y,paneWidth,36,type::windowTitle,palette.ink,LabelFlags|DT_CENTER);
+            CopyAt(SettingsText(L"安装后可以在这里管理版本、启停和设置。",L"Install light apps to manage them here."),0,y+41,paneWidth,24,type::subtitle,palette.secondary,LabelFlags|DT_CENTER);
             Add(30509,SettingsText(L"前往发现",L"Explore light apps").c_str(),(paneWidth-170)/2,y+86,170,36,BS_OWNERDRAW,settingsPane);
             y+=140;
         }
@@ -267,11 +267,11 @@ void BuildInstalled(int height){
     const InstalledColumns col(paneWidth);
     if(!list.empty()&&!installedHeadings){
         surfaces.push_back({{0,y,paneWidth,y+36},palette.canvas,false,7});
-        CopyAt(SettingsText(L"轻应用",L"Light app"),16,y,col.current,36,13,palette.secondary);
-        CopyAt(SettingsText(L"当前版本",L"Current version"),col.current,y,col.update,36,13,palette.secondary);
-        CopyAt(SettingsText(L"版本更新",L"Updates"),col.update,y,col.state,36,13,palette.secondary);
-        CopyAt(SettingsText(L"启用状态",L"Status"),col.state,y,col.actions,36,13,palette.secondary);
-        CopyAt(SettingsText(L"操作",L"Actions"),col.actions,y,paneWidth,36,13,palette.secondary,false,LabelFlags|DT_CENTER);
+        CopyAt(SettingsText(L"轻应用",L"Light app"),16,y,col.current,36,type::tableHeader,palette.secondary);
+        CopyAt(SettingsText(L"当前版本",L"Current version"),col.current,y,col.update,36,type::tableHeader,palette.secondary);
+        CopyAt(SettingsText(L"版本更新",L"Updates"),col.update,y,col.state,36,type::tableHeader,palette.secondary);
+        CopyAt(SettingsText(L"启用状态",L"Status"),col.state,y,col.actions,36,type::tableHeader,palette.secondary);
+        CopyAt(SettingsText(L"操作",L"Actions"),col.actions,y,paneWidth,36,type::tableHeader,palette.secondary,LabelFlags|DT_CENTER);
         y+=36;
     }
     for(const auto& id:list){
@@ -284,27 +284,27 @@ void BuildInstalled(int height){
         const int more=index>=0?30800+index:31000+local;
         const int row=51;
         Add(nameButton,UsageName(id).c_str(),8,y+2,col.current-17,row-5,BS_OWNERDRAW,settingsPane);
-        CopyAt(Wide(state.version),col.current,y,col.update-8,row,13,palette.secondary,false,LabelFlags);
+        CopyAt(Wide(state.version),col.current,y,col.update-8,row,type::detail,palette.secondary,LabelFlags);
         const auto* release=MarketRelease(id);
         const bool downloading=MarketPending(id);
         if(index>=0&&(HasMarketUpdate(id)||downloading)){
             int w=downloading?110:76;
-            if(release)CopyAt(Wide(release->version),col.update,y,col.state-19-w,row,13,palette.secondary,false,LabelFlags);
+            if(release)CopyAt(Wide(release->version),col.update,y,col.state-19-w,row,type::detail,palette.secondary,LabelFlags);
             AddMarketAction(index,col.state-16-w,y+11,w,28);
         }else if(index<0&&localApp::Offline(importedApps[local])){
             Add(36000+local,SettingsText(L"本地更新",L"Local update").c_str(),col.update,y+10,116,31,BS_OWNERDRAW,settingsPane);
-        }else CopyAt(release&&MarketAvailable(id)?SettingsText(L"已是最新",L"Up to date"):L"—",col.update,y,col.state-6,row,13,palette.secondary,false,LabelFlags);
+        }else CopyAt(release&&MarketAvailable(id)?SettingsText(L"已是最新",L"Up to date"):L"—",col.update,y,col.state-6,row,type::detail,palette.secondary,LabelFlags);
         toggleValues[toggle]=state.enabled;
         Add(toggle,(SettingsText(L"启用",L"Enable ")+UsageName(id)).c_str(),col.state,y+13,39,24,BS_OWNERDRAW,settingsPane);
-        CopyAt(state.enabled?SettingsText(L"已启用",L"Enabled"):SettingsText(L"已停用",L"Disabled"),col.state+48,y,col.actions,row,13,palette.secondary,false,LabelFlags);
+        CopyAt(state.enabled?SettingsText(L"已启用",L"Enabled"):SettingsText(L"已停用",L"Disabled"),col.state+48,y,col.actions,row,type::detail,palette.secondary,LabelFlags);
         Add(settings,SettingsText(L"设置",L"Settings").c_str(),paneWidth-137,y+10,80,31,BS_OWNERDRAW,settingsPane);
         Add(more,index>=0||LocalManifest(id)?SettingsText(L"更多操作",L"More actions").c_str():SettingsText(L"卸载",L"Uninstall").c_str(),paneWidth-45,y+10,33,31,BS_OWNERDRAW,settingsPane);
         if(downloading)settingUnavailable.insert(toggle);
         y+=row;
         if(MarketFailed(id)){
             auto error=MarketError(id);
-            int h=SettingsTextHeight(error,paneWidth-30,12);
-            CopyAt(error,15,y,paneWidth-15,h,12,palette.secondary,false,DT_WORDBREAK);y+=h+9;
+            int h=SettingsTextHeight(error,paneWidth-30,type::caption);
+            CopyAt(error,15,y,paneWidth-15,h,type::caption,palette.secondary,DT_WORDBREAK);y+=h+9;
         }
         surfaces.push_back({{0,y-1,paneWidth,y},palette.line,true});
     }

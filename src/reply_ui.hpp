@@ -64,7 +64,7 @@ inline void DrawChoice(HWND owner,const DRAWITEMSTRUCT& item,const ui::ThemePale
         SendMessageW(item.hwndItem,CB_GETLBTEXT,item.itemID,reinterpret_cast<LPARAM>(label));
         auto rect=item.rcItem;
         rect.left+=Scale(owner,8);rect.right-=Scale(owner,4);
-        Text(item.hDC,label,rect,13,colors.ink,false,DT_LEFT|DT_SINGLELINE|DT_VCENTER|DT_END_ELLIPSIS|DT_NOPREFIX);
+        Text(item.hDC,label,rect,type::body,colors.ink,DT_LEFT|DT_SINGLELINE|DT_VCENTER|DT_END_ELLIPSIS|DT_NOPREFIX);
     }
     if(item.itemState&ODS_FOCUS){auto rect=item.rcItem;InflateRect(&rect,-1,-1);DrawFocusRect(item.hDC,&rect);}
 }
@@ -85,7 +85,7 @@ inline LRESULT CALLBACK ChoiceProc(HWND control,UINT message,WPARAM wp,LPARAM lp
         ui::Box(dc,bounds,colors.surface,GetFocus()==control?colors.accent:colors.line,Scale(control,6));
         wchar_t label[121]{};
         GetWindowTextW(control,label,ARRAYSIZE(label));
-        Text(dc,label,{Scale(control,9),0,bounds.right-Scale(control,25),bounds.bottom},13,colors.ink,false,
+        Text(dc,label,{Scale(control,9),0,bounds.right-Scale(control,25),bounds.bottom},type::body,colors.ink,
             DT_LEFT|DT_VCENTER|DT_SINGLELINE|DT_END_ELLIPSIS|DT_NOPREFIX);
         const auto x=bounds.right-Scale(control,15),y=bounds.bottom/2;
         auto pen=CreatePen(PS_SOLID,Scale(control,1),colors.secondary);
