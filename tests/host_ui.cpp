@@ -1020,7 +1020,12 @@ int wmain(int argc,wchar_t** argv){
                 auto button=Control(window,id);Require(button&&IsWindowEnabled(button),"header button enabled");
                 SendMessageW(button,BM_CLICK,0,0);
             };
-            RECT frame{},client{},settings{},minimize{},close{};
+            auto maximizeLabel=[&]{
+                wchar_t text[32]{};
+                SendDlgItemMessageW(window,220,WM_GETTEXT,ARRAYSIZE(text),reinterpret_cast<LPARAM>(text));
+                return std::wstring(text);
+            };
+            RECT frame{},client{},settings{},minimize{},maximize{},close{};
             GetWindowRect(window,&frame);GetClientRect(window,&client);
             MONITORINFO monitor{sizeof(monitor)};GetMonitorInfoW(MonitorFromWindow(window,MONITOR_DEFAULTTOPRIMARY),&monitor);
             const auto work=monitor.rcWork;
@@ -1031,15 +1036,23 @@ int wmain(int argc,wchar_t** argv){
             Require(client.right>=scale(1040)&&client.bottom>=scale(700),"minimum client size is preserved");
             GetWindowRect(Control(window,208),&settings);
             GetWindowRect(Control(window,216),&minimize);
+            GetWindowRect(Control(window,220),&maximize);
             GetWindowRect(Control(window,217),&close);
-            Require(settings.right<minimize.left&&minimize.right<close.left&&settings.top==minimize.top&&minimize.top==close.top,"window controls follow settings on one row");
+            Require(settings.right<minimize.left&&minimize.right<maximize.left&&maximize.right<close.left&&
+                    settings.top==minimize.top&&minimize.top==maximize.top&&maximize.top==close.top,"window controls follow settings on one row");
             Require(hit({client.right/2,scale(20)})==HTCAPTION,"empty header is draggable");
             Require(hit({client.right/2,scale(2)})==HTTOP&&hit({-1,client.bottom/2})==HTLEFT&&hit({client.right/2,client.bottom})==HTBOTTOM,"resize edges are available");
             Require(hit({close.left-origin.x+scale(16),close.top-origin.y+scale(16)})==HTCLIENT,"close button is outside the drag area");
-            SendMessageW(window,WM_SYSCOMMAND,SC_MAXIMIZE,0);
-            Wait([&]{return IsZoomed(window);},"window maximizes through the system");
+            Require(hit({maximize.left-origin.x+scale(16),maximize.top-origin.y+scale(16)})==HTCLIENT,"maximize button is outside the drag area");
+            const auto maximizeText=maximizeLabel();
+            click(220);Wait([&]{return IsZoomed(window);},"header button maximizes the window");
+            const auto restoreText=maximizeLabel();
+            Require(!maximizeText.empty()&&!restoreText.empty()&&maximizeText!=restoreText,"maximize button changes to restore");
+            RECT zoomedClient{};GetClientRect(window,&zoomedClient);
             Require(hit({scale(100),scale(2)})==HTCAPTION,"maximized header is not a resize edge");
-            SendMessageW(window,WM_SYSCOMMAND,SC_RESTORE,0);
+            click(220);Wait([&]{return !IsZoomed(window);},"header button restores the window");
+            RECT normal{};GetWindowRect(window,&normal);
+            Require(EqualRect(&frame,&normal)&&maximizeLabel()==maximizeText,"restore returns to the original bounds and button label");
             click(216);Wait([&]{return IsIconic(window);},"header button minimizes to taskbar");
             SendMessageW(window,WM_APP+10,1,WM_LBUTTONUP);
             Wait([&]{return IsWindowVisible(window)&&!IsIconic(window);},"tray single click restores the minimized host");
@@ -1050,7 +1063,11 @@ int wmain(int argc,wchar_t** argv){
             click(217);requireHidden();
             SendMessageW(window,WM_APP+10,1,WM_LBUTTONUP);
             Wait([&]{return IsWindowVisible(window);},"tray single click shows the hidden host");
+            // Maximizing can change the window state without changing the client size.
+            SetWindowPos(window,nullptr,work.left,work.top,zoomedClient.right+frame.right-frame.left-client.right,
+                         zoomedClient.bottom+frame.bottom-frame.top-client.bottom,SWP_NOZORDER);
             SendMessageW(window,WM_SYSCOMMAND,SC_MAXIMIZE,0);
+            Require(maximizeLabel()==restoreText,"system maximize updates the button even for a work-area-sized client");
             SendMessageW(window,WM_APP+10,1,WM_LBUTTONUP);
             Require(IsWindowVisible(window)&&IsZoomed(window),"tray single click preserves the maximized host");
             SendMessageW(window,WM_SYSCOMMAND,SC_RESTORE,0);

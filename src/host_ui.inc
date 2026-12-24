@@ -18,7 +18,7 @@ int NavWidth(){return context.english?105:86;}
 int NavGap(int width){return std::clamp((width-424-NavWidth()*4)/3,2,18);}
 int NavStart(int width){
     int span=4*NavWidth()+3*NavGap(width);
-    return std::max(128,std::min((width-span)/2,width-190-span));
+    return std::max(128,std::min((width-span)/2,width-(availableUpdate?236:200)-span));
 }
 int contentRight=1242,paneWidth=760,paneHeight=550;
 bool HasPageSearch(){
@@ -537,6 +537,11 @@ LRESULT CALLBACK HoverProc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp,UINT_PTR,DWORD
     if(msg==WM_NCDESTROY)RemoveWindowSubclass(hwnd,HoverProc,1);
     return DefSubclassProc(hwnd,msg,wp,lp);
 }
+void SetButtonTooltip(HWND hwnd,std::wstring& tip,UINT message){
+    TOOLINFOW tool{sizeof(tool)};
+    tool.uFlags=TTF_IDISHWND|TTF_SUBCLASS;tool.hwnd=mainWindow;tool.uId=reinterpret_cast<UINT_PTR>(hwnd);
+    tool.lpszText=tip.data();SendMessageW(tooltips,message,0,reinterpret_cast<LPARAM>(&tool));
+}
 HWND Add(int id,const wchar_t* label,int x,int y,int w,int h,DWORD style=BS_OWNERDRAW,HWND parent=nullptr) {
     auto translated=HostLabel(label,context.english);auto hwnd=Button(parent?parent:mainWindow,id,translated.c_str(),x,y+(parent?0:HeaderHeight()),w,h,style|WS_DISABLED);
     SendMessageW(hwnd,WM_SETFONT,reinterpret_cast<WPARAM>(font),TRUE); SetWindowSubclass(hwnd,HoverProc,1,0); controls.push_back(hwnd);
@@ -547,7 +552,7 @@ HWND Add(int id,const wchar_t* label,int x,int y,int w,int h,DWORD style=BS_OWNE
     const auto* localItem=localIndex>=0&&static_cast<size_t>(localIndex)<importedApps.size()&&
         localApp::Imported(importedApps[localIndex].id)?&importedApps[localIndex]:nullptr;
     if(id==207||id==208||id==404||id==FollowWechatButton||id==GiteeRepositoryButton||id==GitHubRepositoryButton||
-       id==MinimizeWindowButton||id==CloseWindowButton||homeApp||localItem){
+       IsWindowButton(id)||homeApp||localItem){
         if(!tooltips){
             tooltips=CreateWindowExW(WS_EX_TOPMOST,TOOLTIPS_CLASSW,nullptr,WS_POPUP|TTS_ALWAYSTIP|TTS_NOPREFIX,
                 CW_USEDEFAULT,CW_USEDEFAULT,CW_USEDEFAULT,CW_USEDEFAULT,mainWindow,nullptr,GetModuleHandleW(nullptr),nullptr);
@@ -561,9 +566,7 @@ HWND Add(int id,const wchar_t* label,int x,int y,int w,int h,DWORD style=BS_OWNE
             if(auto summary=AppCaption(homeApp);!summary.empty())tip+=L"\r\n"+summary;
             if(preferences.showHomeShortcuts)tip+=L"\r\n"+HomeShortcut(homeApp).help;
         }
-        TOOLINFOW tool{sizeof(tool)};
-        tool.uFlags=TTF_IDISHWND|TTF_SUBCLASS;tool.hwnd=mainWindow;tool.uId=reinterpret_cast<UINT_PTR>(hwnd);
-        tool.lpszText=tip.data();SendMessageW(tooltips,TTM_ADDTOOL,0,reinterpret_cast<LPARAM>(&tool));
+        SetButtonTooltip(hwnd,tip,TTM_ADDTOOL);
     }
     return hwnd;
 }
@@ -847,7 +850,7 @@ std::map<int,bool> toggleValues;
 #include "host_market_views.inc"
 #include "host_local_views.inc"
 void RefreshControlAvailability(){
-    for(auto control:controls){int id=GetDlgCtrlID(control);EnableWindow(control,id==MinimizeWindowButton||id==CloseWindowButton||(id==404&&HostUpdateActive())||(!busy&&!settingUnavailable.contains(id)&&!(shortcutBefore&&(IsShortcutEditor(id)||IsShortcutClear(id)))));}
+    for(auto control:controls){int id=GetDlgCtrlID(control);EnableWindow(control,IsWindowButton(id)||(id==404&&HostUpdateActive())||(!busy&&!settingUnavailable.contains(id)&&!(shortcutBefore&&(IsShortcutEditor(id)||IsShortcutClear(id)))));}
     for(const auto& [id,item]:shortcutEditors){(void)id;RefreshShortcutClear(item.first);}
 }
 void RenderPage() {
@@ -1009,8 +1012,8 @@ void RelayoutIfResized(){
     };
     const int tabs[]={200,201,206,202};
     for(int i=0;i<4;++i)place(tabs[i],NavStart(width)+i*(NavWidth()+NavGap(width)),12);
-    place(404,width-192,17);place(207,width-156,17);place(208,width-120,17);
-    place(MinimizeWindowButton,width-80,17);place(CloseWindowButton,width-44,17);
+    place(404,width-228,17);place(207,width-192,17);place(208,width-156,17);
+    place(MinimizeWindowButton,width-116,17);place(MaximizeWindowButton,width-80,17);place(CloseWindowButton,width-44,17);
     place(205,contentRight-136,HeaderHeight()+24);
     place(240,SearchRight()-30,HeaderHeight()+SearchTop()+(SearchHeight()-24)/2);
     RECT edit{};GetClientRect(search,&edit);
@@ -1064,9 +1067,19 @@ void DrawControl(const DRAWITEMSTRUCT& item) {
         const bool enabled=IsWindowEnabled(item.hwndItem);
         buttonBox({4,4,w-4,h-4},enabled?(down?CatalogColors().pressed:palette.accent):palette.soft,7);
         ui::Icon(dc,L"download",R((w-14)/2,(h-14)/2,(w+14)/2,(h+14)/2),false,true,enabled?ui::PrimaryInk(context):palette.secondary);
-    } else if(id==207||id==208||id==MinimizeWindowButton||id==CloseWindowButton){
+    } else if(id==207||id==208||IsWindowButton(id)){
         if(hover||down||(id==207&&page==About)||(id==208&&page==General))buttonBox({0,0,w,h},palette.soft,6);
         if(id==MinimizeWindowButton)Fill(dc,R((w-10)/2,h/2,(w+10)/2,h/2+1),palette.secondary);
+        else if(id==MaximizeWindowButton&&IsZoomed(mainWindow))Glyph(dc,L"copy",(w-14)/2,(h-14)/2,14);
+        else if(id==MaximizeWindowButton){
+            auto frame=R((w-10)/2,(h-10)/2,(w+10)/2,(h+10)/2);
+            const auto old=SetDCBrushColor(dc,palette.secondary);
+            for(int stroke=Scale(mainWindow,1);stroke>0;--stroke){
+                FrameRect(dc,&frame,static_cast<HBRUSH>(GetStockObject(DC_BRUSH)));
+                InflateRect(&frame,-1,-1);
+            }
+            SetDCBrushColor(dc,old);
+        }
         else Glyph(dc,id==207?L"info":id==208?L"settings":L"close",(w-16)/2,(h-16)/2,16);
     } else if(homeApp||importedHomeApp) {
         DrawHomeCard(dc,homeApp?homeApp:importedHomeApp->id,label,item.rcItem,w,h,hoveredControl==item.hwndItem,

@@ -20,6 +20,9 @@ void ShowMarketMenu(int index,HWND button){
     if(picked)SendMessageW(mainWindow,WM_COMMAND,MAKEWPARAM(picked,BN_CLICKED),0);
 }
 
+std::wstring MaximizeWindowLabel(){
+    return IsZoomed(mainWindow)?SettingsText(L"还原",L"Restore"):SettingsText(L"最大化",L"Maximize");
+}
 void HeaderActions(int width){
     const int y=-(HeaderHeight()+32)/2;
     if(page!=Welcome){
@@ -31,12 +34,13 @@ void HeaderActions(int width){
             auto label=HostUpdateActive()?SettingsText(L"查看更新进度",L"View update progress"):
                 !updateInstaller.empty()?SettingsText(L"继续更新",L"Resume update"):
                 SettingsText(L"升级到 ZBox ",L"Update to ZBox ")+Wide(availableUpdate->version);
-            Add(404,label.c_str(),width-192,y,32,32);
+            Add(404,label.c_str(),width-228,y,32,32);
         }
-        Add(207,L"关于我们",width-156,y,32,32);
-        Add(208,L"通用设置",width-120,y,32,32);
+        Add(207,L"关于我们",width-192,y,32,32);
+        Add(208,L"通用设置",width-156,y,32,32);
     }
-    Add(MinimizeWindowButton,L"最小化",width-80,y,32,32);
+    Add(MinimizeWindowButton,L"最小化",width-116,y,32,32);
+    Add(MaximizeWindowButton,MaximizeWindowLabel().c_str(),width-80,y,32,32);
     Add(CloseWindowButton,L"关闭窗口",width-44,y,32,32);
 }
 void StartMarketPane(const std::wstring& title,int left,int top,int w,int height){

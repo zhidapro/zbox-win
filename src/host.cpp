@@ -73,7 +73,7 @@ using namespace zbox;
 namespace {
 constexpr UINT TrayMessage=WM_APP+10,WorkDone=WM_APP+11,WakeMessage=WM_APP+12,ChildExited=WM_APP+13,UsageChanged=WM_APP+14,AppSettingsRequested=WM_APP+15,PasteRequested=WM_APP+17,SettingsPatchRequested=WM_APP+18,RecordingSettingsRefresh=WM_APP+19;
 const UINT TaskbarCreated=RegisterWindowMessageW(L"TaskbarCreated");
-constexpr int FollowWechatButton=209,MinimizeWindowButton=216,CloseWindowButton=217;
+constexpr int FollowWechatButton=209,MinimizeWindowButton=216,MaximizeWindowButton=220,CloseWindowButton=217;
 constexpr int GiteeRepositoryButton=218,GitHubRepositoryButton=219;
 constexpr int ColorPickerTile=28,ColorPickerStart=28000,ColorPickerFormat=28001,ColorPickerUppercase=28002,ColorPickerPrefix=28003;
 int homeResults=0;
@@ -388,6 +388,7 @@ void Tray(bool add) {
     if(trayIcon)DestroyIcon(trayIcon);
 }
 #include "host_update_progress.inc"
+bool IsWindowButton(int id){return id==MinimizeWindowButton||id==MaximizeWindowButton||id==CloseWindowButton;}
 void Begin(std::function<void(Result&)> action) {
     if(busy.exchange(true)) { Notice(L"当前操作尚未结束，请先完成或取消。 "); return; }
 #ifdef ZBOX_HOST_VALIDATION
@@ -396,7 +397,7 @@ void Begin(std::function<void(Result&)> action) {
     if(worker.joinable()) worker.join();
     for(auto control:controls){
         int id=GetDlgCtrlID(control);
-        if(id!=MinimizeWindowButton&&id!=CloseWindowButton&&(id!=404||!HostUpdateActive()))EnableWindow(control,FALSE);
+        if(!IsWindowButton(id)&&(id!=404||!HostUpdateActive()))EnableWindow(control,FALSE);
     }
 #ifdef ZBOX_HOST_VALIDATION
     TraceControls();
@@ -720,7 +721,17 @@ LRESULT CALLBACK HostProc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
         }
         if(msg==WM_WINDOWPOSCHANGED){
             const auto flags=reinterpret_cast<const WINDOWPOS*>(lp)->flags;
+            const bool wasMaximized=hostMaximized;
             TrackHostBounds(hwnd);
+            if(wasMaximized!=hostMaximized){
+                if(auto button=GetDlgItem(hwnd,MaximizeWindowButton)){
+                    auto& tip=tooltipText[button];
+                    tip=MaximizeWindowLabel();
+                    SetWindowTextW(button,tip.c_str());
+                    SetButtonTooltip(button,tip,TTM_UPDATETIPTEXTW);
+                    InvalidateRect(button,nullptr,FALSE);
+                }
+            }
             if(flags&SWP_SHOWWINDOW){
                 if(hiddenToTray){hiddenToTray=false;if(!preferences.menuBar)Tray(false);}
                 if(font&&pageRefreshPending)RenderPage();
@@ -985,6 +996,7 @@ LRESULT CALLBACK HostProc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
                 return 0;
             }
             if(HIWORD(wp)==BN_CLICKED&&LOWORD(wp)==MinimizeWindowButton){SendMessageW(hwnd,WM_SYSCOMMAND,SC_MINIMIZE,0);return 0;}
+            if(HIWORD(wp)==BN_CLICKED&&LOWORD(wp)==MaximizeWindowButton){SendMessageW(hwnd,WM_SYSCOMMAND,IsZoomed(hwnd)?SC_RESTORE:SC_MAXIMIZE,0);return 0;}
             if(HIWORD(wp)==BN_CLICKED&&LOWORD(wp)==CloseWindowButton){PostMessageW(hwnd,WM_CLOSE,0,0);return 0;}
             if(page==Statistics&&LOWORD(wp)>=800&&LOWORD(wp)<=805&&HIWORD(wp)==BN_CLICKED){usageRange=LOWORD(wp)-800;RenderPage();return 0;}
             if(page==Statistics&&LOWORD(wp)==806){
