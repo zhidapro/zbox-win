@@ -238,7 +238,7 @@ void SettingsContent(){
         if(id=="official.json"){group(L"外观界面",L"Appearance");auto settings=ReadLightAppSettings(dataRoot,id);row(L"默认缩进",L"Default indentation",L"应用到当前及新打开的 JSON 编辑器。",L"Applied to current and future JSON editor sessions.",160,[&](int x,int top){Choice(517,x,top,{{"2",SettingsText(L"2 空格",L"2 spaces")},{"4",SettingsText(L"4 空格",L"4 spaces")},{"tab",SettingsText(L"制表符",L"Tab")}},settings.contains("indent")?settings.at("indent"):"2");});}
         if(id=="official.wechat-editor"){group(L"应用数据",L"App data");row(L"文章与保存目录",L"Articles and save location",L"在公众号排版的文章管理中选择目录、迁移和管理文章。",L"Choose a folder, migrate and manage articles in WeChat Formatter.",160,action(351,L"打开轻应用",L"Open light app",enabled));}
         shortcutGroup();
-        if(id==toolSettings::Prompts||id==toolSettings::News||id=="official.network-assistant"||id=="official.timestamp"){
+        if(id==toolSettings::Prompts||id==toolSettings::News||id==toolSettings::Computer||id=="official.network-assistant"||id=="official.timestamp"){
             auto open=(context.english?L"Open ":L"打开")+name;
             shortcut(5,id.c_str(),open.c_str(),open.c_str());
         }else if(pinPage){shortcut(1,id.c_str(),L"打开或唤起贴图窗口",L"Open pinned images");shortcut(2,"official.pin:clipboard",L"从剪贴板创建贴图",L"Pin from clipboard");shortcut(3,"official.pin:toggle",L"隐藏 / 显示全部",L"Hide / show all");}else shortcut(imported?5:4,id.c_str(),capturePinPage?L"开始截屏贴图":imported?L"打开轻应用":L"开始截图",capturePinPage?L"Capture and pin":imported?L"Open light app":L"Start capture");

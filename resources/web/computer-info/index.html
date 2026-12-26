@@ -1,0 +1,163 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'none'; base-uri 'none'; form-action 'none'">
+  <title>电脑信息</title>
+  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="skin.css">
+  <link rel="stylesheet" href="feedback.css">
+</head>
+<body>
+  <svg width="0" height="0" aria-hidden="true" class="symbols">
+    <defs>
+      <symbol id="icon-globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><ellipse cx="12" cy="12" rx="4" ry="9"/><path d="M3 12h18"/></symbol>
+      <symbol id="icon-copy" viewBox="0 0 24 24"><rect x="8" y="8" width="13" height="13" rx="2"/><path d="M16 5V3H3v13h2"/></symbol>
+      <symbol id="icon-refresh" viewBox="0 0 24 24"><path d="M20 8a8 8 0 0 0-14-3L3 8m0-5v5h5m-4 8a8 8 0 0 0 14 3l3-3m0 5v-5h-5"/></symbol>
+      <symbol id="icon-eye" viewBox="0 0 24 24"><path d="M2 12S6 5 12 5s10 7 10 7-4 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/></symbol>
+      <symbol id="icon-chevron" viewBox="0 0 24 24"><path d="m9 5 7 7-7 7"/></symbol>
+      <symbol id="icon-shield" viewBox="0 0 24 24"><path d="m12 3 8 3v6c0 5-8 9-8 9S4 17 4 12V6Z"/><path d="m8 12 3 3 5-6"/></symbol>
+      <symbol id="icon-warn" viewBox="0 0 24 24"><path d="m12 3 10 18H2Z"/><path d="M12 9v5m0 3v.1"/></symbol>
+      <symbol id="icon-wifi" viewBox="0 0 24 24"><path d="M2 8a16 16 0 0 1 20 0M5 12a11 11 0 0 1 14 0m-11 4a6 6 0 0 1 8 0m-4 4h.1M3 3l18 18"/></symbol>
+      <symbol id="icon-nodes" viewBox="0 0 24 24"><rect x="9" y="2" width="6" height="6" rx="1.5"/><rect x="2.5" y="16" width="6" height="6" rx="1.5"/><rect x="15.5" y="16" width="6" height="6" rx="1.5"/><path d="M12 8v4m-6.5 4v-4h13v4"/></symbol>
+      <symbol id="icon-hide" viewBox="0 0 24 24"><path d="M3 3l18 18M10 5.3 12 5c6 0 10 7 10 7s-1.2 2-3.4 4M6 7C3.5 9 2 12 2 12s4 7 10 7a10 10 0 0 0 5-1.5M10 10a3 3 0 0 0 4 4"/></symbol>
+      <symbol id="icon-monitor" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="14" rx="2"/><path d="M8 21h8m-4-4v4"/></symbol>
+      <symbol id="icon-grid" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1.4"/><rect x="14" y="3" width="7" height="7" rx="1.4"/><rect x="3" y="14" width="7" height="7" rx="1.4"/><rect x="14" y="14" width="7" height="7" rx="1.4"/></symbol>
+      <symbol id="icon-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 6v6l4 2"/></symbol>
+      <symbol id="icon-file" viewBox="0 0 24 24"><path d="M5 3h9l5 5v13H5Z"/><path d="M14 3v6h5m-10 4h6m-6 4h6"/></symbol>
+      <symbol id="icon-cpu" viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="2.4"/><rect x="9" y="9" width="6" height="6" rx="1"/><path d="M9 2v3m6-3v3M9 19v3m6-3v3M2 9h3m-3 6h3m14-6h3m-3 6h3"/></symbol>
+      <symbol id="icon-drive" viewBox="0 0 24 24"><rect x="2" y="12" width="20" height="8" rx="2.2"/><path d="M2 14l3-9q.4-1 2-1h10q1.5 0 2 1l3 9M6 16h.1m3 0h.1"/></symbol>
+      <symbol id="icon-battery" viewBox="0 0 24 24"><rect x="1" y="6.5" width="19" height="11" rx="2.6" stroke-width="1.4"/><path d="M22.5 11v2"/><rect x="3" y="8.5" width="14" height="7" rx=".9" stroke="none" fill="currentColor"/></symbol>
+      <symbol id="icon-system" viewBox="0 0 24 24"><rect x="2.5" y="3.5" width="19" height="17" rx="2.4"/><path d="M2.5 9h19M6 6.3h.1m3 0h.1"/></symbol>
+      <symbol id="icon-wireless" viewBox="0 0 24 24"><path d="M2 8a16 16 0 0 1 20 0M5 12a11 11 0 0 1 14 0m-11 4a6 6 0 0 1 8 0"/><circle cx="12" cy="19.5" r=".9" fill="currentColor"/></symbol>
+      <symbol id="icon-memory" viewBox="0 0 24 24"><path d="M2 6h20v12H2zM2 15h20M6 15v3m4-3v3m4-3v3m4-3v3M6 9v3m4-3v3m4-3v3m4-3v3"/></symbol>
+    </defs>
+  </svg>
+  <template id="device">
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 125" fill="none" aria-hidden="true">
+      <defs>
+        <radialGradient id="nb-contact">
+          <stop stop-color="#0a112c" stop-opacity=".42"/>
+          <stop offset=".73" stop-color="#0a112c" stop-opacity=".21"/>
+          <stop offset="1" stop-color="#0a112c" stop-opacity="0"/>
+        </radialGradient>
+        <linearGradient id="nb-shell" x2=".16" y2="1">
+          <stop stop-color="#bcbec4"/>
+          <stop offset=".055" stop-color="#696c73"/>
+          <stop offset=".59" stop-color="#85868a"/>
+          <stop offset="1" stop-color="#333538"/>
+        </linearGradient>
+        <linearGradient id="nb-frame" x2=".5" y2="1">
+          <stop stop-color="#1d1f23"/>
+          <stop offset=".43" stop-color="#08090b"/>
+          <stop offset="1" stop-color="#101013"/>
+        </linearGradient>
+        <clipPath id="nb-display">
+          <path d="M20.3 11a3.8 3.8 0 0 1 3.8-3.8h151.8a3.8 3.8 0 0 1 3.8 3.8v97.8H20.3Z"/>
+        </clipPath>
+        <radialGradient id="nb-sky" cx=".17" cy="0" r=".94">
+          <stop stop-color="#a6f9ff"/>
+          <stop offset=".27" stop-color="#71ceff"/>
+          <stop offset=".62" stop-color="#5576ff"/>
+          <stop offset="1" stop-color="#232798"/>
+        </radialGradient>
+        <linearGradient id="nb-far" x1="55" y1="29" x2="66" y2="60" gradientUnits="userSpaceOnUse">
+          <stop stop-color="#c3faff"/>
+          <stop offset=".18" stop-color="#8fdfff"/>
+          <stop offset=".56" stop-color="#647dff"/>
+          <stop offset="1" stop-color="#4332be"/>
+        </linearGradient>
+        <linearGradient id="nb-rise" x1="79" y1="34" x2="102" y2="81" gradientUnits="userSpaceOnUse">
+          <stop stop-color="#d5feff"/>
+          <stop offset=".13" stop-color="#93fbff"/>
+          <stop offset=".36" stop-color="#37c2ff"/>
+          <stop offset=".68" stop-color="#2664ff"/>
+          <stop offset="1" stop-color="#271198"/>
+        </linearGradient>
+        <linearGradient id="nb-tide" x1="84" y1="64" x2="111" y2="101" gradientUnits="userSpaceOnUse">
+          <stop stop-color="#b4d3ff"/>
+          <stop offset=".14" stop-color="#969fff"/>
+          <stop offset=".42" stop-color="#6554fc"/>
+          <stop offset=".72" stop-color="#4634d2"/>
+          <stop offset="1" stop-color="#170e79"/>
+        </linearGradient>
+        <linearGradient id="nb-wave" x1=".2" y1=".59" x2=".94" y2=".24">
+          <stop stop-color="#220f83"/>
+          <stop offset=".26" stop-color="#3b3ed8"/>
+          <stop offset=".56" stop-color="#a391ff"/>
+          <stop offset=".78" stop-color="#b4edff"/>
+          <stop offset="1" stop-color="#4a8af6"/>
+        </linearGradient>
+        <radialGradient id="nb-reef" cx=".9" cy=".82" r=".85">
+          <stop stop-color="#1b1579"/>
+          <stop offset=".53" stop-color="#2529b6"/>
+          <stop offset=".85" stop-color="#3479ff"/>
+          <stop offset="1" stop-color="#65dfff"/>
+        </radialGradient>
+        <linearGradient id="nb-deck" y2="0">
+          <stop stop-color="#5b5d64"/>
+          <stop offset=".009" stop-color="#afb2ba"/>
+          <stop offset=".022" stop-color="#e3e6eb"/>
+          <stop offset=".044" stop-color="#8f9299"/>
+          <stop offset=".095" stop-color="#b0b2b9"/>
+          <stop offset=".49" stop-color="#9699a1"/>
+          <stop offset=".89" stop-color="#a6a8b0"/>
+          <stop offset=".957" stop-color="#7c7e87"/>
+          <stop offset=".982" stop-color="#c9cad2"/>
+          <stop offset="1" stop-color="#575963"/>
+        </linearGradient>
+        <linearGradient id="nb-edge" x2="0" y2="1">
+          <stop stop-color="#f6f7ff" stop-opacity=".7"/>
+          <stop offset=".18" stop-color="#fff" stop-opacity="0"/>
+          <stop offset=".56" stop-color="#141728" stop-opacity=".16"/>
+          <stop offset=".91" stop-color="#101318" stop-opacity=".71"/>
+          <stop offset="1" stop-color="#1d1f24"/>
+        </linearGradient>
+        <linearGradient id="nb-grip" x2="0" y2="1">
+          <stop stop-color="#35373f"/>
+          <stop offset="1" stop-color="#898c95"/>
+        </linearGradient>
+      </defs>
+      <ellipse cx="100" cy="120" rx="100" ry="4" fill="url(#nb-contact)"/>
+      <ellipse cx="100" cy="119.7" rx="97" ry="1.7" fill="url(#nb-contact)"/>
+      <g id="stand">
+        <path d="M86 94h28l2 22h-32Z" fill="url(#nb-shell)"/>
+        <rect x="71" y="115" width="58" height="4" rx="2" fill="url(#nb-deck)"/>
+      </g>
+      <g id="screen">
+      <rect x="17" y="4" width="166" height="111" rx="6.9" fill="url(#nb-shell)" stroke="#525459" stroke-width=".45"/>
+      <rect x="17.85" y="4.85" width="164.3" height="109.7" rx="6.15" fill="url(#nb-frame)"/>
+      <g clip-path="url(#nb-display)">
+        <path fill="url(#nb-sky)" d="M19 6h162v104H19Z"/>
+        <path fill="url(#nb-far)" d="M17 33C68 56 102-7 147 1l40 2v109H17Z"/>
+        <path fill="url(#nb-rise)" d="M17 56C93 79 91-12 187 6v107H17Z"/>
+        <path fill="url(#nb-tide)" d="M17 105C52 43 144 83 162-5h26v117H17Z"/>
+        <path fill="url(#nb-wave)" d="M44 112C70 81 169 85 183 14l4 99Z"/>
+        <path fill="url(#nb-reef)" d="M99 114c30-37 69-22 87-72v72Z"/>
+      </g>
+      </g>
+      <g id="keyboard">
+      <path fill="#0a0b0d" d="M90.3 6h19.4v1.2q-1.2 0-1.2 1.25v1.8q0 1.75-1.9 1.75H93.4q-1.9 0-1.9-1.75v-1.8q0-1.25-1.2-1.25Z"/>
+      <circle cx="100" cy="8.6" r=".86" fill="#28304a"/>
+      <path d="M16 119h18l-.8 1.25H18Zm150 0h18l-2 1.25h-15.2Z" fill="#2a2b2e"/>
+      <path id="nb-base" d="M3 113.6h194v2.5c0 2.2-4.6 3.6-9 3.6H12c-4.4 0-9-1.4-9-3.6Z" fill="url(#nb-deck)"/>
+      <path d="M3 113.6h194v2.5c0 2.2-4.6 3.6-9 3.6H12c-4.4 0-9-1.4-9-3.6Z" fill="url(#nb-edge)"/>
+      <path d="M84.4 113.6h31.2q-.46 2.2-3.2 2.2H87.6q-2.74 0-3.2-2.2Z" fill="url(#nb-grip)"/>
+      </g>
+    </svg>
+  </template>
+  <main id="app"></main>
+  <dialog aria-labelledby="summary-title">
+    <h2 id="summary-title"></h2>
+    <p></p>
+    <pre></pre>
+    <div class="row actions">
+      <button data-act="copy-summary"></button>
+      <button data-act="dismiss" class="primary" autofocus></button>
+    </div>
+  </dialog>
+  <script src="feedback.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

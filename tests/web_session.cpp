@@ -71,7 +71,7 @@ int wmain(int argc,wchar_t** argv){try{
         return 0;
     }
     for(const auto* id:{"official.json","official.sql","official.diff","official.image-workbench","official.wechat-editor","official.calendar","official.translator",
-                        "official.timestamp","official.network-assistant","official.hot-news","official.prompt-library"}){
+                        "official.timestamp","official.network-assistant","official.hot-news","official.prompt-library","official.computer-info"}){
     HostCompatibility host{ZBOX_HOST_VERSION,"windows-x86_64",1};auto package=PreparePluginPackage(ExeDirectory()/L"Bundled"/(Wide(id)+L".zbox"),root/L"staging",host,PackageSource::Bundled);
     auto installed=PluginInstaller::Install(package,root/L"data",host,InstallIntent::Install);Require(!installed.enabled,"install must remain disabled");
     bool denied=false;try{InstalledNativeSession::Start(root/L"data",id,host);}catch(const InstallError& e){denied=e.code=="disabled";}Require(denied,"disabled launch denied");

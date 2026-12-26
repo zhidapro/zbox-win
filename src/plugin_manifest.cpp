@@ -530,6 +530,7 @@ PluginManifest ReadPluginManifest(std::string_view json, const HostCompatibility
     if(m.runtime=="web") capabilities={"file.export","settings.open","clipboard.readText","settings.read","network.request","clipboard.writeText","clipboard.writeRichText","archive.manage","network.image","network.fetch","storage.readText","storage.writeText"};
     if(m.runtime=="web"&&source==PackageSource::Bundled){
         if(m.id=="official.network-assistant")capabilities.insert("assistant.request");
+        if(m.id=="official.computer-info")capabilities.insert("computer.snapshot");
         if(m.id=="official.hot-news")capabilities.insert("news.fetch");
         if(m.id=="official.hot-news"||m.id=="official.prompt-library")capabilities.insert("links.open");
     }

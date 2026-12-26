@@ -16,7 +16,8 @@ $webApps = @(
     @('wechat-editor','公众号排版','2.0.6'), @('calendar','中华日历','1.0.15'),
     @('image-workbench','图像处理','1.0.19'), @('translator','外语翻译','1.0.16'),
     @('hot-news','热点新闻','1.2.2'), @('prompt-library','提示词库','1.0.2'),
-    @('network-assistant','网络助手','1.1.2'), @('timestamp','Unix时间戳','1.0.4')
+    @('network-assistant','网络助手','1.1.2'), @('timestamp','Unix时间戳','1.0.4'),
+    @('computer-info','电脑信息','1.0.0')
 )
 $catalog=Get-Content -Raw -LiteralPath (Join-Path $root 'resources/catalog.json') | ConvertFrom-Json
 foreach($webApp in $webApps){
@@ -27,7 +28,7 @@ if($slug -eq 'wechat-editor'){$manifest.capabilities=@('archive.manage','clipboa
 if($slug -eq 'image-workbench'){$manifest.capabilities=@('file.export','settings.open');$manifest.preparesClose=$true;$manifest.web=[ordered]@{window=[ordered]@{width=1200;height=800;minimumWidth=760;minimumHeight=600;englishTitle='Image Studio'}}}
 if($slug -eq 'calendar'){$manifest.capabilities=@('network.fetch','storage.readText','storage.writeText');$manifest.preparesClose=$false;$manifest.web=[ordered]@{networkResources=@('https://raw.githubusercontent.com/NateScarlet/holiday-cn/master/{year}.json');storageDirectories=@('calendar-data');storageRoot='business';window=[ordered]@{width=640;height=800;minimumWidth=640;minimumHeight=780;englishTitle='Zhonghua Calendar';readOnly=$true}}}
 $items=@()
-if($slug -in @('timestamp','network-assistant','hot-news','prompt-library')){
+if($slug -in @('timestamp','network-assistant','computer-info','hot-news','prompt-library')){
     $app=$catalog.apps | Where-Object { $_.id -eq $id }
     $manifest.minimumHostVersion='1.1.2'
     $manifest.summary=$app.summary
@@ -43,6 +44,11 @@ if($slug -in @('timestamp','network-assistant','hot-news','prompt-library')){
         'network-assistant' {
             $manifest.capabilities+=@('settings.open','clipboard.writeText','assistant.request')
             $size=1000,731,780,600
+        }
+        'computer-info' {
+            $manifest.minimumHostVersion='2.0.3'
+            $manifest.capabilities+=@('settings.open','clipboard.writeText','computer.snapshot')
+            $size=980,653,780,530
         }
         'hot-news' {
             $manifest.capabilities+=@('settings.open','news.fetch','links.open','storage.readText','storage.writeText')

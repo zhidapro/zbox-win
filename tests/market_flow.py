@@ -207,11 +207,12 @@ def prepare_legacy(args, folder):
                 assert target.is_relative_to(old)
                 target.parent.mkdir(exist_ok=True, parents=True)
                 target.write_bytes(data.read(path))
-    assert len(list((old / "Bundled").glob("*.zhplugin"))) == len(ids)
+    legacy_ids = set(ids) - {"official.computer-info"}
+    assert {path.stem for path in (old / "Bundled").glob("*.zhplugin")} == legacy_ids
     local = folder / "upgrade" / "Local"
     root = local / "zBox"
     with host(old / launcher.name, local, legacy=True) as (h, _):
-        assert len(installed(root)) == len(ids)
+        assert set(installed(root)) == legacy_ids
         # Save a custom order via the old drag gesture.
         wait(pointer_idle)
         src, dst = button(h, 11), button(h, 10)
@@ -582,7 +583,7 @@ def geometry(h, count, open_last=False):
     name = title(last)
     print("Home client", bounds(h, True), "height", height, "pitch", pitch, "scrolled", bool(bar), "last", name,
           "bounds", (x-a, y-b, right-a, bottom-b), "center hit OK", flush=True)
-    assert name in {"提示词库", "Prompt Library"}
+    assert name in {"电脑信息", "Computer Info"}
     if open_last:
         assert bar, "Expected the shorter window to require scrolling"
         snapshot(h, folder / "home-last-row.png")
@@ -608,7 +609,9 @@ def upgrade(local):
     root = local / "zBox"
     previous = installed(root)
     settings = read(root / "preferences.json")
-    assert len(previous) == len(versions) and previous != versions
+    computer = "official.computer-info"
+    updated = {app: version for app, version in versions.items() if app != computer}
+    assert set(previous) == set(updated) and previous != updated
     offline = folder / "offline"
     offline.mkdir()
     with host(exe, local, offline) as (h, _):
@@ -623,14 +626,22 @@ def upgrade(local):
         press(h, 30611)
         snapshot(h, folder / "updates.png")
         press(h, 30506)
-        wait(lambda: installed(root) == versions, 110)
+        wait(lambda: installed(root) == updated, 110)
         wait(lambda: button(h, 200) and not button(h, 30506))
         assert not record(root, "official.screenshot")["enabled"]
         print("PASS update all, disabled state retained", flush=True)
         press(h, 200)
         wait(lambda: home_cards(h))
+        previous_order = [title(c) for c in home_cards(h)]
+        press(h, 201)
+        press(h, 262)
+        press(h, 30000+ids.index(computer))
+        wait(lambda: installed(root) == versions and button(h, 200))
+        press(h, 200)
+        wait(lambda: home_cards(h))
+        assert [title(c) for c in home_cards(h)][:len(previous_order)] == previous_order
         # The disabled direct-action screenshot tool is absent from Home.
-        count = len(previous)-1
+        count = len(versions)-1
         a = geometry(h, count)
         first_page = [title(c) for c in home_cards(h)]
         x, y, r, b = bounds(h)
@@ -638,14 +649,14 @@ def upgrade(local):
         time.sleep(.3)
         assert geometry(h, count, True) == a
         u.SetWindowPos(h, 0, x, y, r-x, b-y, 4)
-        query(h, "json")
-        assert button(h, 13)
+        query(h, "Computer Info")
+        assert len(home_cards(h)) == 1 and title(home_cards(h)[0]) in {"电脑信息", "Computer Info"}
         query(h, "")
         assert [title(c) for c in home_cards(h)] == first_page
         snapshot(h, folder / "home.png")
-    usage = read(root / "business" / "official.prompt-library" / "preferences.json")
+    usage = read(root / "business" / computer / "preferences.json")
     assert usage["opens"] == 1 and usage["visibleMilliseconds"] > 0, usage
-    print("PASS prompt library opened once, visible ms", usage["visibleMilliseconds"], flush=True)
+    print("PASS Computer Info opened once, visible ms", usage["visibleMilliseconds"], flush=True)
     with host(exe, local, offline) as (h, _):
         wait(lambda: button(h, 200))
         assert installed(root) == versions

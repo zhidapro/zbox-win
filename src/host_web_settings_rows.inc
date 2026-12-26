@@ -1,4 +1,4 @@
-        else if(id=="official.timestamp"||id=="official.network-assistant"||id==toolSettings::News||id==toolSettings::Prompts){
+        else if(id=="official.timestamp"||id=="official.network-assistant"||id==toolSettings::Computer||id==toolSettings::News||id==toolSettings::Prompts){
             using namespace toolSettings;
             auto values=ReadLightAppSettings(dataRoot,id);
             auto open=(context.english?L"Open ":L"打开")+name;
@@ -21,6 +21,14 @@
                     160,[&](int x,int top){
                         Selector(Unit,x,top,{{"s",SettingsText(L"秒 (s)",L"Seconds")},{"ms",SettingsText(L"毫秒 (ms)",L"Milliseconds")}},values["unit"]);
                     });
+            }else if(id==Computer){
+                row(L"默认隐藏敏感信息",L"Hide sensitive information by default",
+                    L"新开窗口时隐藏计算机名、主机名、卷名和网络地址。",
+                    L"Hide computer and host names, volume names and network addresses in new windows.",
+                    40,toggle(HideSensitive,values["hideSensitive"]=="true",L"默认隐藏敏感信息",L"Hide sensitive information by default"));
+                row(L"隐私说明",L"Privacy",
+                    L"仅在打开窗口和刷新时读取本机配置，关闭后清除。配置摘要始终省略计算机名、主机名、序列号、卷名和网络地址。",
+                    L"Details are read locally on open and refresh, then discarded on close. Summaries always omit computer and host names, serial numbers, volume names and network addresses.");
             }else if(id=="official.network-assistant"){
                 row(L"打开时自动检测网络概览",L"Check network overview on open",
                     L"新开窗口时读取本机 IP、查询公网 IPv4 并测试连通性。网站分流始终手动启动。",

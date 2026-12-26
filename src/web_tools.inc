@@ -33,8 +33,14 @@ bool ToolService(uint64_t id,const std::string& name,yyjson_val* value){
         PostMessageW(window,WM_CLOSE,0,0);
         return true;
     }
-    if(name!="assistant.request"&&name!="news.fetch"&&name!="links.open")return false;
+    if(name!="assistant.request"&&name!="news.fetch"&&name!="links.open"&&name!="computer.snapshot")return false;
     if(!Capability(name.c_str()))throw std::runtime_error("permission_denied");
+    if(name=="computer.snapshot"&&manifest.id=="official.computer-info"){
+        if(!yyjson_is_obj(value)||yyjson_obj_size(value))throw std::runtime_error("invalid_arguments");
+        if(!toolJobs.empty())throw std::runtime_error("busy");
+        QueueTool(id,computer_info::Snapshot);
+        return true;
+    }
     if(name=="links.open"){
         auto link=models::String(value,"url");
         if(!webtools::AllowsLink(manifest.id,link))throw std::runtime_error("invalid_url");

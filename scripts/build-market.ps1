@@ -25,6 +25,7 @@ $screens = @{
     json='JSON助手格式化结果'; sql='SQL助手原文与美化结果'; diff='文本比对差异高亮'
     calendar='中华日历'; translator='外语翻译输入界面'; 'wechat-editor'='公众号排版编辑与预览'
     'image-workbench'='图像处理工作台'
+    'computer-info'='电脑信息配置概览'
 }
 function Export-MarketPreview([string]$Name,[string]$Relative) {
     if (!$Name) { return $null }
@@ -72,6 +73,7 @@ $permissions = @{
     sql = '在本机处理文本，可复制或导出结果。', 'Processes text locally and can copy or export results.'
     timestamp = '在本机转换时间，复制时写入剪贴板。', 'Converts time locally and can copy results to the clipboard.'
     'network-assistant' = '检查公网 IP 和连通性时访问远程站点。', 'Contacts remote sites to check public IP and connectivity.'
+    'computer-info' = '仅在打开或刷新时读取本机系统、硬件、磁盘和网络配置，点击复制时写入剪贴板。', 'Reads system, hardware, storage and local network details on open or refresh. Writes to the clipboard when you choose Copy.'
     diff = '在本机比对文本，可复制或导出结果。', 'Compares text locally and can copy or export results.'
     calendar = '在本机保存节假日数据，更新时需要联网。', 'Stores holidays locally and downloads updates online.'
     'hot-news' = '联网获取热榜并在本机缓存，可打开新闻链接。', 'Downloads news lists, caches them locally and can open news links.'
@@ -144,6 +146,7 @@ try {
                 [IO.Directory]::CreateDirectory((Split-Path $destImage)) | Out-Null
                 if ($sourceImage -ne $destImage) { [IO.File]::Copy($sourceImage,$destImage,$true) }
             }
+            $priorItem.order = [int]$app.discoveryOrder
             $priorItem
             continue
         }

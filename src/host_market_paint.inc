@@ -14,6 +14,7 @@ std::wstring AppCaption(const std::string& id,bool welcome){
     static constexpr Caption captions[]={
         {"official.prompt-library",L"分组管理提示词，填入变量后复制成稿",L"Group prompts, fill in variables and copy."},
         {"official.network-assistant",L"查看本机 IP，测试网站连通性",L"View your IP address and test websites."},
+        {"official.computer-info",L"查看电脑配置，复制本机 IP 或配置摘要",L"Check PC specs and copy your local IP."},
         {"official.wechat-editor",L"用 Markdown 写作，预览公众号排版",L"Write in Markdown and preview for WeChat."},
         {"official.switch",L"用独立快捷键启动或切换常用应用",L"Launch or switch apps with shortcuts."},
         {"official.screenshot",L"截取区域、窗口或全屏，支持标注",L"Capture and annotate a region, window or screen."},

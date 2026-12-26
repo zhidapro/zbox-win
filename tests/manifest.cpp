@@ -208,6 +208,11 @@ int wmain(int argc,wchar_t** argv) {
             }
         });
         test("duplicate capabilities rejected",[&]{ Reject("$.capabilities",[&]{ parse(Replace(native,"[\"screen.capture\"]","[\"screen.capture\",\"screen.capture\"]")); }); });
+        test("computer snapshot is private to the official computer info app",[&]{
+            const auto web=Replace(Read(fixtures/L"../web-manifest/valid.json"),"clipboard.writeText","computer.snapshot");
+            Reject("$.capabilities[0]",[&]{parse(web);},"unsupported_capability");
+            Reject("$.capabilities[0]",[&]{ReadPluginManifest(Replace(web,"example.web","official.network-assistant"),host,PackageSource::Bundled,root);},"unsupported_capability");
+        });
         test("appearance count 8 accepted and 9 rejected",[&]{
             std::string icons="{";
             for(int index=0;index<9;++index) {

@@ -18,6 +18,7 @@
 #include "host_version.h"
 #include "web_tools.hpp"
 #include "network_assistant.hpp"
+#include "computer_info.hpp"
 #include "hot_news.hpp"
 #include <shellapi.h>
 #include "web_request.hpp"

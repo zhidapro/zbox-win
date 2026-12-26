@@ -231,11 +231,12 @@ file(GLOB ZBOX_BRAND_ICONS CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/assets
 file(GLOB_RECURSE ZBOX_WEB_RESOURCES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/resources/web/json/*" "${CMAKE_CURRENT_SOURCE_DIR}/resources/web/sql/*" "${CMAKE_CURRENT_SOURCE_DIR}/resources/web/export-text.js" "${CMAKE_CURRENT_SOURCE_DIR}/resources/web/diff/*" "${CMAKE_CURRENT_SOURCE_DIR}/resources/web/wechat-editor/*" "${CMAKE_CURRENT_SOURCE_DIR}/resources/web/calendar/*" "${CMAKE_CURRENT_SOURCE_DIR}/resources/web/image-workbench/*" "${CMAKE_CURRENT_SOURCE_DIR}/resources/web/translator/*"
     "${CMAKE_CURRENT_SOURCE_DIR}/resources/web/skin.css" "${CMAKE_CURRENT_SOURCE_DIR}/resources/web/timestamp/*"
     "${CMAKE_CURRENT_SOURCE_DIR}/resources/web/hot-news/*" "${CMAKE_CURRENT_SOURCE_DIR}/resources/web/network-assistant/*"
-    "${CMAKE_CURRENT_SOURCE_DIR}/resources/web/prompt-library/*")
+    "${CMAKE_CURRENT_SOURCE_DIR}/resources/web/prompt-library/*" "${CMAKE_CURRENT_SOURCE_DIR}/resources/web/computer-info/*")
 set(ZBOX_BUNDLED_PACKAGES
   ${CMAKE_CURRENT_BINARY_DIR}/Bundled/official.hot-news.zbox
   ${CMAKE_CURRENT_BINARY_DIR}/Bundled/official.timestamp.zbox
   ${CMAKE_CURRENT_BINARY_DIR}/Bundled/official.network-assistant.zbox
+  ${CMAKE_CURRENT_BINARY_DIR}/Bundled/official.computer-info.zbox
   ${CMAKE_CURRENT_BINARY_DIR}/Bundled/official.prompt-library.zbox
   ${CMAKE_CURRENT_BINARY_DIR}/Bundled/official.colorpicker.zbox
   ${CMAKE_CURRENT_BINARY_DIR}/Bundled/official.recording.zbox
@@ -626,6 +627,12 @@ target_link_libraries(zbox-web-container PRIVATE zbox-network-assistant)
 add_executable(zbox-network-assistant-tests tests/network_assistant.cpp)
 target_link_libraries(zbox-network-assistant-tests PRIVATE zbox-network-assistant)
 add_test(NAME network-assistant COMMAND zbox-network-assistant-tests ${CMAKE_CURRENT_SOURCE_DIR}/resources/web/network-assistant)
+add_library(zbox-computer-info STATIC src/computer_info.cpp src/computer_info_hardware.cpp src/computer_info_storage.cpp src/computer_info_network.cpp)
+target_link_libraries(zbox-computer-info PUBLIC zbox-user-models iphlpapi dxgi cfgmgr32)
+target_link_libraries(zbox-web-container PRIVATE zbox-computer-info)
+add_executable(zbox-computer-info-tests tests/computer_info.cpp)
+target_link_libraries(zbox-computer-info-tests PRIVATE zbox-computer-info)
+add_test(NAME computer-info COMMAND zbox-computer-info-tests)
 add_executable(zbox-host-local-app-tests tests/host_local_app.cpp)
 target_include_directories(zbox-host-local-app-tests PRIVATE src)
 add_test(NAME host-local-app COMMAND zbox-host-local-app-tests)
@@ -633,7 +640,7 @@ add_executable(zbox-host-web-settings-tests tests/host_web_settings.cpp)
 target_link_libraries(zbox-host-web-settings-tests PRIVATE zbox-common zbox-json)
 add_test(NAME host-web-settings COMMAND zbox-host-web-settings-tests ${CMAKE_CURRENT_BINARY_DIR}/host-web-settings-fixtures)
 if(ZBOX_NODE)
-  foreach(app IN ITEMS timestamp network-assistant prompt-library hot-news json_editors image-workbench image-workbench-crop)
+  foreach(app IN ITEMS timestamp network-assistant computer-info prompt-library hot-news json_editors image-workbench image-workbench-crop)
     add_test(NAME ${app}-web COMMAND ${ZBOX_NODE} --test ${CMAKE_CURRENT_SOURCE_DIR}/tests/${app}.test.cjs)
   endforeach()
 endif()

@@ -29,6 +29,7 @@ std::vector<BundledUpdate> WindowsBundles(){
     add("official.timestamp",true);
     add("official.network-assistant",true);
     add("official.prompt-library",true);
+    add("official.computer-info",true);
     return result;
 }
 std::optional<HostBootstrapResult> BootstrapHost(const HostInstanceGuard& guard,const std::filesystem::path& local,const std::filesystem::path& staging){

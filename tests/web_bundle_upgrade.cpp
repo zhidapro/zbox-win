@@ -28,13 +28,14 @@ void TestUpgrade(const fs::path& root,const fs::path& oldDir,const fs::path& new
     fs::create_directory(data);
     fs::create_directory(staging);
     auto updates=WindowsBundles();
-    const std::set<std::string> additions{"official.hot-news","official.timestamp","official.network-assistant","official.prompt-library"};
-    std::set<std::string> missing=additions;
+    const std::set<std::string> additions{"official.hot-news","official.timestamp","official.network-assistant","official.prompt-library","official.computer-info"};
+    std::set<std::string> missing{"official.computer-info"};
+    if(!fs::exists(oldDir/L"official.network-assistant.zbox"))missing=additions;
     if(!fs::exists(oldDir/L"official.sql.zbox"))missing.insert("official.sql");
-    Require(updates.size()==23,"expected 23 Windows bundles");
+    Require(updates.size()==24,"expected 24 Windows bundles");
     size_t previousCount=0;
     for(const auto& entry:fs::directory_iterator(oldDir))if(entry.path().extension()==L".zbox")++previousCount;
-    Require(previousCount+missing.size()==updates.size(),"previous inventory must be 18 or 19 apps");
+    Require(previousCount+missing.size()==updates.size(),"previous inventory must be 18, 19 or 23 apps");
 
     std::vector<BundledUpdate> previous;
     std::map<std::string,std::string> versions,hashes;
@@ -110,7 +111,7 @@ void TestUpgrade(const fs::path& root,const fs::path& oldDir,const fs::path& new
     Require(failures.empty()&&visible.size()==previous.size(),"older host registered a newer bundle");
     for(const auto& app:visible){
         Require(versions.contains(app.id),app.id+" should be left for the newer host");
-        PluginInstaller::Describe(data,app.id,{"1.1.0","windows-x86_64",1});
+        PluginInstaller::Describe(data,app.id,{previousCount==23?"2.0.2":"1.1.0","windows-x86_64",1});
     }
     Require(InstalledPluginsForHost(data,updates,failures).size()==updates.size()&&failures.empty(),
             "newer host lost a bundle after the older host's update check");

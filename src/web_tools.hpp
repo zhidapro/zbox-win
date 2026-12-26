@@ -5,11 +5,12 @@
 namespace zbox::webtools {
 inline bool BuiltIn(std::string_view app){
     return app=="official.hot-news"||app=="official.prompt-library"||
-           app=="official.network-assistant"||app=="official.timestamp";
+           app=="official.network-assistant"||app=="official.computer-info"||app=="official.timestamp";
 }
 inline bool SettingAllowed(std::string_view app,std::string_view key){
     if(app=="official.hot-news")return key=="feedOrder"||key=="cacheRevision"||key.starts_with("feed.");
     if(app=="official.network-assistant")return key=="autoCheck"||key=="timeout"||key=="hideIP";
+    if(app=="official.computer-info")return key=="hideSensitive";
     if(app=="official.prompt-library")return key=="start";
     if(app=="official.timestamp")return key=="unit"||key=="timeZone";
     return false;

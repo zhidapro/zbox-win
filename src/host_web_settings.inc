@@ -1,8 +1,8 @@
 HWND AddDetailValue(int index,const std::wstring& value,int x,int y,int width,int height);
 namespace toolSettings {
 constexpr int Zone=28200,Unit=28201,AutoCheck=28202,HideIP=28203,Timeout=28204,
-    Start=28205,Export=28206,ClearCache=28207,ResetOrder=28208,FeedToggle=28220,FeedHandle=28240;
-constexpr auto News="official.hot-news",Prompts="official.prompt-library";
+    Start=28205,Export=28206,ClearCache=28207,ResetOrder=28208,HideSensitive=28209,FeedToggle=28220,FeedHandle=28240;
+constexpr auto News="official.hot-news",Prompts="official.prompt-library",Computer="official.computer-info";
 constexpr int Count=static_cast<int>(std::size(websettings::Feeds));
 using Values=std::map<std::string,std::string>;
 std::map<int,websettings::Options> choices;
@@ -345,6 +345,8 @@ bool WebToolSettingsCommand(int id,int notification,HWND control){
             values[id==Zone?"timeZone":id==Unit?"unit":id==Start?"start":"timeout"]=items[selection].first;
         }else if(importedID=="official.network-assistant"&&(id==AutoCheck||id==HideIP)){
             values[id==AutoCheck?"autoCheck":"hideIP"]=toggleValues.at(id)?"false":"true";
+        }else if(importedID==Computer&&id==HideSensitive){
+            values["hideSensitive"]=toggleValues.at(id)?"false":"true";
         }else if(importedID==News&&id>=FeedToggle&&id<FeedToggle+Count){
             values[websettings::FeedKey(id-FeedToggle)]=toggleValues.at(id)?"false":"true";
         }else if(importedID==News&&id==ResetOrder)values["feedOrder"]=websettings::EncodeOrder(websettings::FeedOrder());

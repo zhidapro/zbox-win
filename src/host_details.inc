@@ -105,7 +105,7 @@ std::wstring DetailVersionRange(const std::string& minimum,const std::string& ma
 
 std::wstring DetailActionTitle(std::string_view app,std::wstring_view name,std::string_view id,const std::wstring& title){
     if(id=="open"&&context.english&&(app=="official.sql"||app=="official.hot-news"||app=="official.timestamp"||
-        app=="official.network-assistant"||app=="official.prompt-library"))return L"Open "+std::wstring(name);
+        app=="official.network-assistant"||app=="official.computer-info"||app=="official.prompt-library"))return L"Open "+std::wstring(name);
     if(title!=Wide(std::string(id))&&title!=L"打开")return title;
     struct ActionName {std::string_view app,id;const wchar_t* zh;const wchar_t* en;};
     constexpr ActionName labels[]={

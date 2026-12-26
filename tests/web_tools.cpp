@@ -16,6 +16,7 @@ constexpr auto News = "official.hot-news";
 constexpr auto Prompts = "official.prompt-library";
 constexpr auto Timestamp = "official.timestamp";
 constexpr auto Assistant = "official.network-assistant";
+constexpr auto Computer = "official.computer-info";
 constexpr auto Library = "prompts/library.json";
 
 void Expect(bool ok, const char* message) {
@@ -101,7 +102,7 @@ void SaveUpload(Services& service, const std::string& path, const std::string& t
 
 void TestSettingsAndLinks(const fs::path& root) {
     using namespace webtools;
-    for (auto app : {News, Prompts, Timestamp, Assistant}) {
+    for (auto app : {News, Prompts, Timestamp, Assistant, Computer}) {
         Expect(BuiltIn(app), "New built-in not recognized");
         Expect(!SettingAllowed(app, "apiKey"), "Unrelated setting exposed");
     }
@@ -114,7 +115,9 @@ void TestSettingsAndLinks(const fs::path& root) {
     Expect(SettingAllowed(Assistant, "timeout") && SettingAllowed(Assistant, "autoCheck") &&
            SettingAllowed(Assistant, "hideIP") && !SettingAllowed(Assistant, "timeZone"), "Assistant settings");
 
-    for (auto app : {Assistant, Timestamp}) {
+    Expect(SettingAllowed(Computer, "hideSensitive") && !SettingAllowed(Computer, "hideIP") &&
+           !SettingAllowed(Assistant, "hideSensitive"), "Computer settings");
+    for (auto app : {Assistant, Timestamp, Computer}) {
         Services service(nullptr, App(app), root / L"business" / Wide(app), root);
         Reject("permission_denied", [&] { Read(service, Library); });
         Reject("permission_denied", [&] { Write(service, "cache/ai.json", "{}"); });

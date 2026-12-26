@@ -39,7 +39,7 @@ ZBox 是一款专为程序员、设计师、自媒体从业者等办公人士开
 
 「我的 → 本地导入」只接受 `.zbox` 轻应用包，支持第三方离线 Web 轻应用。使用 [Web 轻应用开发包](SDK/README.md)可以在 Windows 上创建、校验和打包。支持双端的 v3 应用只需分发一个 `.zbox`，Windows x64 和 macOS 都能直接导入原件。两端均需具备 v3 支持的宿主。
 
-Windows 目录提供 23 款按需安装的轻应用，其中 12 款为原生应用，11 款使用 WebView2。宿主零预装。点击下方截图可查看大图。[Windows 使用手册](docs/light-apps.md) · [macOS 版轻应用说明](https://gitee.com/zhidapro/zbox-mac/blob/master/README.md)
+Windows 目录提供 24 款按需安装的轻应用，其中 12 款为原生应用，12 款使用 WebView2。宿主零预装。点击下方截图可查看大图。[Windows 使用手册](docs/light-apps.md) · [macOS 版轻应用说明](https://gitee.com/zhidapro/zbox-mac/blob/master/README.md)
 
 |轻应用|功能|使用场景|实际界面|
 |---|---|---|---|
@@ -57,6 +57,7 @@ Windows 目录提供 23 款按需安装的轻应用，其中 12 款为原生应�
 |**输入法切换**|按前台应用自动切换输入法。|在写代码和中文沟通之间切换。|![Windows 输入法切换设置](assets/readme/Windows%20输入法切换设置.jpeg)|
 |**Unix时间戳**|在秒、毫秒和日期时间之间双向转换，支持选择时区、批量转换和错误定位。|核对日志时间或处理一列时间戳。|—|
 |**网络助手**|查看本机和公网地址，检查连通性，对比不同网站看到的 IPv4 和 IPv6 出口。|排查网络连接和分流问题。|—|
+|**电脑信息**|查看 Windows 系统、硬件、存储和本机 IP，复制单项参数或配置摘要。|核对电脑配置，分享省略敏感信息的摘要。|![Windows 电脑信息配置概览](assets/readme/Windows%20电脑信息配置概览.jpeg)|
 |**SQL助手**|本地美化、压缩、净化 SQL，定位错误，导入或保存 SQL 文件。|整理查询并复核语法。|![Windows SQL助手原文与美化结果](assets/readme/Windows%20SQL助手原文与美化结果.jpeg)|
 |**JSON助手**|在本机校验、格式化和压缩 JSON，保留数字精度和键顺序，可提示重复键。|查看接口响应或排查配置格式。|![Windows JSON助手格式化结果](assets/readme/Windows%20JSON助手格式化结果.jpeg)|
 |**文本比对**|双栏对照文本，标记行内差异并支持双向合并。|核对两版文案、配置文件或日志。|![Windows 文本比对差异高亮](assets/readme/Windows%20文本比对差异高亮.jpeg)|
